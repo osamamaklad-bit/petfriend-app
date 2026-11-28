@@ -41,7 +41,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   missing is listed. Arabic text (names, bins) is drawn by the browser with the Cairo font shipped in `fonts/Cairo-Bold.ttf` (OFL)
   and put in the PDF as a ~400 dpi picture (jsPDF's own Arabic shaping breaks words and mixed text); Latin text stays real
   PDF text. Purchase orders: one label per unit, exactly the PO quantity of each variant (lines of the same
-  variant added up), not editable. "Save PDF to Drive" builds the PDF in the browser (jsPDF from cdnjs,
+  variant added up), not editable. "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
   one 50x25 mm page per label) and `saveLabels` stores it in the Drive folder "PetFriend Labels" (`LABELS_FOLDER_ID`);
   "Print here" uses the browser. Tests decode the printed barcodes with html5-qrcode.
 - `sw.js`: offline cache. **Bump `CACHE` on every release.**
@@ -207,6 +207,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
 - Server data shown with `innerHTML` must go through `esc` (or use textContent); image sources must be `data:image/`.
 - Unknown actions / functions are answered "Bad request" without logging (no Errors / Telegram flood).
 - A Telegram link code works once (a new code is made when it is used).
+- No code is loaded from another site: html5-qrcode 2.3.8 (Apache-2.0) and jsPDF 2.5.1 (MIT) are shipped in `vendor/`
+  (copied from the npm packages, checked by npm's integrity hash; licenses beside them) and cached by `sw.js`. To
+  update one, replace the file from npm and bump `CACHE`; never point a `<script>` at a CDN.
 
 ## Checking UI changes
 

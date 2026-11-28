@@ -137,7 +137,8 @@
   }
 
   // ---------- PDF for Google Drive (jsPDF, vector bars, one 50 x 25 mm page per label) ----------
-  var JSPDF = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+  // shipped with the app (vendor/, jsPDF 2.5.1, MIT): no code is loaded from another site
+  var JSPDF = new URL('vendor/jspdf.umd.min.js', (document.currentScript && document.currentScript.src) || location.href).href;
   function loadJsPdf() {
     if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
     return new Promise(function (ok, bad) {
