@@ -165,7 +165,7 @@
   const savePicked = () => store.set('pf_picked2', JSON.stringify(picked));
   const doneCount = (id, n) => Object.keys(picked).filter((k) => k.indexOf(id + '|') === 0).length;
 
-  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; }
+  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg; }
 
   async function api(payload) {
     const key = store.get('appKey');
@@ -184,6 +184,7 @@
 
   // ---------- the pick lists ----------
   async function loadLists(quiet) {
+    if (!state.lists.length && !quiet && !state.current) pfEmpty($('lists'), { icon: '⏳', text: 'Loading pick lists...' });
     try {
       const d = await api({ action: 'listPickLists' });
       const fresh = state.known ? d.pickLists.filter((x) => !state.known[x.id]) : [];
@@ -195,10 +196,13 @@
       if (fresh.length) { say('New pick list: ' + fresh[0].orders + (fresh[0].orders === 1 ? ' order' : ' orders') + ', ' + fresh[0].products + (fresh[0].products === 1 ? ' product' : ' products') + '.', 'ok'); beep(); }
       else if (!quiet) {
         const open = d.pickLists.filter((x) => !x.done).length;
-        say(open ? 'Tap a pick list to open it.' : d.pickLists.length ? 'Every pick list is finished.' : 'No pick lists in the last 7 days.', open ? 'ok' : '');
+        say(open ? 'Tap a pick list to open it.' : '', open ? 'ok' : '');   // none open: the card in the list says why
       }
       renderLists(fresh);
-    } catch (e) { if (!quiet) say(e.message, 'bad'); }
+    } catch (e) {
+      if (!quiet) say(e.message, 'bad');
+      if (!state.lists.length && !state.current) pfEmpty($('lists'), { icon: '⚠️', kind: 'err', text: 'The pick lists could not be loaded.', button: 'Try again', onClick: function () { loadLists(); } });
+    }
   }
 
   function renderLists(fresh) {
@@ -223,6 +227,9 @@
       b.addEventListener('click', function () { openList(x.id); });
       box.appendChild(b);
     });
+    if (!box.children.length) pfEmpty(box, nFin
+      ? { icon: '✅', text: 'Every pick list is finished.', button: 'Show finished pick lists (' + nFin + ')', onClick: function () { btn.click(); } }
+      : { icon: '📋', text: 'No pick lists in the last 7 days.\nThey are made automatically from 10:00 to 14:00 (not on Fridays), or press Create pick list now.' });
   }
 
   async function openList(id) {
@@ -391,7 +398,8 @@
   }
   $('settingsBtn').addEventListener('click', openSettings);
 
-  if (store.get('appKey')) loadLists(); else say('Open Settings and enter the Orders pass.', 'bad');
+  if (store.get('appKey')) loadLists();
+  else { say(''); pfEmpty($('lists'), { icon: '🔑', text: 'Enter the Orders pass to see the pick lists.', button: 'Enter the pass', onClick: openSettings }); }
 })();
 </script>
 </body>

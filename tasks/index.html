@@ -99,6 +99,7 @@
 </header>
 <main>
   <div id="banner">Open Settings and enter the Tasks pass.</div>
+  <div id="noPass" hidden></div>
 
   <!-- manager -->
   <div class="seg" id="seg" hidden>
@@ -146,7 +147,7 @@
   const state = { data: null, view: 'tasks', emp: '', busy: false };
   const WD = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; }
+  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg; }
   async function api(payload) {
     const pin = store.get('pf_tpin');
     if (!pin) { openSettings(); throw new Error('Enter the Tasks pass in Settings'); }
@@ -170,8 +171,15 @@
   }
 
   // ---------- load ----------
+  // no pass yet: a clear card with a button, instead of an empty page
+  function noPass(on) {
+    document.body.classList.toggle('nopass', on);
+    $('noPass').hidden = !on;
+    if (on) pfEmpty($('noPass'), { icon: '🔑', text: 'Enter the Tasks pass to start.\nThe manager has it, or gives each employee their own.', button: 'Enter the pass', onClick: openSettings });
+  }
   async function load(quiet) {
-    if (!store.get('pf_tpin')) { say('Open Settings and enter the Tasks pass.', 'bad'); return; }
+    noPass(!store.get('pf_tpin'));
+    if (!store.get('pf_tpin')) { say(''); return; }   // the card says it
     if (!quiet) say('Loading...');
     try {
       const [d, ev] = await Promise.all([api({ action: 'tasksInit' }), api({ action: 'evalInit' }).catch(() => ({ allowed: false }))]);

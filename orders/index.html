@@ -259,7 +259,7 @@
 <body>
 <header>
   <img class="logo" src="../icon-192.png" alt="Pet Friend">
-  <h1><span id="pageTitle">Orders</span><small><span id="modeLabel">Fulfill</span> <span class="ver" data-no-i18n>· app 2026-11-28.15</span></small></h1>
+  <h1><span id="pageTitle">Orders</span><small><span id="modeLabel">Fulfill</span></small></h1>
   <button id="settingsBtn">Settings</button>
 </header>
 
@@ -386,6 +386,7 @@
     const b = $('banner');
     b.className = kind || '';
     b.textContent = msg;
+    b.hidden = !msg;   // nothing to say (e.g. a card in the list already says it)
     // while the camera is open, show the same message on the camera view, where staff are looking
     const c = $('camMsg');
     if (c) { c.className = kind || ''; c.textContent = (kind === 'ok' ? '✓ ' : kind === 'bad' ? '✗ ' : '') + msg; c.hidden = !state.camOn; }
@@ -445,17 +446,29 @@
   // ---------- open orders list ----------
   async function loadList() {
     const mode = state.mode;
-    state.orders = []; renderOrders();
+    state.orders = []; state.listErr = ''; state.listLoading = true; renderOrders();
     $('ordersCount').textContent = 'loading...';
     let rows = [];
     try {
       rows = (await api({ action: mode === 'receive' ? 'listPOs' : 'listOrders' })).orders || [];
     } catch (e) {
-      if (mode === state.mode) say(e.message, 'bad');
+      if (mode === state.mode) { say(e.message, 'bad'); state.listErr = e.message; }
     }
     if (mode !== state.mode) return; // switched mode while loading
-    state.orders = rows;
+    state.orders = rows; state.listLoading = false;
     renderOrders();
+  }
+
+  // what the list says when it has nothing to show: no pass yet, loading, could not load, or really empty
+  function emptyList(box, term) {
+    box = box || $('orderList');
+    if (!ready()) return pfEmpty(box, { icon: '🔑', text: isRcv() ? 'Enter the Orders pass to see the purchase orders.' : 'Enter the Orders pass to see the open orders.', button: 'Enter the pass', onClick: openSettings });
+    if (state.listLoading) return pfEmpty(box, { icon: '⏳', text: isRcv() ? 'Loading purchase orders...' : 'Loading open orders...' });
+    if (state.listErr) return pfEmpty(box, { icon: '⚠️', kind: 'err', text: 'The list could not be loaded.', button: 'Try again', onClick: function () { loadList(); } });
+    if (term) return pfEmpty(box, { icon: '🔎', text: isRcv() ? 'No purchase order has this number.\nPress Load to look it up.' : 'No open order has this number.\nPress Load to look it up.' });
+    if (isRcv()) return pfEmpty(box, { icon: '📦', text: 'No purchase orders waiting for stock.' });
+    if (state.filter !== 'all') return pfEmpty(box, { icon: '🔎', text: 'No orders with this status.', button: 'Show all orders', onClick: function () { document.querySelector('#chips button[data-f=all]').click(); } });
+    return pfEmpty(box, { icon: '👍', text: 'No open orders right now.\nEvery order is ready.', button: 'Refresh', onClick: function () { loadList(); } });
   }
 
   function fmtDate(iso) {
@@ -480,7 +493,7 @@
     hb.hidden = !nHidden;
     $('poHint').hidden = !isRcv() || !rows.some((o) => !o.hidden);
     hb.textContent = state.showHidden ? 'Hide removed purchase orders' : 'Show removed purchase orders (' + nHidden + ')';
-    if (!rows.length) { box.innerHTML = '<div class="empty">' + (isRcv() ? 'No purchase orders waiting for stock.' : 'No orders to show.') + '</div>'; return; }
+    if (!rows.length) { emptyList(box, term); return; }
     rows.forEach(function (o) {
       const b = document.createElement('button');
       b.className = 'ord';
@@ -1290,7 +1303,7 @@
     const v = await pfSettings({ title: 'Settings', fields: fields });
     if (!v) return;
     Object.keys(v).forEach(function (k) { store.set(k, v[k]); });
-    if (!ready()) say(API_URL ? 'Open Settings and enter the Orders pass.' : 'Open Settings and enter the API URL and Orders pass.', 'warn');
+    if (!ready()) { say(isRet() || isChk() || !API_URL ? (API_URL ? 'Open Settings and enter the Orders pass.' : 'Open Settings and enter the API URL and Orders pass.') : '', 'warn'); emptyList(); }
     else { say(idleMsg()); if (!state.order && !isRet()) loadList(); }
   }
   $('settingsBtn').addEventListener('click', openSettings);
@@ -1312,7 +1325,7 @@
     document.title = ONLY === 'check' ? 'Pet Friend Check' : 'Pet Friend Purchase Orders';
   } else document.querySelector('#modes button[data-m=receive]').remove();   // Receive has its own tab now
   setMode(ONLY || (['return', 'check'].indexOf(store.get('mode')) !== -1 ? store.get('mode') : 'fulfill'), true);
-  if (!ready()) say(API_URL ? 'Open Settings and enter the Orders pass.' : 'Open Settings and enter the API URL and Orders pass.', 'warn');
+  if (!ready()) { say(isRet() || isChk() || !API_URL ? (API_URL ? 'Open Settings and enter the Orders pass.' : 'Open Settings and enter the API URL and Orders pass.') : '', 'warn'); emptyList(); }
   else if (isRet() || isChk()) say(idleMsg());
   else loadList();
 })();

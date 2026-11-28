@@ -31,6 +31,13 @@
     '.pfset .lang{display:flex;gap:6px;margin-top:5px}' +
     '.pfset .hint{display:block;font-weight:400;font-size:12px;color:#6b5f62;margin-top:4px}' +
     '.pflangbtn{font-weight:700!important}' +
+    '.pfset .ver{margin:14px 0 0;font-size:12px;color:#6b5f62;text-align:center}' +
+    '.pfempty{text-align:center;padding:28px 14px;margin:8px 0;border:2px dashed #b9ecf1;border-radius:14px;color:#6b5f62;grid-column:1/-1}' +
+    '.pfempty .ic{font-size:34px;line-height:1;margin-bottom:8px}' +
+    '.pfempty .tx{font-size:16px;font-weight:600;line-height:1.5;white-space:pre-line}' +
+    '.pfempty button{margin-top:14px;font:inherit;font-size:16px;font-weight:700;padding:11px 20px;border-radius:12px;border:2px solid #e3031b;background:#e3031b;color:#fff;cursor:pointer}' +
+    '.pfempty.err{border-color:#f3b3ba;color:#b00016}' +
+    '.pfempty.err button{background:#fff;color:#b00016;border-color:#f3b3ba}' +
     '.pfconf .msg{margin:0 0 4px;font-size:17px;line-height:1.45;white-space:pre-line;color:inherit}' +
     '.pfconf h2{color:#e3031b}.pfconf .b button{min-width:110px}' +
     '.pfconf.danger .ok{background:#c2410c;border-color:#c2410c}' +
@@ -40,6 +47,8 @@
     '.pfset{background:#17282b;color:#eaf7f8}.pfset label{color:#8fb0b3}' +
     '.pfset input,.pfset .eye,.pfset .c{background:#0f1c1e;border-color:#27403f}' +
     '.pfset input:focus{border-color:#ff4a5c}.pfset .ok{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}' +
+    '.pfset .ver{color:#8fb0b3}.pfempty{border-color:#27403f;color:#8fb0b3}.pfempty button{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}' +
+    '.pfempty.err{border-color:#7a2630;color:#ff8a96}.pfempty.err button{background:transparent;color:#ff8a96;border-color:#7a2630}' +
     '.pfset .hint{color:#8fb0b3}.pfset .lang button{background:#0f1c1e;border-color:#27403f}.pfset .lang button.on{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}}';
 
   function addStyle() {
@@ -125,6 +134,19 @@
         });
         ll.appendChild(lr);
         form.appendChild(ll);
+      }
+
+      // the version, out of the page headers (owner, 2026-11-28): shown only here
+      if (opts.title === 'Settings' && window.PF_APP_VERSION) {
+        var ver = document.createElement('p');
+        ver.className = 'ver';
+        var vl = document.createElement('span');
+        vl.textContent = 'Version:';
+        var vn = document.createElement('bdi');    // numbers stay in order in Arabic too
+        vn.setAttribute('data-no-i18n', ''); vn.dir = 'ltr';
+        vn.textContent = 'app ' + window.PF_APP_VERSION + (window.PF_SERVER_SEEN ? ' · server ' + window.PF_SERVER_SEEN : '');
+        ver.appendChild(vl); ver.appendChild(document.createTextNode(' ')); ver.appendChild(vn);
+        form.appendChild(ver);
       }
 
       var bar = document.createElement('div');
@@ -239,7 +261,27 @@
   function onReady() { addLangButton(); homeLogo(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', onReady); else onReady();
 
+  /* A clear message in place of an empty list, with an optional button:
+   *   pfEmpty(box, { icon: '👍', text: 'No open orders right now.', button: 'Refresh', onClick: load, kind: 'err' })
+   * Replaces what is in the box. The text is translated by i18n.js. */
+  function pfEmpty(box, o) {
+    addStyle();
+    o = o || {};
+    box.innerHTML = '';
+    var c = document.createElement('div');
+    c.className = 'pfempty' + (o.kind ? ' ' + o.kind : '');
+    if (o.icon) { var i = document.createElement('div'); i.className = 'ic'; i.setAttribute('aria-hidden', 'true'); i.textContent = o.icon; c.appendChild(i); }
+    var t = document.createElement('div'); t.className = 'tx'; t.textContent = o.text || ''; c.appendChild(t);
+    if (o.button && o.onClick) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = o.button;
+      b.addEventListener('click', o.onClick); c.appendChild(b);
+    }
+    box.appendChild(c);
+    return c;
+  }
+
   window.pfSettings = pfSettings;
+  window.pfEmpty = pfEmpty;
   window.pfConfirm = pfConfirm;
   window.pfAlert = pfAlert;
 

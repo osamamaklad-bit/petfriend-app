@@ -13,6 +13,30 @@
   var KEY = 'pf_lang';
 
   var EXACT = {
+    // ---- empty screens and the version line in Settings (2026-11-28)
+    'Version:': 'الإصدار:',
+    'Enter the pass': 'إدخال كلمة المرور',
+    'Try again': 'إعادة المحاولة',
+    'Show all orders': 'عرض كل الطلبات',
+    'Enter the Orders pass to see the open orders.': 'أدخل كلمة مرور الطلبات لعرض الطلبات المفتوحة.',
+    'Enter the Orders pass to see the purchase orders.': 'أدخل كلمة مرور الطلبات لعرض أوامر الشراء.',
+    'Enter the Orders pass to see the pick lists.': 'أدخل كلمة مرور الطلبات لعرض قوائم التجميع.',
+    'Enter the Tasks pass to start.': 'أدخل كلمة مرور المهام للبدء.',
+    'The manager has it, or gives each employee their own.': 'يملكها المدير، أو يعطي كل موظف كلمة مرور خاصة به.',
+    'Enter the Shipments pass to save shipment photos.': 'أدخل كلمة مرور الشحنات لحفظ صور الشحنات.',
+    'Wrong Shipments pass. Enter it again.': 'كلمة مرور الشحنات غير صحيحة. أدخلها مرة أخرى.',
+    'Loading open orders...': 'جارٍ تحميل الطلبات المفتوحة...',
+    'Loading purchase orders...': 'جارٍ تحميل أوامر الشراء...',
+    'Loading pick lists...': 'جارٍ تحميل قوائم التجميع...',
+    'The list could not be loaded.': 'تعذّر تحميل القائمة.',
+    'The pick lists could not be loaded.': 'تعذّر تحميل قوائم التجميع.',
+    'No open order has this number.': 'لا يوجد طلب مفتوح بهذا الرقم.',
+    'Press Load to look it up.': 'اضغط «فتح» للبحث عنه.',
+    'No purchase order has this number.': 'لا يوجد أمر شراء بهذا الرقم.',
+    'No orders with this status.': 'لا توجد طلبات بهذه الحالة.',
+    'No open orders right now.': 'لا توجد طلبات مفتوحة الآن.',
+    'Every order is ready.': 'تم تجهيز جميع الطلبات.',
+    'They are made automatically from 10:00 to 14:00 (not on Fridays), or press Create pick list now.': 'تُنشأ تلقائيًا من الساعة 10:00 إلى 14:00 (عدا يوم الجمعة)، أو اضغط «إنشاء قائمة الآن».',
     // ---- main page
     'POS': 'نقطة البيع',
     'Orders': 'الطلبات',

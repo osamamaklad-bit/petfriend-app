@@ -14,6 +14,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   The main page passes messages between tabs: `pf-hide` (camera off), `pf-show` (refresh) and `pf-open-order`
   (from the Pick list, opens an order in Fulfill).
 - Pages put `[hidden] { display: none !important; }` first in their CSS, so `hidden` beats classes that set display.
+- Empty screens (owner, 2026-11-28): a list with nothing to show never stays blank. `pfEmpty(box, {icon, text, button,
+  onClick, kind})` (settings.js) draws one card: no pass yet (🔑 + "Enter the pass" opening Settings: Orders, Purchase
+  orders, Pick list, Tasks, Customer service, Shipments), loading, could not load (+ "Try again"), or really empty (what it
+  means and what to do next, e.g. "No orders with this status" + "Show all orders"). Two-line texts: i18n.js translates
+  each line on its own, so add each line to `EXACT`.
 - `i18n.js`: English → Arabic dictionary (`EXACT`, `PATTERNS`). Screens are written in English and translated
   live. Data (product names, customers, codes, bins, dates) must carry `data-no-i18n` and `dir="ltr"`.
 - `config.js`: the server URL (`PF_API_URL`), used by every tab. Don't copy the URL into pages. Every server reply
@@ -51,7 +56,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
 
 ## Deploying
 
-- App: push to `main`, and GitHub Pages publishes it. Bump `CACHE` in `sw.js` and the `app YYYY-MM-DD.N` label in `orders/index.html`.
+- App: push to `main`, and GitHub Pages publishes it. Bump `CACHE` in `sw.js` and `PF_APP_VERSION` (`YYYY-MM-DD.N`) in `config.js`.
+  The version is shown only at the bottom of every Settings window ("Version: app … · server …", the server's `sv` from the
+  last reply), never in page headers (owner, 2026-11-28).
 - Server: pushing a change to `apps-script/**` runs `.github/workflows/deploy-apps-script.yml`. It runs the tests,
   pushes `Code.gs` with clasp to the live project (Script ID and Deployment ID are repo variables, the login is the
   `CLASPRC_JSON` secret), publishes a new version on the same web-app URL, and checks the URL reports the new

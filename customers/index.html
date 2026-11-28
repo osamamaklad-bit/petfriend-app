@@ -11,6 +11,7 @@
 <style>
   /* "hidden" must always win over a class that sets display */
   [hidden] { display: none !important; }
+  body.nopass #seg, body.nopass main > .bar, body.nopass #chips, body.nopass #list { display: none !important; }
   :root {
     --ink: #2a1417; --paper: #e9fcfd; --card: #ffffff; --line: #b9ecf1; --muted: #6b5f62;
     --ok: #15803d; --ok-bg: #dcfce7; --bad: #c00018; --bad-bg: #ffe4e7; --accent: #e3031b; --on: #ffffff; --soft: #f1fdfe; --warn: #9a3412; --warn-bg: #fff4e5;
@@ -104,6 +105,7 @@
 </header>
 <main>
   <div id="banner">Open Settings and enter the Tasks pass.</div>
+  <div id="noPass" hidden></div>
   <div class="seg" id="seg">
     <button data-v="change" class="on">Order requests</button>
     <button data-v="inspect">Inspection</button>
@@ -139,7 +141,7 @@
   const FUL = { UNFULFILLED: 'Not fulfilled', PARTIALLY_FULFILLED: 'Partly fulfilled', FULFILLED: 'Fulfilled', IN_PROGRESS: 'In progress', ON_HOLD: 'On hold' };
   const label = (list, k) => (list.filter((x) => x[0] === k)[0] || [k, k])[1];
 
-  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; }
+  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg; }
   async function api(payload) {
     const pin = store.get('pf_tpin');
     if (!pin) { openSettings(); throw new Error('Enter the Tasks pass in Settings'); }
@@ -151,8 +153,15 @@
   const loc = () => (window.pfLang && window.pfLang.get() === 'ar' ? 'ar-EG-u-nu-latn' : []);
   const when = (iso) => iso ? new Date(iso).toLocaleString(loc(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 
+  // no pass yet: a clear card with a button, instead of an empty page
+  function noPass(on) {
+    document.body.classList.toggle('nopass', on);
+    $('noPass').hidden = !on;
+    if (on) pfEmpty($('noPass'), { icon: '🔑', text: 'Enter the Tasks pass to start.\nThe manager has it, or gives each employee their own.', button: 'Enter the pass', onClick: openSettings });
+  }
   async function load(quiet) {
-    if (!store.get('pf_tpin')) { say('Open Settings and enter the Tasks pass.', 'bad'); return; }
+    noPass(!store.get('pf_tpin'));
+    if (!store.get('pf_tpin')) { say(''); return; }   // the card says it
     if (!quiet) say('Loading...');
     try {
       state.data = await api({ action: 'reqInit' });
