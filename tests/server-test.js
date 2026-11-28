@@ -593,6 +593,30 @@ check('Telegram: TELEGRAM_OFF silences chosen kinds', ctx.__tg.length, ctx.__tg.
 delete props.TELEGRAM_OFF; ctx.__tg = [];
 check('Telegram: daily report sent', ctx.dailyTelegramReport(), ctx.__tg.length === 1 && /ملخص اليوم/.test(ctx.__tg[0].body.text) && /طلبات تم تجهيزها/.test(ctx.__tg[0].body.text));
 check('Telegram: daily report lists stock expired or expiring within 7 days', ctx.__tg[0].body.text, /منتهي الصلاحية وموجود بالمخزون: 1[\s\S]*Expired/.test(ctx.__tg[0].body.text));
+// weekly expiry alert (Saturday, in stock only, with stock / bin / date; split into several messages when long)
+ctx.__tg = []; ctx.__day = 5; delete props.EXPIRY_ALERT_LAST;
+check('Expiry alert: not sent on another day', ctx.expiryWeeklyAlert(), ctx.__tg.length === 0);
+ctx.__day = 6; r = ctx.expiryWeeklyAlert();
+const exTxt = ctx.__tg.map(x => x.body.text).join('\n');
+check('Expiry alert: Saturday -> expired and within 30 days, in stock only, with stock, bin and date', exTxt,
+  r.ok && r.expired === 1 && r.soon === 1 && ctx.__tg.length === 1 && /تنبيه الصلاحية الأسبوعي/.test(exTxt) && /منتهي الصلاحية وموجود بالمخزون \(1\)[\s\S]*Expired\n   2026-11-01 \(انتهت منذ 14 يوم\) · المخزون: 3 · الرف: A-1/.test(exTxt)
+  && /خلال 30 يومًا \(1\)[\s\S]*In 30\n   2026-12-15 \(بعد 30 يوم\) · المخزون: 4 · الرف: C-1, C-2/.test(exTxt) && !/Today|No date|Far/.test(exTxt));
+ctx.__tg = []; r = ctx.expiryWeeklyAlert();
+check('Expiry alert: once a day only', r, r.skipped === 'sent' && ctx.__tg.length === 0);
+r = ctx.expiryWeeklyAlert(true);
+check('Expiry alert: the menu sends it at once', r, r.sent === 1 && ctx.__tg.length === 1);
+ctx.__tg = []; props.TELEGRAM_OFF = 'expiry'; r = ctx.expiryWeeklyAlert(true); delete props.TELEGRAM_OFF;
+check('Expiry alert: TELEGRAM_OFF=expiry silences it', r, r.sent === 0 && ctx.__tg.length === 0);
+props.EXPIRY_ALERT_DAYS = '7'; ctx.__tg = []; r = ctx.expiryWeeklyAlert(true); delete props.EXPIRY_ALERT_DAYS;
+check('Expiry alert: EXPIRY_ALERT_DAYS changes the window (the rest counted)', ctx.__tg[0].body.text, r.soon === 0 && r.later === 1 && /1 منتج آخر/.test(ctx.__tg[0].body.text));
+const realExp = ctx.expiryReport_;
+ctx.expiryReport_ = () => ({ ok: true, truncated: false, items: Array.from({ length: 120 }, (_, i) => ({ title: 'Product with a fairly long name number ' + i, expiry: '2026-11-20', daysLeft: 5, stock: 2, bin: 'A-' + i })) });
+ctx.__tg = []; r = ctx.expiryWeeklyAlert(true); ctx.expiryReport_ = realExp;
+check('Expiry alert: a long list is split into messages under Telegram\'s limit, nothing lost', ctx.__tg.map(x => x.body.text.length),
+  r.soon === 120 && ctx.__tg.length > 1 && ctx.__tg.every(x => x.body.text.length <= 3800) && ctx.__tg.map(x => x.body.text).join('\n').split('• ').length === 121);
+ctx.__triggers = (ctx.__triggers || []).filter(h => h !== 'expiryWeeklyAlert');
+check('Expiry alert: its daily trigger installs itself once', ctx.__triggers, ctx.ensureExpiryTrigger_() === true && ctx.ensureExpiryTrigger_() === false && ctx.__triggers.filter(h => h === 'expiryWeeklyAlert').length === 1);
+ctx.__day = 1;
 ctx.__tg = []; props.TELEGRAM_CHAT_ID = '-1'; const realF = ctx.UrlFetchApp.fetch;
 ctx.UrlFetchApp.fetch = (url, o) => url.includes('api.telegram.org') ? { getResponseCode: () => 403, getContentText: () => '{"ok":false,"description":"bot was kicked"}' } : realF(url, o);
 check('Telegram: a refused message does not break the action', post({ action: 'createPickList', key: 'kkk' }).ok, true);

@@ -35,6 +35,7 @@
  *     MANAGER_PIN            the manager's Tasks pass (each employee's own pass is set in the app)
  *     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (optional) Telegram group notifications; TELEGRAM_OFF to silence kinds
  *     EXPIRY_PREV_METAFIELD  (optional) expiry date of the previous batch, default custom.expiry_date_of_previous_batch
+ *     EXPIRY_ALERT_DAYS      (optional) the weekly Telegram expiry alert lists stock expiring within this many days, default 30
  *   Shipments
  *     APP_PIN                the Shipments PIN
  *     SHEET_ID               the Google Sheet's ID (only if this script is NOT opened from that sheet)
@@ -61,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-29.3';
+const SERVER_VERSION = '2026-11-29.4';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1524,6 +1525,7 @@ function onOpen() {
       .addItem('كلمة مرور المدير للمهام', 'menuSetManagerPin')
       .addItem('تشغيل نظام المهام (تيليجرام)', 'installTasksTriggers')
       .addItem('الشحنات كبيرة الحجم لآخر 14 يومًا', 'bulkyLast14Days')
+      .addItem('إرسال تنبيه الصلاحية الآن', 'menuExpiryAlert')
       .addItem('فحص كل الإعدادات', 'testAll')
       .addToUi();
   } catch (e) { /* not opened from the spreadsheet */ }
@@ -1601,9 +1603,9 @@ function watchSecrets_(why) {
  * Telegram notifications to the store's group
  * Script Properties: TELEGRAM_BOT_TOKEN (from @BotFather, secret: never in the code), TELEGRAM_CHAT_ID (the group,
  * found with telegramFindChat), TELEGRAM_OFF (optional, comma list of kinds to silence: picklist, bulky, errors,
- * daily). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
+ * daily, tasks, requests, expiry). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
  * ===================================================================================== */
-const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests'];
+const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests', 'expiry'];
 function tgNotify_(kind, text) {
   const off = String(P.getProperty('TELEGRAM_OFF') || '').toLowerCase().split(/[\s,]+/);
   if (off.indexOf(kind) !== -1) return false;
@@ -1674,6 +1676,62 @@ function dailyTelegramReport() {
   } catch (e) { L.push('⚠️ تعذر فحص الصلاحية'); }
   L.push(d.errors.count ? '❗ أخطاء اليوم: ' + d.errors.count : '👍 لا توجد أخطاء اليوم');
   return tgNotify_('daily', L.join('\n'));
+}
+
+/* Weekly expiry alert (Telegram group, kind "expiry"): every Saturday around 10:00 (Friday is the day off), the
+ * products still in stock that have expired or expire within EXPIRY_ALERT_DAYS (default 30), with stock, bin and
+ * date, so the staff can pull them; plus how many expire within 90 days. The daily trigger is installed by itself
+ * (ensureExpiryTrigger_, from the hourly syncBosta); the sheet menu sends it at once. */
+const EXPIRY_ALERT_WEEKDAY = 6;   // Utilities 'u': 1 = Monday .. 6 = Saturday .. 7 = Sunday
+function ensureExpiryTrigger_() {
+  const has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'expiryWeeklyAlert'; });
+  if (!has) ScriptApp.newTrigger('expiryWeeklyAlert').timeBased().atHour(10).everyDays(1).create();
+  return !has;
+}
+/** Time trigger (daily at 10): sends only on Saturday, once a day. force = send now (sheet menu). */
+function expiryWeeklyAlert(force) {
+  force = force === true;
+  const tz = Session.getScriptTimeZone(), now = new Date(), today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  if (!force) {
+    if (Number(Utilities.formatDate(now, tz, 'u')) !== EXPIRY_ALERT_WEEKDAY) return { skipped: 'not today' };
+    if (P.getProperty('EXPIRY_ALERT_LAST') === today) return { skipped: 'sent' };
+  }
+  const days = Math.max(1, Math.min(EXPIRY_DAYS, Number(P.getProperty('EXPIRY_ALERT_DAYS')) || 30));
+  const rep = expiryReport_({ refresh: true });
+  const inStock = rep.items.filter(function (x) { return x.stock > 0; });
+  const past = inStock.filter(function (x) { return x.daysLeft < 0; });
+  const soon = inStock.filter(function (x) { return x.daysLeft >= 0 && x.daysLeft <= days; });
+  const later = inStock.filter(function (x) { return x.daysLeft > days; }).length;
+  const line = function (x) {
+    const when = x.daysLeft < 0 ? 'انتهت منذ ' + (-x.daysLeft) + ' يوم' : x.daysLeft === 0 ? 'تنتهي اليوم' : 'بعد ' + x.daysLeft + ' يوم';
+    return '• ' + x.title + '\n   ' + x.expiry + ' (' + when + ') · المخزون: ' + x.stock + (x.bin ? ' · الرف: ' + x.bin : '');
+  };
+  const parts = ['⏰ تنبيه الصلاحية الأسبوعي ' + today];
+  if (past.length) parts.push('⛔ منتهي الصلاحية وموجود بالمخزون (' + past.length + '): اسحبه من الرفوف ولا ترسله\n' + past.map(line).join('\n'));
+  if (soon.length) parts.push('⚠️ تنتهي صلاحيته خلال ' + days + ' يومًا (' + soon.length + '): بِعه أولًا أو أعِده إلى المورد\n' + soon.map(line).join('\n'));
+  if (!past.length && !soon.length) parts.push('✅ لا توجد منتجات بالمخزون منتهية الصلاحية أو تنتهي خلال ' + days + ' يومًا.');
+  if (later) parts.push('📅 تنتهي خلال ' + EXPIRY_DAYS + ' يومًا: ' + later + ' منتج آخر (التفاصيل في لوحة المتابعة).');
+  if (rep.truncated) parts.push('ℹ️ القائمة غير كاملة: المنتجات كثيرة، وتُعرض القائمة كاملة في لوحة المتابعة.');
+  // Telegram takes up to 4096 characters per message: split between lines
+  const msgs = [];
+  let cur = '';
+  parts.join('\n\n').split('\n').forEach(function (l) {
+    if (cur && (cur + '\n' + l).length > 3800) { msgs.push(cur); cur = l; } else cur = cur ? cur + '\n' + l : l;
+  });
+  if (cur) msgs.push(cur);
+  let sent = 0;
+  msgs.forEach(function (m) { if (tgNotify_('expiry', m)) sent++; });
+  if (!force) P.setProperty('EXPIRY_ALERT_LAST', today);
+  return { ok: true, expired: past.length, soon: soon.length, later: later, messages: msgs.length, sent: sent };
+}
+/** Sheet menu: sends the expiry alert now. */
+function menuExpiryAlert() {
+  const r = expiryWeeklyAlert(true);
+  try {
+    SpreadsheetApp.getUi().alert(r.sent ? '✅ أُرسل تنبيه الصلاحية إلى مجموعة تيليجرام (منتهي: ' + r.expired + ' · قريب الانتهاء: ' + r.soon + ').'
+      : '❌ لم يُرسل التنبيه: تحقق من إعدادات تيليجرام، أو أن نوع التنبيه expiry غير موقوف في TELEGRAM_OFF.');
+  } catch (e) {}
+  return r;
 }
 
 /* =====================================================================================
@@ -2894,6 +2952,7 @@ function importFromShopify_(days) {
 function syncBosta(only, opts) {
   if (typeof only !== 'string') only = '';        // a time trigger passes an event object here
   opts = opts && typeof opts === 'object' && !opts.triggerUid ? opts : {};
+  if (!only) { try { ensureExpiryTrigger_(); } catch (e) { console.error('expiry trigger', e.message); } }   // weekly expiry alert, no setup step
   // the hourly run: not while the 14-day job (or another run) is checking; the job holds the flag itself
   const own = !only && !opts.skipImport;
   if (own && !bostaBusy_(true)) return { skipped: 'busy' };

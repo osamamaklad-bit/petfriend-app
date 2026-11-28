@@ -99,6 +99,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   zero padding), then by name; read-only except the expiry date. Shopify 2026 variants can have several
   barcodes (`barcodes`); `barcode` is deprecated but still returns the first one.
 - Expiry report (Today): active products with `custom.expiry_date` past or within 90 days, cached 1 hour.
+- Weekly expiry alert (Telegram group, kind `expiry`): `expiryWeeklyAlert`, every Saturday ~10:00 (daily trigger that sends
+  only on Saturday, once a day: `EXPIRY_ALERT_LAST`; installed by itself from the hourly `syncBosta` via
+  `ensureExpiryTrigger_`). Lists products IN STOCK that have expired or expire within `EXPIRY_ALERT_DAYS` (default 30),
+  each with date, days, stock and bin, + a count of the rest within 90 days; split into several messages under
+  Telegram's limit. Sheet menu "إرسال تنبيه الصلاحية الآن" (`menuExpiryAlert`) sends it at once.
 - Bosta bulky check (`syncBosta`, hourly trigger from `installTrigger`): new shipments come into `Tracking` from
   shipment photos, the Bosta wallet feed (`BOSTA_FEES_URL`, up to `BOSTA_FEES_PAGES` pages, default 5) and Bosta
   numbers on Shopify fulfillments (last 7 days). Checked newest first; sizes matching `FLAG_REGEX` (default
@@ -141,7 +146,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
 - Telegram group notifications (server only): `tgNotify_` sends to `TELEGRAM_CHAT_ID` with `TELEGRAM_BOT_TOKEN` (Script
   Properties, never in code): new pick list, new bulky shipment, errors (once per part/action per 30 min; wrong passes
   excluded) and the 21:00 daily report (`dailyTelegramReport`, trigger from `installTelegramTrigger`). Setup helpers:
-  `telegramFindChat`, `testTelegram`. `TELEGRAM_OFF` silences kinds (picklist, bulky, errors, daily). A failed send
+  `telegramFindChat`, `testTelegram`. `TELEGRAM_OFF` silences kinds (picklist, bulky, errors, daily, tasks, requests, expiry). A failed send
   never breaks an action and is never logged to Errors (it would notify again).
 - Secrets: the Apps Script Project Settings page saves ALL Script Properties at once, so a stale page / second tab puts
   old secrets back (seen with CLIENT_SECRET, also in the owner's other projects; the live project only has Code.js and
