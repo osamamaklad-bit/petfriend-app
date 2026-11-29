@@ -158,6 +158,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   else the one Bosta knows (only if Bosta refuses the 10 is the 9 tried); neither known = "not found in Bosta". Used by
   `saveShipment`, `saveReturn`, `checkWaybill_` (Fulfill / Save tracking) and `processReturn`; replies carry `tn` (the
   number really saved) and the Shipments screen shows it. 9 digits are the minimum; search matches the last 10 or 9.
+- Several shipment photos (owner, 2026-11-29): Shipments / Return shipments: after a save, "📷 Another photo of this
+  shipment" (`morePhoto` / `saveMore`) adds photos to the SAME number (force, so no "already saved" warning; other
+  carriers: same ref with `saveOther`); the warning stays for the same label scanned again later. The button hides when a
+  new number is typed or Other carrier is switched. Orders page (Fulfill, Returns, Save tracking): the photo step holds up
+  to 5 photos (`state.photo` is a list; "＋ Photo", ✕ clears); the server takes `photo` as one data URL or a list of up
+  to `ORDER_PHOTOS_MAX` (5) (`orderPhotos_`), one `Shipments` row each, `Tracking` counts them all.
 - Return shipments (own tab): `saveReturn` saves photos with carrier `Bosta return` (other carriers: `<carrier> return`),
   never touches `Tracking`; logged as `return photo`.
 - Photo log ("Log" in Shipments and Return shipments): `getShipmentLog(pin, period, kind, text)` reads the `Shipments`

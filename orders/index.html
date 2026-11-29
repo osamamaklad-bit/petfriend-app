@@ -122,6 +122,9 @@
   .steps .st button.big { background: var(--accent); border-color: var(--accent); color: var(--on); padding: 9px 14px; }
   .steps .st button:disabled { opacity: .45; }
   .steps .st img { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex: none; }
+  /* up to 5 shipment photos (owner, 2026-11-29): thumbnails on their own line under the step */
+  .steps .st.multi { flex-wrap: wrap; }
+  .steps .st .thumbs { flex-basis: 100%; display: flex; gap: 6px; flex-wrap: wrap; padding-inline-start: 34px; }
   .donecard { background: var(--warn-bg); border: 2px solid var(--warn); color: var(--warn); border-radius: 12px; padding: 12px 14px; font-weight: 600; margin-bottom: 8px; }
   .donecard.existing { background: var(--card); border-color: var(--line); color: var(--muted); font-weight: 400; display: flex; gap: 6px; flex-wrap: wrap; }
   .donecard.existing b { color: var(--ink); }
@@ -298,7 +301,7 @@
   </div>
   <button class="ghost" id="labelsBtn" hidden>Print labels</button>
   <div id="trackLine" class="steps" hidden></div>
-  <input type="file" id="photoIn" accept="image/*" capture="environment" hidden>
+  <input type="file" id="photoIn" accept="image/*" capture="environment" multiple hidden>
   <div id="list"></div>
 </main>
 
@@ -890,9 +893,15 @@
     tl.appendChild(s1);
     // step 2
     const s2 = mk(state.photo ? '✓' : '2', state.photo ? 'ok' : tr && !optSteps() ? 'now' : 'off'), t2 = document.createElement('div'); t2.className = 'tx';
-    if (state.photo) {
-      const im = document.createElement('img'); im.src = state.photo; im.alt = '';
-      s2.appendChild(im); t2.textContent = 'Photo taken'; s2.appendChild(t2); s2.appendChild(btn('Take again', 'photoBtn'));
+    if (state.photo) {   // a list of up to PHOTOS_MAX photos
+      s2.classList.add('multi');
+      t2.textContent = state.photo.length === 1 ? 'Photo taken' : 'Photos taken: ' + state.photo.length;
+      s2.appendChild(t2);
+      if (state.photo.length < PHOTOS_MAX) s2.appendChild(btn('＋ Photo', 'photoBtn'));
+      const x = btn('✕', 'photoClear'); x.setAttribute('aria-label', 'Remove the photos'); s2.appendChild(x);
+      const th = document.createElement('div'); th.className = 'thumbs';
+      state.photo.forEach(function (p) { const im = document.createElement('img'); im.src = p; im.alt = ''; th.appendChild(im); });
+      s2.appendChild(th);
     } else {
       t2.textContent = ret ? 'Step 2: photo of the return shipment' : optSteps() ? 'Optional: photo of the shipment' : 'Step 2: photo of the shipment';
       s2.appendChild(t2);
@@ -914,11 +923,14 @@
       img.src = url;
     });
   }
+  const PHOTOS_MAX = 5;   // shipment photos per order action (the server takes up to 5)
   $('photoIn').addEventListener('change', async function () {
-    const f = this.files && this.files[0]; this.value = '';
-    if (!f || !state.order) return;
+    const fs = Array.prototype.slice.call(this.files || []); this.value = '';
+    if (!fs.length || !state.order) return;
     try {
-      state.photo = await shrinkPhoto(f);
+      const list = (state.photo || []).slice();
+      for (const f of fs) { if (list.length < PHOTOS_MAX) list.push(await shrinkPhoto(f)); }
+      state.photo = list;
       render(); feedback('ok');
       say(readyMsg(), 'ok');
     } catch (e) { say(e.message, 'bad'); feedback('bad'); }
@@ -934,7 +946,8 @@
     return totalGot() === totalNeed() ? 'Ready: tap Fulfill.' : 'Scan the remaining items.';
   }
   $('trackLine').addEventListener('click', async function (e) {
-    if (e.target.closest('#photoBtn')) { if (state.tracking) $('photoIn').click(); return; }
+    if (e.target.closest('#photoBtn')) { if (state.tracking && (!state.photo || state.photo.length < PHOTOS_MAX)) $('photoIn').click(); return; }
+    if (e.target.closest('#photoClear')) { state.photo = null; render(); say(readyMsg(), 'warn'); return; }
     if (e.target.closest('#trackClear')) { state.tracking = null; state.photo = null; state.pendingRef = ''; state.photo = null; render(); say(readyMsg(), 'warn'); return; }
     if (e.target.closest('#otherBtn')) {
       const ref = state.pendingRef;

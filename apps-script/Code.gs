@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-29.6';
+const SERVER_VERSION = '2026-11-29.7';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -506,29 +506,44 @@ function bostaTrackingUrl_(tn) {
 
 /* Fulfill and Returns need the shipment: its barcode scanned (step 1) and a photo of it (step 2), owner's rule. The
  * photo is saved like a Shipments photo (Drive + sheet "Shipments"; a Bosta one is also followed by the bulky check). */
+/* The shipment photos sent with an order action: one photo (older app) or a list of up to ORDER_PHOTOS_MAX
+ * (owner, 2026-11-29). Each must be a real photo of at most 8 MB. */
+const ORDER_PHOTOS_MAX = 5;
+function orderPhotos_(photo) {
+  const list = (Array.isArray(photo) ? photo : [photo]).filter(function (p) { return p; });
+  if (list.length > ORDER_PHOTOS_MAX) throw uerr_('At most 5 photos');
+  list.forEach(function (p) {
+    if (!/^data:image\/(jpeg|png|webp);base64,/.test(String(p))) throw uerr_('The photo could not be read: take it again');
+    if (String(p).length > 8 * 1024 * 1024) throw uerr_('The photo is too large: take it again');
+  });
+  return list;
+}
 function needShipmentPhoto_(code, photo) {
   if (!String(code || '').trim()) throw uerr_('Step 1: scan the shipment barcode first');
-  if (!/^data:image\/(jpeg|png|webp);base64,/.test(String(photo || ''))) throw uerr_('Step 2: take the shipment photo first');
-  if (String(photo).length > 8 * 1024 * 1024) throw uerr_('The photo is too large: take it again');
+  if (!(Array.isArray(photo) ? photo : [photo]).some(function (p) { return /^data:image\/(jpeg|png|webp);base64,/.test(String(p || '')); })) throw uerr_('Step 2: take the shipment photo first');
+  orderPhotos_(photo);
 }
 /** Saves the shipment photo of an order (after Shopify accepted the fulfillment / return). Never fails the action:
  *  a problem is reported back as photo: false. */
 function saveOrderPhoto_(o) {
   try {
-    const tn = String(o.tn), now = new Date(), user = Session.getActiveUser().getEmail() || 'app';
+    const tn = String(o.tn), now = new Date(), user = Session.getActiveUser().getEmail() || 'app', photos = orderPhotos_(o.photo);
+    if (!photos.length) return false;
     const lock = LockService.getScriptLock(); lock.waitLock(20000);
     try {
-      const mime = (/^data:(image\/\w+);/.exec(o.photo) || [])[1] || 'image/jpeg';
-      const file = folder_().createFile(Utilities.newBlob(Utilities.base64Decode(String(o.photo).split(',')[1]), mime,
-        (o.isReturn ? 'RETURN_' : '') + tn.replace(/[^\w-]/g, '_') + '_' + Utilities.formatDate(now, 'Africa/Cairo', 'yyyyMMdd-HHmmss') + '_1.jpg'));
-      carrierCol_().appendRow([now, "'" + tn, file.getId(), file.getUrl(), sheetText_('Order ' + (o.order || '')), user, sheetText_(o.carrier + (o.isReturn ? ' return' : ''))]);
+      photos.forEach(function (ph, i) {
+        const mime = (/^data:(image\/\w+);/.exec(ph) || [])[1] || 'image/jpeg';
+        const file = folder_().createFile(Utilities.newBlob(Utilities.base64Decode(String(ph).split(',')[1]), mime,
+          (o.isReturn ? 'RETURN_' : '') + tn.replace(/[^\w-]/g, '_') + '_' + Utilities.formatDate(now, 'Africa/Cairo', 'yyyyMMdd-HHmmss') + '_' + (i + 1) + '.jpg'));
+        carrierCol_().appendRow([now, "'" + tn, file.getId(), file.getUrl(), sheetText_('Order ' + (o.order || '')), user, sheetText_(o.carrier + (o.isReturn ? ' return' : ''))]);
+      });
       if (!o.isReturn && o.carrier === 'Bosta') {                       // followed by the bulky check, like a Shipments photo
         const r = findRow_('Tracking', tn), t = sh_('Tracking');
-        if (r) t.getRange(r, 3).setValue(Number(t.getRange(r, 3).getValue()) + 1);
-        else t.appendRow(["'" + tn, now, 1, '', '', false]);
+        if (r) t.getRange(r, 3).setValue(Number(t.getRange(r, 3).getValue()) + photos.length);
+        else t.appendRow(["'" + tn, now, photos.length, '', '', false]);
       }
     } finally { lock.releaseLock(); }
-    logActivity_('Shipments', o.isReturn ? 'return photo' : 'photo', tn, 1, { order: o.order || '', carrier: o.carrier });
+    logActivity_('Shipments', o.isReturn ? 'return photo' : 'photo', tn, photos.length, { order: o.order || '', carrier: o.carrier });
     return true;
   } catch (e) { logError_('Shipments', 'order photo', e); return false; }
 }
@@ -536,8 +551,7 @@ function saveOrderPhoto_(o) {
 function fulfill_(items, notify, orderName, tracking, photo, carrier) {
   if (!items || !items.length) return { ok: false, error: 'No items' };
   // the waybill and the photo are optional in Fulfill (owner, 2026-11-28); a photo sent must be a real photo
-  if (photo && !/^data:image\/(jpeg|png|webp);base64,/.test(String(photo))) throw uerr_('The photo could not be read: take it again');
-  if (photo && String(photo).length > 8 * 1024 * 1024) throw uerr_('The photo is too large: take it again');
+  if (!orderPhotos_(photo).length) photo = null;    // checks each photo sent (up to 5)
   // a Bosta waybill scanned with the order: checked again here, so only a real Bosta number for this order is saved
   let track = null;
   carrier = String(carrier || '').trim().slice(0, 40);

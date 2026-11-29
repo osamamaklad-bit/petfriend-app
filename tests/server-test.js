@@ -166,6 +166,11 @@ r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderN
 check('Returns: create + restock', r, r.ok && r.returnName === '#1001-R1' && fetches.some(f => f.q.includes('reverseFulfillmentOrderDispose')));
 check('Returns: the return shipment photo is saved as a return photo (not followed in Tracking)', sheets.Shipments && sheets.Shipments.rows.at(-1),
   r.photo === true && sheets.Shipments.rows.at(-1)[6] === 'Bosta return' && String(sheets.Shipments.rows.at(-1)[1]) === '2222222222' && !(sheets.Tracking && sheets.Tracking.rows.some(x => String(x[0]) === '2222222222' && x[2] > 0 && false)));
+{ const b0 = sheets.Shipments ? sheets.Shipments.rows.length : 0;
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: true, reason: 'DEFECTIVE', shipment: '2222222222', photo: [PH, PH], items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
+  check('Returns: 2 photos of the return shipment -> 2 rows (carrier Bosta return)', sheets.Shipments.rows.slice(b0).map(x => x[6]), r.ok && sheets.Shipments.rows.length === b0 + 2 && sheets.Shipments.rows.slice(b0).every(x => x[6] === 'Bosta return'));
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: true, reason: 'DEFECTIVE', shipment: '2222222222', photo: [], items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
+  check('Returns: an empty photo list = step 2 missing', r, r.ok === false && /Step 2/.test(r.error)); }
 r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', restock: true, reason: 'DEFECTIVE', photo: PH, items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
 check('Returns: refused without the return shipment barcode', r, r.ok === false && /Step 1/.test(r.error));
 r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', restock: true, reason: 'DEFECTIVE', shipment: '2222222222', items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
@@ -488,7 +493,7 @@ post({ fn: 'saveShipment', args: ['2222', '4444444444', ['data:image/jpeg;base64
 r = post({ fn: 'getShipment', args: ['2222', '4444444444'] });
 check('Search: return photos flagged, carrier stays Bosta', r.result, r.result.returned === true && r.result.carrier === 'Bosta' && r.result.photos.filter(p => p.ret).length === 3 && r.result.photos.filter(p => !p.ret).length === 1);
 r = post({ action: 'dailySummary', key: 'kkk' });
-check('Today: return photos counted apart (incl. the 2 from Returns above + the 9-digit one)', r.returnPhotos, r.ok && r.returnPhotos.count === 6 && r.returnPhotos.qty === 7);
+check('Today: return photos counted apart (incl. the Returns above, one with 2 photos, + the 9-digit one)', r.returnPhotos, r.ok && r.returnPhotos.count === 7 && r.returnPhotos.qty === 9);
 
 // ---- Fulfill with a Bosta waybill
 r = post({ action: 'checkWaybill', key: 'kkk', code: '2222222222', orderName: '#1007' });
@@ -525,6 +530,16 @@ r = post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, tra
 const phRow = sheets.Shipments.rows.at(-1);
 check('Fulfill: the photo is saved with the shipment photos (Drive + Shipments, carrier Bosta, order in the note)', phRow,
   r.ok && r.photo === true && sheets.Shipments.rows.length === shBefore + 1 && String(phRow[1]) === '2222222222' && phRow[4] === 'Order #1007' && phRow[6] === 'Bosta');
+// up to 5 photos per order action (owner, 2026-11-29)
+let sb = sheets.Shipments.rows.length; const trkN = () => Number((sheets.Tracking.rows.find(x => String(x[0]).replace(/^'/, '') === '2222222222') || [])[2]);
+let tb = trkN();
+r = post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, tracking: '2222222222', photo: [PH, PH, PH], items: [{ foId: 'FO7', foliId: 'L1', qty: 1 }] });
+check('Fulfill: 3 photos -> 3 rows in Shipments, Tracking counts 3 more', [sheets.Shipments.rows.length - sb, trkN() - tb], r.ok && r.photo === true && sheets.Shipments.rows.length === sb + 3 && trkN() === tb + 3);
+ctx.__ful = null; sb = sheets.Shipments.rows.length;
+r = post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, tracking: '2222222222', photo: [PH, PH, PH, PH, PH, PH], items: [{ foId: 'FO7', foliId: 'L1', qty: 1 }] });
+check('Fulfill: 6 photos refused before anything is fulfilled', r, r.ok === false && /At most 5 photos/.test(r.error) && ctx.__ful === null && sheets.Shipments.rows.length === sb);
+r = post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, tracking: '2222222222', photo: [PH, 'not a photo'], items: [{ foId: 'FO7', foliId: 'L1', qty: 1 }] });
+check('Fulfill: one broken photo in the list refuses the action', r, r.ok === false && ctx.__ful === null);
 ctx.__ful = null;
 r = post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, tracking: 'JD014600003', carrier: 'Aramex', photo: PH, items: [{ foId: 'FO7', foliId: 'L1', qty: 1 }] });
 check('Fulfill: another carrier is kept as typed (no Bosta check), photo saved with that carrier, not in Tracking', [ctx.__ful && ctx.__ful.trackingInfo, sheets.Shipments.rows.at(-1)],

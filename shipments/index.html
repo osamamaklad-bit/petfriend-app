@@ -47,13 +47,14 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
     <div class="row"><input id="car" list="cars" placeholder="Carrier (Aramex, J&amp;T, courier...)"><datalist id="cars"><option>Aramex</option><option>J&amp;T</option><option>Mylerz</option><option>R2S</option><option>Private courier</option></datalist></div>
     <div class="row"><input id="ref" placeholder="Reference (empty = auto code)" oninput="this.value=this.value.toUpperCase().replace(/\s+/g,'')"><button onclick="scan('ref')">Scan</button></div>
   </div>
-  <div class="row" id="bRow"><input id="tn" inputmode="numeric" placeholder="Barcode number (last 9 or 10 digits)" oninput="this.value=this.value.replace(/\D/g,'').slice(-10)" onkeydown="if(event.key==='Enter')snap.click()"><button onclick="scan()">Scan</button></div>
+  <div class="row" id="bRow"><input id="tn" inputmode="numeric" placeholder="Barcode number (last 9 or 10 digits)" oninput="this.value=this.value.replace(/\D/g,'').slice(-10);noMore()" onkeydown="if(event.key==='Enter')snap.click()"><button onclick="scan()">Scan</button></div>
   <div id="reader"></div>
   <div class="row"><button class="p" style="flex:1" onclick="snap.click()">Take photo</button></div>
   <input id="snap" type="file" accept="image/*" capture="environment" multiple class="hide" onchange="addPhotos(this.files)">
   <div class="thumbs" id="th"></div>
   <input id="note" placeholder="Note (optional)" style="width:100%">
   <button id="force" class="hide" style="width:100%;margin-top:8px" onclick="autoSave(pending,true)">Add photo anyway</button>
+  <button id="more" class="hide" style="width:100%;margin-top:8px" onclick="morePhoto()">📷 Another photo of this shipment</button>
 </div>
 <div id="v2" class="hide">
   <div class="row"><input id="q" placeholder="Tracking number or code" oninput="this.value=this.value.toUpperCase().replace(/\s+/g,'')" onkeydown="if(event.key==='Enter')find()"><button class="p" onclick="find()">Search</button><button onclick="scan('q')">Scan</button></div>
@@ -88,11 +89,24 @@ function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggl
   $('v1').classList.toggle('hide',n===2||n===4); $('v2').classList.toggle('hide',n!==2); $('v4').classList.toggle('hide',n!==4);
   [1,2,3,4].forEach(i=>$('t'+i).classList.toggle('on',i===n));
   if(n===4) loadLog();
-  $('force').classList.add('hide'); $('th').innerHTML=''; lastTn=''; say('') }
+  $('force').classList.add('hide'); noMore(); $('th').innerHTML=''; lastTn=''; say('') }
+/* More photos of the shipment just saved (owner, 2026-11-29): the button adds them to the same number, without the
+ * "already saved" warning (that one stays for the same label scanned again later). */
+let lastSaved=null, moreMode=false;
+function showMore(s){ lastSaved=s; moreMode=false; $('more').classList.remove('hide') }
+function noMore(){ lastSaved=null; moreMode=false; $('more').classList.add('hide') }
+async function morePhoto(){ if(!lastSaved||busy) return; try{ if(qr) await qr.stop() }catch(e){} moreMode=true; $('snap').click() }
+function saveMore(list){
+  const s=lastSaved; if(!s) return; busy=true; say('Saving...');
+  const ok=r=>{ busy=false; say('Added to the same shipment'+': '+(s.ref||s.tn)); $('note').value='' };
+  if(s.ref) google.script.run.withSuccessHandler(ok).withFailureHandler(fail).saveOther(pin,s.car,s.ref,list,$('note').value,s.ret);
+  else google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[s.ret?'saveReturn':'saveShipment'](pin,s.tn,list,$('note').value,true);
+}
 function fail(e){say(e.message||String(e),true);busy=false;if(/PIN/.test(e.message||'')){lock();say('');noPass(true,true)}}
 function shrink(file){return new Promise(ok=>{const im=new Image();im.onload=()=>{const s=Math.min(1,1280/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.7))};im.src=URL.createObjectURL(file)})}
 async function addPhotos(fs){
   const list=[];
+  if(moreMode&&lastSaved){ moreMode=false; for(const f of fs) list.push(await shrink(f)); $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join(''); return saveMore(list) }
   for(const f of fs){ list.push(await shrink(f));
     if(!other&&$('tn').value.length<9){ try{ const r=new Html5Qrcode('reader'); const t=await r.scanFile(f,false); $('tn').value=t.replace(/\D/g,'').slice(-10); r.clear() }catch(e){} } }
   $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join('');
@@ -126,7 +140,7 @@ async function scan(target){
   }) }
   catch(e){ say('Camera blocked here. Type the number or take a photo of the label instead.',true) }
 }
-function setOther(on){ other=on; $('bRow').classList.toggle('hide',on); $('oRow').classList.toggle('hide',!on); $('force').classList.add('hide');
+function setOther(on){ other=on; noMore(); $('bRow').classList.toggle('hide',on); $('oRow').classList.toggle('hide',!on); $('force').classList.add('hide');
   $('oBtn').classList.toggle('on',on); $('oBtn').textContent=on?'Back to Bosta':'Other carrier / no tracking'; $('th').innerHTML=''; say('');
   if(on&&!$('car').value) try{$('car').value=localStorage.getItem('pfs_car')||''}catch(e){} }
 function saveOther(list){
@@ -135,6 +149,7 @@ function saveOther(list){
   busy=true; say('Saving...');
   google.script.run.withSuccessHandler(r=>{ busy=false; $('ref').value=''; $('note').value=''; $('th').innerHTML='';
     $('msg').innerHTML=(ret?'Return saved: ':'Saved ')+r.saved+' photo(s) · '+car+'<br><b style="font-size:22px;color:var(--ink)">'+esc(r.ref)+'</b>'; $('msg').className='msg';
+    showMore({ref:r.ref,car:car,ret:ret});
   }).withFailureHandler(fail).saveOther(pin,car,$('ref').value,list,$('note').value,ret)
 }
 function autoSave(list,force){
@@ -143,7 +158,7 @@ function autoSave(list,force){
   google.script.run.withSuccessHandler(r=>{ busy=false; lastTn=tn; lastAt=Date.now();
     const n=r.tn||tn;   // the number really used: the last 10 digits, or the last 9 when Bosta knows only those
     if(r.duplicate){ say((ret?'Return '+n+' is already saved (':n+' is already saved (')+r.at+'). Not duplicated.',true); $('force').classList.remove('hide') }
-    else { say((ret?'Return saved: ':'Saved ')+n+(camMode?'. Scan the next one...':'')); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
+    else { say((ret?'Return saved: ':'Saved ')+n+(camMode?'. Scan the next one...':'')); showMore({tn:n,ret:ret}); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
   }).withFailureHandler(fail)[ret?'saveReturn':'saveShipment'](pin,tn,list,$('note').value,!!force)
 }
 function find(){
