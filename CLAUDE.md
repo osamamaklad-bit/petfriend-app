@@ -49,7 +49,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   variant added up), not editable. "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
   one 50x25 mm page per label) and `saveLabels` stores it in the Drive folder "PetFriend Labels" (`LABELS_FOLDER_ID`);
   "Print here" uses the browser. Tests decode the printed barcodes with html5-qrcode.
-- `sw.js`: offline cache. **Bump `CACHE` on every release.**
+- `sw.js`: offline cache. **Bump `CACHE` on every release.** Pages and scripts: network first (no-cache), cache when offline.
+  `vendor/` and `fonts/`: cache first (never change within a release), so the camera and labels open without a network check.
 - `apps-script/Code.gs`: the ONE Google Apps Script server for every tab. Bump `SERVER_VERSION` on every change.
 - `tests/server-test.js`: runs `Code.gs` in Node with fake Google, Shopify and Bosta services:
   `node tests/server-test.js apps-script/Code.gs`. Add a check for every server change.
@@ -124,6 +125,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   goes to the group). The long Bosta runs use their own cache flag `bosta_busy` (`bostaBusy_`), never the script lock for
   minutes (that blocked adding an employee: "Lock timeout"); the hourly run skips while the job runs. Found 2026-11-25: Tracking only got photographed shipments after 11/11 (wallet feed added nothing). Dated by Bosta's
   shipment date (`ShipmentDate`, column 15 of `Bulky`), else the day it was found.
+  Key refused (2026-11-29): a 401 / 403 on a shipment lookup (`bosta_`) saves `BOSTA_KEY_BAD` ({since, last, code, told}),
+  tells the group once a day (kind `errors`), stops the check at once (`st.keyBad`, no per-shipment failures, a fee-feed
+  401 is not logged as a second problem) and the Dashboard shows a red bar + the Bosta tile says so (`bostaStatus_().keyBad`).
+  The first accepted lookup clears it and tells the group.
 - Fulfill: the waybill scan and the photo are OPTIONAL (owner, 2026-11-28): Fulfill works with neither; a scanned waybill
   is still checked and saved, a photo (only after a waybill) still saved. Panel shows "Optional: ..." (`optSteps()`).
 - Returns and "Save tracking" (order already fulfilled) REQUIRE two steps (owner's rule), shown as a 2-step panel
@@ -220,7 +225,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   finished tasks, and one morning list of everyone's open tasks.
 - Returns don't refund money; refunds are done in Shopify admin.
 - Logs: the `Activity` sheet records fulfill / return / receive / pick list / photo actions, and the `Errors`
-  sheet records server errors (wrong PIN or app key excluded). Both are kept for 60 days and summed up in the Today tab.
+  sheet records server errors (wrong PIN or app key excluded; scanning / typing mistakes are `uerr_` in every API,
+  Shipments too: short barcode, not in Bosta, no photo, unknown purchase order, nothing left to receive). Both are kept for 60 days and summed up in the Today tab.
 
 ## Security rules (review 2026-11-29)
 

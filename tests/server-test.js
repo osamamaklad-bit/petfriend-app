@@ -127,11 +127,12 @@ const ctx = {
     else if (url.includes('api.telegram.org') && url.endsWith('/getUpdates') && ctx.__tgUpdates) { ctx.__tgOffsets = (ctx.__tgOffsets || []).concat([body.offset]); ans = { ok: true, result: ctx.__tgUpdates }; ctx.__tgUpdates = []; }
     else if (url.includes('api.telegram.org')) { if (url.endsWith('/getUpdates')) ans = { ok: true, result: [{ message: { chat: { id: -100777, type: 'supergroup', title: 'PetFriend staff' } } }, { message: { chat: { id: 5, type: 'private' } } }] };
       else { ctx.__tg = (ctx.__tg || []).concat([{ url, body }]); ans = { ok: true, result: { message_id: 1 } }; } }
+    else if (url.includes('bosta') && ctx.__bostaKey401 && (url.includes('deliveries/business') || url.includes('wallet'))) { code = 401; ans = {}; }
     else if (url.includes('deliveries/search')) { const pg = body.pageNumber; ans = { data: { deliveries: pg === 1 ? [{ trackingNumber: '4440000001', createdAt: new Date(Date.now() - 2 * 864e5).toISOString() },
       { trackingNumber: '4440000002', createdAt: new Date(Date.now() - 5 * 864e5).toISOString() }] : [{ trackingNumber: '4440000009', createdAt: new Date(Date.now() - 40 * 864e5).toISOString() }] } }; }
     else if (url.includes('wallet/transactions')) { const pg = +(url.match(/page=(\d+)/) || [0, 1])[1]; ctx.__feedPages = (ctx.__feedPages || 0) + 1;
       ans = { data: { transactions: pg === 1 ? [{ type: 'cashout' }, { trackingNumber: '5550000001' }] : pg === 2 ? [{ trackingNumber: 5550000002 }, { delivery: { trackingNumber: '5550000001' } }] : [] } }; }
-    else if (url.includes('bosta') && url.split('/').pop() === '7770000001') { code = 401; ans = {}; }
+    else if (url.includes('bosta') && url.split('/').pop() === '7770000001') { code = 500; ans = {}; }
     else if (url.includes('bosta')) { const tn = url.split('/').pop(); ctx.__bostaAsked = (ctx.__bostaAsked || []).concat([tn]); if (/^1{9,10}$/.test(tn) || tn === '4123456789') { code = 404; ans = {}; } else ans = { data: { createdAt: tn === '5550000002' ? '2026-10-01T09:00:00.000Z' : undefined, state: { value: 'Delivered' }, log: [], wallet: { cashCycle: { size: 'Light Bulky', bosta_fees: 55 } }, businessReference: tn === '2222222222' ? 'petsfriend-5972:#1007' : tn === '8888888888' || tn === '8888888889' ? 'petsfriend-5972:#1008' : '#1001' } }; }
     else ans = shopifyAnswer(url, body);
     return { getResponseCode: () => code, getContentText: () => JSON.stringify(ans) }; } },
@@ -450,7 +451,7 @@ let st = ctx.syncBosta({ triggerUid: '1' });
 const trk = sheets.Tracking.rows.map(x => String(x[0]));
 check('Bosta: numbers from wallet pages 1 and 2 (number or text) imported once', st.fees, st.fees.pages === 3 && ['5550000001', '5550000002'].every(t => trk.filter(x => x === t).length === 1));
 check('Bosta: Bosta numbers on Shopify fulfillments imported, other carriers skipped', st.shopify, st.shopify.found === 1 && trk.filter(x => x === '6660000001').length === 1 && !trk.some(x => /0141/.test(x)));
-check('Bosta: a failing shipment (401) -> one line in Errors with the count', sheets.Errors.rows.slice(1, errN + 1), st.failed === 1 && sheets.Errors.getLastRow() === errN + 1 && /1 shipment\(s\) failed.*7770000001.*401/.test(sheets.Errors.rows[errN][3]));
+check('Bosta: a failing shipment (Bosta 500) -> one line in Errors with the count', sheets.Errors.rows.slice(1, errN + 1), st.failed === 1 && sheets.Errors.getLastRow() === errN + 1 && /1 shipment\(s\) failed.*7770000001.*500/.test(sheets.Errors.rows[errN][3]));
 check('Bosta: newly found bulky shipment logged to Activity', st.bulkyNew, st.bulkyNew >= 1 && sheets.Activity.rows.some(x => x[1] === 'Shipments' && x[2] === 'bulky'));
 r = post({ action: 'dailySummary', key: 'kkk' });
 check('Today: Bosta sync status (last run, open shipments, bulky today)', r.bosta, r.ok && r.bosta.last && r.bosta.last.checked === st.checked && r.bosta.open >= 1 && typeof r.bosta.trigger === 'boolean' && r.bulky.count >= 1);
@@ -1152,6 +1153,34 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   delete ctx.__cache['badlogin_Orders']; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
   r = post({ action: 'listOrders', key: 'kkk' });
   check('Security: after the 15 minutes the right pass works again', r, r.ok !== false);
+}
+
+// ---- Bosta refuses the API key (2026-11-29): stop at once, the group told once a day, Dashboard bar, cleared when it works
+{
+  props.TELEGRAM_BOT_TOKEN = '123:abc'; props.TELEGRAM_CHAT_ID = '-100777'; ctx.__tg = [];
+  const T = sheets.Tracking, base = T.rows.length;
+  for (let i = 0; i < 5; i++) T.rows.push(["'88800000" + i + '0', new Date(), 0, '', '', false]);
+  ctx.__bostaKey401 = true; ctx.__bostaAsked = []; const e0 = sheets.Errors.getLastRow();
+  let st = ctx.syncBosta({ triggerUid: '9' });
+  const asked = (ctx.__bostaAsked || []).length;
+  check('Bosta key refused: the check stops at the first refusal, no Errors lines, the group told once', [st, sheets.Errors.rows.slice(e0)],
+    st.keyBad === true && st.checked === 1 && st.failed === 0 && st.more === false && st.fees.error && sheets.Errors.rows.slice(e0).filter(x => x[0] && x[2] !== 'secret changed').length === 0
+    && ctx.__tg.filter(x => /رفضت بوسطة مفتاح الربط/.test(x.body.text)).length === 1);
+  ctx.syncBosta({ triggerUid: '9' });
+  check('Bosta key refused: told only once a day', ctx.__tg.map(x => x.body.text), ctx.__tg.filter(x => /رفضت بوسطة/.test(x.body.text)).length === 1);
+  let r = post({ action: 'dailySummary', key: 'kkk' });
+  check('Bosta key refused: the Dashboard gets it (since, code)', r.bosta.keyBad, r.bosta.keyBad && r.bosta.keyBad.code === 401 && !!r.bosta.keyBad.since);
+  ctx.__bostaKey401 = false; ctx.__tg = [];
+  st = ctx.syncBosta({ triggerUid: '9' });
+  r = post({ action: 'dailySummary', key: 'kkk' });
+  check('Bosta key works again: cleared, the group told, the check goes on', [st, r.bosta.keyBad], !r.bosta.keyBad && !st.keyBad && st.checked > 1 && ctx.__tg.filter(x => /عاد مفتاح بوسطة/.test(x.body.text)).length === 1);
+  T.rows.length = base; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
+  // scanning / typing mistakes are shown in the app, not logged
+  const e1 = sheets.Errors.getLastRow();
+  r = post({ fn: 'saveShipment', args: ['2222', '12', ['data:image/jpeg;base64,AA'], ''] });
+  const r2 = post({ action: 'getPO', key: 'kkk', query: '99999999' });
+  check('Typing mistakes (short barcode, unknown purchase order) are shown, not logged in Errors', [r, r2, sheets.Errors.rows.slice(e1)],
+    /9 digits/.test(r.error) && r2.ok === false && /not found/.test(r2.error) && sheets.Errors.getLastRow() === e1);
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));
