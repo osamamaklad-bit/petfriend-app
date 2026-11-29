@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-29.8';
+const SERVER_VERSION = '2026-11-29.9';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1353,8 +1353,51 @@ function setPickListDone_(r) {
     }
     if (done) { const now = new Date(); s.getRange(s.getLastRow() + 1, 1, list.length, 2).setValues(list.map(function (id) { return [id, now]; })); }
   } finally { lock.releaseLock(); }
-  list.forEach(function (id) { logActivity_('Pick list', done ? 'done' : 'reopen', id, 0, many ? { bulk: list.length } : null); });
+  list.forEach(function (id) { logActivity_('Pick list', done ? 'done' : 'reopen', id, 0, r.auto ? { auto: true } : many ? { bulk: list.length } : null); });
+  if (!done) plReopened_(list);         // opened again by hand: the automatic finish leaves it alone
   return many ? { ok: true, ids: list, done: done, count: list.length } : { ok: true, id: list[0], done: done };
+}
+
+/* Automatic finish (owner, 2026-11-29): every hour (from syncBosta) an UNFINISHED pick list of the last 7 days whose
+ * orders are ALL fulfilled or cancelled in Shopify is marked finished, and the group gets one message. A list opened
+ * again by hand ("Open again", kept in PL_REOPENED) is left alone; a list with no orders, or an order Shopify did not
+ * answer for, is never finished. */
+function plReopened_(add) {
+  let m = {}; try { m = JSON.parse(P.getProperty('PL_REOPENED') || '{}'); } catch (e) { m = {}; }
+  if (add) {
+    const cut = Date.now() - 8 * 864e5;
+    add.forEach(function (id) { m[id] = Date.now(); });
+    Object.keys(m).forEach(function (id) { if (m[id] < cut) delete m[id]; });
+    try { P.setProperty('PL_REOPENED', JSON.stringify(m)); } catch (e) {}
+  }
+  return m;
+}
+function plAutoFinish_() {
+  const cutoff = Date.now() - 7 * 864e5, done = plDone_(), skip = plReopened_();
+  const open = plRows_().filter(function (row) {
+    const id = String(row[0]);
+    return id && !done[id] && !skip[id] && new Date(row[1]).getTime() >= cutoff && String(row[5] || '').replace(/^'/, '').split(',').filter(Boolean).length;
+  });
+  if (!open.length) return { checked: 0, finished: [] };
+  const idsOf = function (row) { return String(row[5] || '').replace(/^'/, '').split(',').filter(Boolean); };
+  const all = {}; open.forEach(function (row) { idsOf(row).forEach(function (id) { all[id] = 1; }); });
+  const list = Object.keys(all), state = {};
+  for (let i = 0; i < list.length; i += 100) {       // a failure stops here: nothing is finished on a guess
+    shopify_('query($ids: [ID!]!) { nodes(ids: $ids) { ... on Order { id cancelledAt displayFulfillmentStatus } } }', { ids: list.slice(i, i + 100) })
+      .nodes.forEach(function (n) { if (n && n.id) state[n.id] = n.cancelledAt ? 'CANCELLED' : n.displayFulfillmentStatus; });
+  }
+  const fin = open.filter(function (row) { return idsOf(row).every(function (id) { return state[id] === 'FULFILLED' || state[id] === 'CANCELLED'; }); });
+  if (!fin.length) return { checked: open.length, finished: [] };
+  setPickListDone_({ ids: fin.map(function (row) { return String(row[0]); }), done: true, auto: true });
+  const tz = 'Africa/Cairo', today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const line = function (row) {
+    const t = new Date(row[1]), n = idsOf(row).length;
+    return '• ' + (Utilities.formatDate(t, tz, 'yyyy-MM-dd') === today ? '' : Utilities.formatDate(t, tz, 'dd/MM') + ' ') + Utilities.formatDate(t, tz, 'HH:mm') +
+      ' — ' + n + (n === 1 ? ' طلب' : n === 2 ? ' طلبان' : n <= 10 ? ' طلبات' : ' طلبًا');
+  };
+  tgNotify_('picklist', '✅ انتهت ' + (fin.length === 1 ? 'قائمة تجميع' : fin.length + ' من قوائم التجميع') + ' تلقائيًا، لأن كل طلباتها جُهِّزت أو أُلغيت:\n' +
+    fin.slice(0, 20).map(line).join('\n') + (fin.length > 20 ? '\n…' : ''));
+  return { checked: open.length, finished: fin.map(function (row) { return String(row[0]); }) };
 }
 
 /** For the app: one pick list with its products. */
@@ -3085,6 +3128,8 @@ function syncBosta(only, opts) {
   if (typeof only !== 'string') only = '';        // a time trigger passes an event object here
   opts = opts && typeof opts === 'object' && !opts.triggerUid ? opts : {};
   if (!only) { try { ensureExpiryTrigger_(); } catch (e) { console.error('expiry trigger', e.message); } }   // weekly expiry alert, no setup step
+  // finished pick lists close by themselves (all their orders fulfilled or cancelled); not part of the Bosta check
+  if (!only && !opts.skipImport) { try { plAutoFinish_(); } catch (e) { logError_('Pick list', 'auto finish', e); } }
   // the hourly run: not while the 14-day job (or another run) is checking; the job holds the flag itself
   const own = !only && !opts.skipImport;
   if (own && !bostaBusy_(true)) return { skipped: 'busy' };

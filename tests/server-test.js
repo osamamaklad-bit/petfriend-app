@@ -60,7 +60,10 @@ function shopifyAnswer(url, body, headers) {
   }
   if (/fulfillment \{ id status \}/.test(q)) { ctx.__ful = body.variables.f; }
   if (/fulfillment \{ id status \}/.test(q)) return { data: { fulfillmentCreate: { fulfillment: { id: 'F1', status: 'SUCCESS' }, userErrors: [] } } };
-  if (/nodes\(ids: \$ids\) \{ \.\.\. on Order/.test(q)) return { data: { nodes: body.variables.ids.map((id, i) => ({ id, name: '#100' + (i + 1), cancelledAt: null, displayFulfillmentStatus: i === 0 ? 'FULFILLED' : 'UNFULFILLED' })) } };
+  if (/nodes\(ids: \$ids\) \{ \.\.\. on Order/.test(q)) { const S = ctx.__orderStates;
+    if (S && S.__fail) return { errors: [{ message: 'Throttled' }] };
+    return { data: { nodes: body.variables.ids.map((id, i) => S ? (S[id] ? { id, name: '#' + id, cancelledAt: S[id] === 'CANCELLED' ? '2026-11-29' : null, displayFulfillmentStatus: S[id] === 'CANCELLED' ? 'UNFULFILLED' : S[id] } : null)
+      : ({ id, name: '#100' + (i + 1), cancelledAt: null, displayFulfillmentStatus: i === 0 ? 'FULFILLED' : 'UNFULFILLED' })) } }; }
   if (/inventoryShipmentMarkInTransit/.test(q)) { ctx.__marked = (ctx.__marked || []).concat([body.variables.id]); return { data: { inventoryShipmentMarkInTransit: { inventoryShipment: { id: body.variables.id, status: 'IN_TRANSIT' }, userErrors: [] } } }; }
   if (/draftOrderCreate/.test(q)) { ctx.__posOrders = (ctx.__posOrders || 0) + 1; return { data: { draftOrderCreate: { draftOrder: { id: 'D' + ctx.__posOrders }, userErrors: [] } } }; }
   if (/draftOrderComplete/.test(q)) return { data: { draftOrderComplete: { draftOrder: { order: { id: 'O', name: '#P' + ctx.__posOrders, totalPriceSet: { shopMoney: { amount: '100.0' } }, fulfillmentOrders: { nodes: [{ id: 'FO' }] } } }, userErrors: [] } } };
@@ -1200,6 +1203,33 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   const r2 = post({ action: 'setPickListDone', key: 'kkk', ids: ['PL-B1'] , done: true });
   const r3 = post({ action: 'setPickListDone', key: 'bad', ids: ['PL-B1'], done: true });
   check('Pick lists: none chosen refused (not logged); needs the Orders pass', [r, r3], r.ok === false && /at least one/.test(r.error) && r2.ok && r3.ok === false);
+}
+
+// ---- pick lists finish by themselves when all their orders are fulfilled or cancelled (owner 2026-11-29)
+{
+  props.TELEGRAM_BOT_TOKEN = '123:abc'; props.TELEGRAM_CHAT_ID = '-100777'; ctx.__tg = [];
+  const P = sheets.PickLists, now = new Date(), old = new Date(Date.now() - 9 * 864e5);
+  P.rows.push(['PL-A1', now, 'auto', 2, 3, "'gid://O/1,gid://O/2", '[]'], ['PL-A2', now, 'auto', 1, 1, 'gid://O/3', '[]'],
+              ['PL-A3', now, 'manual', 1, 1, 'gid://O/4', '[]'], ['PL-A4', old, 'auto', 1, 1, 'gid://O/5', '[]'],
+              ['PL-A5', now, 'auto', 1, 1, 'gid://O/6', '[]'], ['PL-A6', now, 'revised', 0, 0, '', '[]']);
+  post({ action: 'setPickListDone', key: 'kkk', id: 'PL-A3', done: true }); post({ action: 'setPickListDone', key: 'kkk', id: 'PL-A3', done: false });  // opened again by hand
+  ctx.__orderStates = { 'gid://O/1': 'FULFILLED', 'gid://O/2': 'CANCELLED', 'gid://O/3': 'PARTIALLY_FULFILLED', 'gid://O/4': 'FULFILLED', 'gid://O/5': 'FULFILLED' };   // O/6: Shopify did not answer
+  ctx.syncBosta({ triggerUid: 'pl' });
+  let l = post({ action: 'listPickLists', key: 'kkk' });
+  const d = id => (l.pickLists.find(x => x.id === id) || {}).done;
+  check('Pick list auto finish: all orders fulfilled / cancelled -> finished; partly fulfilled, reopened by hand, unanswered or empty -> left open',
+    ['A1', 'A2', 'A3', 'A5', 'A6'].map(k => k + ':' + d('PL-' + k)), d('PL-A1') === true && d('PL-A2') === false && d('PL-A3') === false && d('PL-A5') === false && d('PL-A6') === false);
+  const tg = ctx.__tg.filter(x => /تلقائيًا/.test(x.body.text));
+  check('Pick list auto finish: one group message, logged as automatic', [tg.map(x => x.body.text), sheets.Activity.rows.filter(x => x[3] === 'PL-A1')],
+    tg.length === 1 && /قائمة تجميع تلقائيًا/.test(tg[0].body.text) && /طلبان/.test(tg[0].body.text) && sheets.Activity.rows.some(x => x[1] === 'Pick list' && x[2] === 'done' && x[3] === 'PL-A1' && /auto/.test(x[5])));
+  ctx.__tg = []; ctx.syncBosta({ triggerUid: 'pl' });
+  check('Pick list auto finish: nothing new -> no message', ctx.__tg.map(x => x.body.text), !ctx.__tg.some(x => /تلقائيًا/.test(x.body.text)));
+  ctx.__orderStates['gid://O/3'] = 'FULFILLED'; ctx.__orderStates.__fail = true; const e0 = sheets.Errors.getLastRow();
+  ctx.syncBosta({ triggerUid: 'pl' }); l = post({ action: 'listPickLists', key: 'kkk' });
+  check('Pick list auto finish: Shopify failing finishes nothing (one Errors line)', [d('PL-A2'), sheets.Errors.rows.slice(e0)], d('PL-A2') === false && sheets.Errors.rows.slice(e0).some(x => /auto finish/.test(x[2])));
+  delete ctx.__orderStates.__fail; ctx.syncBosta({ triggerUid: 'pl' }); l = post({ action: 'listPickLists', key: 'kkk' });
+  check('Pick list auto finish: once Shopify answers, the now fulfilled list is finished', d('PL-A2'), d('PL-A2') === true);
+  delete ctx.__orderStates; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));
