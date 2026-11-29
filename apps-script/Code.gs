@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-29.4';
+const SERVER_VERSION = '2026-11-29.5';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1117,14 +1117,15 @@ function pickEligible_(order) {
   return confirmed || order.displayFinancialStatus === 'PAID';
 }
 
-/** Collects eligible orders matching `q` and combines their products. skip(orderId) -> true leaves an order out. */
-function buildPickList_(q, sort, skip) {
-  const products = {}, orderIds = [];
-  let cursor = null, pages = 0;
+/** Collects eligible orders matching `q` (one search text, or a list of them) and combines their products.
+ *  skip(orderId, orderName) -> true leaves an order out. opts.all: every order found, eligible or not. */
+function buildPickList_(q, sort, skip, opts) {
+  const products = {}, orderIds = [], qs = Array.isArray(q) ? q : [q], all = !!(opts && opts.all);
+  let cursor = null, pages = 0, qi = 0;
   do {
-    const d = shopifyAt_(PICK_API, pickOrdersQuery_(), { cursor: cursor, q: q, sort: sort }).orders;
+    const d = shopifyAt_(PICK_API, pickOrdersQuery_(), { cursor: cursor, q: qs[qi], sort: sort }).orders;
     d.nodes.forEach(function (order) {
-      if (!pickEligible_(order) || (skip && skip(order.id))) return;
+      if ((!all && !pickEligible_(order)) || (skip && skip(order.id, order.name)) || orderIds.indexOf(order.id) !== -1) return;
       orderIds.push(order.id);
       (order.lineItems.nodes || []).forEach(function (li) {
         const v = li.variant;
@@ -1152,7 +1153,9 @@ function buildPickList_(q, sort, skip) {
       });
     });
     cursor = d.pageInfo.hasNextPage ? d.pageInfo.endCursor : null;
-  } while (cursor && ++pages < 100);
+    if (!cursor && qi < qs.length - 1) { qi++; cursor = undefined; }   // next search text
+  } while (cursor !== null && ++pages < 100);
+  if (cursor === undefined) cursor = null;
   const truncated = !!cursor;   // more than 1000 open orders: the rest is left for the next pick list
   if (truncated) console.warn('Pick list: stopped after 1000 orders; the rest goes on the next list');
   const list = Object.keys(products).map(function (k) { return products[k]; });
@@ -1186,7 +1189,99 @@ function plSummary_(row) {
 function newPickOrders_() {
   const done = {};
   plRows_().forEach(function (row) { String(row[5] || '').split(',').forEach(function (id) { if (id) done[id] = 1; }); });
-  return buildPickList_('status:open fulfillment_status:unfulfilled', 'CREATED_AT', function (id) { return !!done[id]; });
+  const held = plHeld_();
+  return buildPickList_('status:open fulfillment_status:unfulfilled', 'CREATED_AT', function (id, name) { return !!done[id] || !!held[name]; });
+}
+
+/* =====================================================================================
+ * Cancel / change requests and the pick list (owner, 2026-11-29)
+ * An order with an OPEN cancel or change request (Customer service) is held: it is left out of every new pick list.
+ * When such a request is saved, the unfinished pick lists that have this order are made again without it (kind
+ * "revised"): the orders of those lists that still qualify, minus the held ones. The old lists are marked finished
+ * (hidden), the new one carries `replaces` (the app keeps the ticks already made) and `removed` (the held order's items,
+ * to put back if they were already picked), and the group is told. The held order is taken off the old lists' order
+ * ids, so once the request is closed (change done, or refused) the order goes on the next pick list again; a cancelled
+ * order no longer qualifies. Never fails the request itself.
+ * ===================================================================================== */
+const PL_HOLD_KINDS = { cancel: 1, edit: 1 };
+/** Order names with an open cancel / change request: { '#1001': 'cancel', ... } */
+function plHeld_() {
+  const out = {};
+  try { tRows_('Requests').forEach(function (x) { if (PL_HOLD_KINDS[x.Kind] && x.Status === 'open' && x.Order) out[x.Order] = x.Kind; }); }
+  catch (e) { console.warn('plHeld_', e.message); }
+  return out;
+}
+function plData_(row) {
+  const data = row.slice(6).filter(function (c) { return c !== '' && c != null; }).join('').replace(/^'/, '');
+  const d = data ? JSON.parse(data) : [];
+  return Array.isArray(d) ? { items: d } : d;      // older lists: just the items
+}
+function plWrite_(s, rowNo, values) { s.getRange(rowNo, 1, 1, values.length).setValues([values]); }
+/** Saves a pick list row. extra (revised lists): { replaces, removed, note } kept with the items. */
+function plAppend_(kind, pl, extra) {
+  const now = new Date(), tz = Session.getScriptTimeZone(), s = plSheet_();
+  let id = 'PL-' + Utilities.formatDate(now, tz, 'yyyyMMdd-HHmm');
+  const ids = {}; plRows_().forEach(function (row) { ids[String(row[0])] = 1; });
+  for (let k = 2; ids[id]; k++) id = 'PL-' + Utilities.formatDate(now, tz, 'yyyyMMdd-HHmm') + '-' + k;
+  const data = JSON.stringify(extra ? Object.assign({ items: pl.products }, extra) : pl.products), chunks = [];
+  for (let i = 0; i < data.length; i += PL_CHUNK) chunks.push(data.slice(i, i + PL_CHUNK));
+  // the leading apostrophe makes Sheets keep each chunk as plain text (it is not part of the stored value)
+  s.appendRow([id, now, kind, pl.orderIds.length, pl.products.length, "'" + pl.orderIds.join(',')].concat(chunks.map(function (c) { return "'" + c; })));
+  return { id: id, createdAt: now.toISOString(), kind: kind, orders: pl.orderIds.length, products: pl.products.length };
+}
+/** A cancel / change request was saved for `info` (reqOrder_): makes the pick lists again without that order. */
+function plRevise_(info, kind) {
+  if (!info || !info.name || info.unchecked || info.cancelled || (info.fulfillment && info.fulfillment !== 'UNFULFILLED')) return { revised: false };
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const s = plSheet_(), rows = plRows_(), done = plDone_(), cutoff = Date.now() - 7 * 864e5, held = plHeld_();
+    held[info.name] = kind;
+    const hit = [];   // [rowNo, row, data] of the recent lists with this order
+    rows.forEach(function (row, i) {
+      if (new Date(row[1]).getTime() < cutoff) return;
+      const d = plData_(row);
+      if (d.items.some(function (p) { return (p.orders || []).indexOf(info.name) !== -1; })) hit.push([i + 2, row, d]);
+    });
+    if (!hit.length) return { revised: false, onList: false };
+    // the held order's own items, for "put back"
+    let removed = [];
+    const num = String(info.id || '').replace(/^.*?(\d+)$/, '$1');
+    try { removed = buildPickList_(num ? 'id:' + num : 'name:' + info.name.replace('#', ''), null, function (id, name) { return name !== info.name; }, { all: true }).products; }
+    catch (e) { console.warn('plRevise_ removed', e.message); }
+    // take the order off the old lists' order ids (so it is picked again once the request is closed)
+    const open = hit.filter(function (h) { return !done[String(h[1][0])]; });
+    const keep = {};
+    hit.forEach(function (h) {
+      const ids = String(h[1][5] || '').replace(/^'/, '').split(',').filter(Boolean);
+      ids.forEach(function (x) { if (!done[String(h[1][0])]) keep[x] = 1; });
+      const rest = ids.filter(function (x) { return !num || String(x).replace(/^.*?(\d+)$/, '$1') !== num; });
+      if (rest.length !== ids.length) s.getRange(h[0], 6).setValue("'" + rest.join(','));
+    });
+    const why = (kind === 'cancel' ? 'طلب إلغاء' : 'طلب تعديل') + ' ' + info.name;
+    const put = removed.length ? '\n↩️ إذا جمعت منتجات الطلب ' + info.name + ' فأعدها إلى مكانها:\n' + removed.map(function (p) {
+      return '  • ' + p.title + (p.variantName ? ' - ' + p.variantName : '') + ' × ' + p.quantity + ((p.variantBin || p.productBin) ? ' (الرف: ' + (p.variantBin || p.productBin) + ')' : '');
+    }).join('\n') : '';
+    if (!open.length) {   // only on finished lists: nothing to make again, but the items may have to go back
+      tgNotify_('picklist', '🔁 ' + why + '\nالطلب موجود في قائمة تجميع منتهية، ولم تُنشأ قائمة جديدة.' + put);
+      logActivity_('Pick list', 'held', info.name, 0, { kind: kind });
+      return { revised: false, onList: true, finished: true };
+    }
+    // the orders of the unfinished lists that still qualify, without the held ones
+    const nums = Object.keys(keep).map(function (x) { return String(x).replace(/^.*?(\d+)$/, '$1'); }).filter(function (x) { return x && x !== num; });
+    const qs = [];
+    for (let i = 0; i < nums.length; i += 50) qs.push(nums.slice(i, i + 50).map(function (x) { return 'id:' + x; }).join(' OR '));
+    const pl = qs.length ? buildPickList_(qs, 'CREATED_AT', function (id, name) { return !!held[name]; }) : { orderIds: [], products: [], truncated: false };
+    const replaces = open.map(function (h) { return String(h[1][0]); });
+    let made = null;
+    if (pl.orderIds.length) made = plAppend_('revised', pl, { replaces: replaces, removed: removed, note: why, held: { kind: kind, order: info.name } });
+    // the old lists are finished (hidden): the new one replaces them
+    const ds = plDoneSheet_();
+    replaces.forEach(function (id) { ds.appendRow([id, new Date()]); });
+    logActivity_('Pick list', 'revised', made ? made.id : '-', pl.orderIds.length, { without: info.name, replaces: replaces.join(',') });
+    tgNotify_('picklist', '🔁 قائمة تجميع مُحدَّثة بعد ' + why + '\n' + (made ? pl.orderIds.length + ' طلب · ' + pl.products.length + ' منتج\nافتح التطبيق ← قائمة التجميع'
+      : 'لا توجد طلبات أخرى في القائمة، فأُغلقت.') + put);
+    return { revised: true, pickList: made, replaces: replaces, removed: removed.length };
+  } finally { lock.releaseLock(); }
 }
 
 /** Makes a new pick list of the eligible orders not listed before. kind: 'auto' | 'manual'. */
@@ -1196,19 +1291,11 @@ function createPickList_(kind) {
     plPrune_();                                   // drop pick lists older than PL_KEEP_DAYS
     const pl = newPickOrders_();
     if (!pl.orderIds.length) return { ok: true, created: false };
-    const now = new Date(), tz = Session.getScriptTimeZone();
-    const s = plSheet_();
-    let id = 'PL-' + Utilities.formatDate(now, tz, 'yyyyMMdd-HHmm');
-    const ids = {}; plRows_().forEach(function (row) { ids[String(row[0])] = 1; });
-    for (let k = 2; ids[id]; k++) id = 'PL-' + Utilities.formatDate(now, tz, 'yyyyMMdd-HHmm') + '-' + k;
-    const data = JSON.stringify(pl.products), chunks = [];
-    for (let i = 0; i < data.length; i += PL_CHUNK) chunks.push(data.slice(i, i + PL_CHUNK));
-    // the leading apostrophe makes Sheets keep each chunk as plain text (it is not part of the stored value)
-    s.appendRow([id, now, kind, pl.orderIds.length, pl.products.length, "'" + pl.orderIds.join(',')].concat(chunks.map(function (c) { return "'" + c; })));
+    const made = plAppend_(kind, pl), id = made.id;
     logActivity_('Pick list', kind, id, pl.orderIds.length, { products: pl.products.length });
     tgNotify_('picklist', '🧾 قائمة تجميع جديدة (' + (kind === 'manual' ? 'يدوية' : 'تلقائية') + ')\n' + pl.orderIds.length + ' طلب · ' + pl.products.length + ' منتج' +
       (pl.truncated ? '\n⚠️ يوجد أكثر من 1000 طلب في الانتظار: أنشئ قائمة أخرى للباقي' : '') + '\nافتح التطبيق ← قائمة التجميع');
-    return { ok: true, created: true, truncated: pl.truncated, pickList: { id: id, createdAt: now.toISOString(), kind: kind, orders: pl.orderIds.length, products: pl.products.length } };
+    return { ok: true, created: true, truncated: pl.truncated, pickList: made };
   } finally { lock.releaseLock(); }
 }
 
@@ -1271,10 +1358,9 @@ function setPickListDone_(r) {
 function getPickList_(id) {
   const row = plRows_().filter(function (r) { return String(r[0]) === String(id); })[0];
   if (!row) throw new Error('Pick list not found');
-  const data = row.slice(6).filter(function (c) { return c !== '' && c != null; }).join('');
-  const done = plDone_();
-  return { ok: true, pickList: Object.assign(plSummary_(row), { items: data ? JSON.parse(data) : [], orderStatus: orderStatus_(String(row[5] || '')),
-    done: !!done[String(id)], doneAt: done[String(id)] || '' }) };
+  const d = plData_(row), done = plDone_();
+  return { ok: true, pickList: Object.assign(plSummary_(row), { items: d.items, orderStatus: orderStatus_(String(row[5] || '')),
+    replaces: d.replaces || [], removed: d.removed || [], note: d.note || '', held: d.held || null, done: !!done[String(id)], doneAt: done[String(id)] || '' }) };
 }
 
 /** Current fulfillment status of a pick list's orders: { '#1001': 'FULFILLED', ... } (empty if Shopify can't be read). */
@@ -2367,7 +2453,7 @@ function reqOrder_(raw) {
       'totalPriceSet { shopMoney { amount currencyCode } } shippingAddress { name city } } } }', { q: 'name:#' + num + ' OR name:' + num }).orders.nodes[0];
   } catch (e) { return { name: '#' + num, unchecked: true }; }     // Shopify unreachable: keep the request anyway
   if (!o) throw uerr_('Order ' + num + ' not found in Shopify');
-  return { name: o.name, customer: o.shippingAddress && o.shippingAddress.name || '', city: o.shippingAddress && o.shippingAddress.city || '',
+  return { id: o.id, name: o.name, customer: o.shippingAddress && o.shippingAddress.name || '', city: o.shippingAddress && o.shippingAddress.city || '',
     total: o.totalPriceSet ? o.totalPriceSet.shopMoney.amount + ' ' + o.totalPriceSet.shopMoney.currencyCode : '',
     paid: o.displayFinancialStatus, fulfillment: o.displayFulfillmentStatus, cancelled: !!o.cancelledAt, createdAt: o.createdAt };
 }
@@ -2412,7 +2498,9 @@ function reqSave_(r, who) {
   else if (kind === 'inspect') sent = tgGroup_(reqText_(row, head), { inline_keyboard: [[{ text: '✅ يُسمح بالمعاينة', callback_data: 'ia:' + row.Id }, { text: '❌ لا يُسمح', callback_data: 'in:' + row.Id }]] });
   else sent = tgNotify_('requests', reqText_(row, head) + (saved.ids.length ? '\n📷 ' + saved.ids.length + ' صورة' : ''));
   if (saved.blobs.length && sent) tgGroupPhotos_(saved.blobs, '📷 صور ' + (kind === 'complaint' ? 'الشكوى' : 'طلب ' + REQ_KINDS[kind]) + ' — ' + (row.Customer || '') + (row.Order ? ' — ' + row.Order : ''));
-  return { ok: true, item: reqOut_(row), sent: !!sent, warn: info && /FULFILLED/.test(info.fulfillment || '') && (kind === 'cancel' || kind === 'edit') ? 'fulfilled'
+  let pick = null;   // cancel / change: the pick lists are made again without this order
+  if (PL_HOLD_KINDS[kind]) { try { pick = plRevise_(info, kind); } catch (e) { logError_('Pick list', 'revise for ' + order, e); } }
+  return { ok: true, item: reqOut_(row), sent: !!sent, pick: pick, warn: info && /FULFILLED/.test(info.fulfillment || '') && (kind === 'cancel' || kind === 'edit') ? 'fulfilled'
     : info && info.fulfillment === 'UNFULFILLED' && (kind === 'ret' || kind === 'exchange') ? 'notshipped' : info && info.cancelled ? 'cancelled' : '' };
 }
 /** Change the status (and note) of an entry. Inspection answers: the manager only (or the group buttons). */
@@ -2434,7 +2522,8 @@ function reqStatus_(r, who) {
   const x = res.x;
   logActivity_('Customers', x.Kind + ' ' + x.Status, x.Order || x.Customer, 0, { by: who.name });
   if (res.changed) tgNotify_('requests', (x.Status === 'rejected' || x.Status === 'denied' ? '❌ ' : x.Status === 'working' ? '⏳ ' : '✅ ') +
-    REQ_KINDS[x.Kind] + (x.Order ? ' ' + x.Order : '') + ': ' + REQ_STATUS_AR[x.Status] + '\n✍️ ' + who.name + (x.Note ? '\n📝 ' + x.Note : ''));
+    REQ_KINDS[x.Kind] + (x.Order ? ' ' + x.Order : '') + ': ' + REQ_STATUS_AR[x.Status] + '\n✍️ ' + who.name + (x.Note ? '\n📝 ' + x.Note : '') +
+    (PL_HOLD_KINDS[x.Kind] && x.Order && (x.Status === 'rejected' || (x.Kind === 'edit' && x.Status === 'done')) ? '\n🧾 سيُضاف الطلب إلى قائمة التجميع التالية' : ''));
   return { ok: true, item: reqOut_(x) };
 }
 /** An inspection button pressed in the group. Anyone in the store's group can answer; the name is saved. */

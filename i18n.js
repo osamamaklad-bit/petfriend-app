@@ -37,6 +37,13 @@
     'No open orders right now.': 'لا توجد طلبات مفتوحة الآن.',
     'Every order is ready.': 'تم تجهيز جميع الطلبات.',
     'They are made automatically from 10:00 to 14:00 (not on Fridays), or press Create pick list now.': 'تُنشأ تلقائيًا من الساعة 10:00 إلى 14:00 (عدا يوم الجمعة)، أو اضغط «إنشاء قائمة الآن».',
+    // ---- pick list made again after a cancel / change request (2026-11-29)
+    'Updated': 'مُحدَّثة',
+    'The pick list was made again without this order.': 'أُعيد إنشاء قائمة التجميع بدون هذا الطلب.',
+    'The pick list had only this order, so it was closed.': 'كانت قائمة التجميع تحتوي على هذا الطلب فقط، فأُغلقت.',
+    'This order is on a finished pick list: its items may have to be put back.': 'هذا الطلب في قائمة تجميع منتهية: قد يلزم إعادة منتجاته إلى مكانها.',
+    'This order will be left out of the pick lists until the request is closed.': 'سيُستبعد هذا الطلب من قوائم التجميع حتى يُغلق الطلب.',
+    'If you already picked these items, put them back:': 'إذا جمعت هذه المنتجات بالفعل، فأعدها إلى مكانها:',
     // ---- main page
     'POS': 'نقطة البيع',
     'Orders': 'الطلبات',
@@ -653,6 +660,8 @@
 
   // Text with names / numbers in it. First match wins, so specific ones come before general ones.
   var PATTERNS = [
+    [/^Updated after a cancel request for (\S+): its items were taken off this list\.$/, 'قائمة مُحدَّثة بعد طلب إلغاء $1: حُذفت منتجاته من هذه القائمة.'],
+    [/^Updated after a change request for (\S+): its items were taken off this list\.$/, 'قائمة مُحدَّثة بعد طلب تعديل $1: حُذفت منتجاته من هذه القائمة.'],
     [/^(\d+) shipments? · (\d+) photos?$/, '$1 شحنة · $2 صورة'],
     [/^(\d+) requests? (?:is|are) waiting for approval or an answer\.$/, '$1 من الطلبات في انتظار الموافقة أو الرد.'],
     [/^(\d+) photos? added and sent to the Telegram group\.$/, 'أُضيفت $1 صورة وأُرسلت إلى مجموعة تيليجرام.'],

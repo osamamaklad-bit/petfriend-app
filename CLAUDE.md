@@ -144,6 +144,15 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   to `Tracking` for the bulky check. An order already fulfilled opens in Fulfill (`getOrder` with `allowDone`) to add a
   Bosta number to its newest live shipment (`addOrderTracking`, `fulfillmentTrackingInfoUpdate`; existing numbers kept).
 - Pick list finished mark: `setPickListDone` (sheet `PickListsDone`); finished lists are hidden in the app.
+- Cancel / change requests and the pick list (owner, 2026-11-29; `plRevise_`, `plHeld_`): an order with an OPEN `cancel` /
+  `edit` request is held: left out of every new pick list. Saving such a request (order not fulfilled / cancelled) makes the
+  UNFINISHED pick lists of the last 7 days that have this order again without it (kind `revised`: their orders that still
+  qualify, searched by `id:`, minus held ones); the old lists are marked finished; the new list's data is an object
+  `{items, replaces, removed, note, held}` (older lists: a plain items array, `plData_` reads both). The app shows an
+  "Updated" tag, a red note with the held order's items to put back (with bins), and copies the ticks of the replaced
+  lists. Only the held order's own list(s) finished: no new list, the group is told to put the items back. The held order
+  is taken off the old lists' OrderIds, so once the request is closed (change done or refused) it goes on the next list
+  (the group is told); a cancelled order no longer qualifies. A failure never fails the request (Errors line).
 - Return shipments (own tab): `saveReturn` saves photos with carrier `Bosta return` (other carriers: `<carrier> return`),
   never touches `Tracking`; logged as `return photo`.
 - Photo log ("Log" in Shipments and Return shipments): `getShipmentLog(pin, period, kind, text)` reads the `Shipments`

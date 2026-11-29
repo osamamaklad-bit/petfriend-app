@@ -84,6 +84,13 @@
   .pl.done { opacity: .6; }
   .pl.fin { opacity: .55; border-style: dashed; }
   .pl .tag.f { background: var(--ok-bg, #dcfce7); color: var(--ok, #15803d); }
+  .pl .tag.r { background: var(--bad-bg); color: var(--bad); }
+  /* a list made again after a cancel / change request: what changed, and the items to put back */
+  #revNote { background: var(--bad-bg); border: 2px solid var(--bad); color: var(--ink); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+  #revNote b.h { display: block; color: var(--bad); margin-bottom: 4px; }
+  #revNote ul { margin: 6px 0 0; padding-inline-start: 20px; }
+  #revNote li { margin: 3px 0; }
+  #revNote li span.bin { color: var(--muted); font-size: 13px; }
   .bar button.finish { background: var(--ok, #15803d); border-color: var(--ok, #15803d); color: #fff; }
   .bar button.reopen { border-color: var(--ok, #15803d); color: var(--ok, #15803d); }
   #showDoneBtn { width: 100%; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; padding: 10px; cursor: pointer; }
@@ -144,6 +151,7 @@
     <div class="sum"><strong id="sumText"></strong><span id="pickedText"></span></div>
     <div class="progress"><div id="bar"></div></div>
     <div class="fulfilledLine" id="fulfilledLine"></div>
+    <div id="revNote" hidden></div>
     <div id="list"></div>
   </div>
 </main>
@@ -218,7 +226,8 @@
       b.className = 'pl' + (isNew[x.id] ? ' new' : '') + (done && done >= x.products ? ' done' : '') + (x.done ? ' fin' : '');
       b.innerHTML = '<div><div class="a"></div><div class="b"></div></div><div class="q"><b></b><span></span></div>';
       b.querySelector('.a').textContent = fmt(x.createdAt);
-      const tag = document.createElement('span'); tag.className = 'tag' + (x.kind === 'manual' ? ' m' : ''); tag.textContent = x.kind === 'manual' ? 'Manual' : 'Automatic';
+      const tag = document.createElement('span'); tag.className = 'tag' + (x.kind === 'manual' ? ' m' : x.kind === 'revised' ? ' r' : '');
+      tag.textContent = x.kind === 'manual' ? 'Manual' : x.kind === 'revised' ? 'Updated' : 'Automatic';
       b.querySelector('.a').appendChild(tag);
       if (x.done) { const f = document.createElement('span'); f.className = 'tag f'; f.textContent = 'Finished'; b.querySelector('.a').appendChild(f); }
       b.querySelector('.b').textContent = x.orders + (x.orders === 1 ? ' order' : ' orders') + ' · ' + x.products + (x.products === 1 ? ' product' : ' products');
@@ -239,12 +248,22 @@
     try {
       const d = await api({ action: 'getPickList', id: id });
       state.current = d.pickList;
+      carryTicks(d.pickList);
       $('lists').hidden = true; $('showDoneBtn').hidden = true; $('detail').hidden = false; $('createBtn').parentNode.hidden = true;
       say('Sorted by bin location. Tap a line when it is picked.', 'ok');
       render();
       window.scrollTo(0, 0);
     } catch (e) { say(e.message, 'bad'); }
     finally { state.busy = false; }
+  }
+  // a list made again (cancel / change request) keeps the ticks already made on the list(s) it replaces
+  function carryTicks(c) {
+    if (!c.replaces || !c.replaces.length || Object.keys(picked).some((k) => k.indexOf(c.id + '|') === 0)) return;
+    let n = 0;
+    c.items.forEach(function (p) {
+      if (c.replaces.some((old) => picked[old + '|' + p.key])) { picked[c.id + '|' + p.key] = 1; n++; }
+    });
+    if (n) savePicked();
   }
   function closeList() {
     state.current = null;
@@ -299,6 +318,7 @@
     $('fulfilledLine').textContent = names.length ? 'Orders fulfilled: ' + names.filter((n) => st[n] === 'FULFILLED').length + ' of ' + names.length + ' · tap an order to fulfill it' : '';
     $('bar').style.width = ps.length ? Math.round(done / ps.length * 100) + '%' : '0';
     $('printSub').textContent = $('sumText').textContent + ' · ' + fmt(c.createdAt);
+    renderRevNote(c);
     const list = $('list');
     list.innerHTML = '';
     const hide = $('hidePicked').checked;
@@ -338,6 +358,32 @@
       el.querySelector('.qty b').textContent = p.quantity;
       list.appendChild(el);
     });
+  }
+
+  function renderRevNote(c) {
+    const box = $('revNote'), h = c.held;
+    box.hidden = !h;
+    if (!h) return;
+    box.innerHTML = '';
+    const t = document.createElement('b'); t.className = 'h';
+    t.textContent = (h.kind === 'cancel' ? 'Updated after a cancel request for ' : 'Updated after a change request for ') + h.order + ': its items were taken off this list.';
+    box.appendChild(t);
+    if (c.removed && c.removed.length) {
+      const p = document.createElement('div'); p.textContent = 'If you already picked these items, put them back:'; box.appendChild(p);
+      const ul = document.createElement('ul');
+      c.removed.forEach(function (x) {
+        // name, quantity and bin each isolated, so Arabic and Latin text stay in order
+        const li = document.createElement('li'), n = document.createElement('bdi'), q = document.createElement('b');
+        n.textContent = x.variantName ? x.title + ' - ' + x.variantName : x.title; n.setAttribute('data-no-i18n', '');
+        q.textContent = ' × ' + x.quantity; q.setAttribute('data-no-i18n', '');
+        li.appendChild(n); li.appendChild(q);
+        const bin = x.variantBin || x.productBin;
+        if (bin) { const b = document.createElement('span'), bv = document.createElement('bdi'); b.className = 'bin'; b.textContent = ' · ';
+          bv.dir = 'ltr'; bv.setAttribute('data-no-i18n', ''); bv.textContent = bin; b.appendChild(bv); li.appendChild(b); }
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    }
   }
 
   $('list').addEventListener('click', function (e) {

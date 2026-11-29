@@ -411,7 +411,11 @@
       if (v.photos && !PHOTO_KINDS[kind || v.kind]) delete v.photos;
       const r = await api({ action: 'reqSave', req: Object.assign({ kind: kind || v.kind }, v) });
       await load(true);
-      const tg = r.sent ? 'Saved and sent to the Telegram group.' : 'Saved. (Not sent: check the Telegram group settings.)';
+      let tg = r.sent ? 'Saved and sent to the Telegram group.' : 'Saved. (Not sent: check the Telegram group settings.)';
+      // cancel / change: what happened to the pick list (see plRevise_ on the server)
+      if (r.pick) tg = T(tg) + '\n' + T(r.pick.revised ? (r.pick.pickList ? 'The pick list was made again without this order.' : 'The pick list had only this order, so it was closed.')
+        : r.pick.finished ? 'This order is on a finished pick list: its items may have to be put back.'
+        : 'This order will be left out of the pick lists until the request is closed.');
       say(r.warn === 'fulfilled' ? tg + '\n' + T('Note: this order is already fulfilled.') : r.warn === 'cancelled' ? tg + '\n' + T('Note: this order is already cancelled.')
         : r.warn === 'notshipped' ? tg + '\n' + T('Note: this order has not been fulfilled yet.') : tg, r.sent && !r.warn ? 'ok' : '');
     });

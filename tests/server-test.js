@@ -87,6 +87,8 @@ function shopifyAnswer(url, body, headers) {
     const page2 = [ O('o4', '#1004', { displayFinancialStatus: 'PAID', cancelledAt: '2026-11-01' }, [LI(9, 'Toy', '', toy)]),
                     O('o5', '#1005', { displayFinancialStatus: 'PAID', displayFulfillmentStatus: 'PARTIALLY_FULFILLED' }, [LI(9, 'Toy', '', toy)]),
                     O('o6', '#1006', { tags: ['confirmed'] }, [LI(3, 'Food', '12kg', food)]) ];
+    const want = /id:/.test(body.variables.q || '') ? (body.variables.q.match(/id:(\d+)/g) || []).map(x => x.slice(3)) : null;
+    if (want) return { data: { orders: { nodes: page1.concat(page2).filter(o => want.indexOf(o.id.replace(/\D/g, '')) !== -1), pageInfo: { hasNextPage: false, endCursor: null } } } };
     const p2 = body.variables.cursor === 'k1';
     return { data: { orders: { nodes: p2 ? page2 : page1, pageInfo: { hasNextPage: !p2, endCursor: p2 ? null : 'k1' } } } };
   }
@@ -836,7 +838,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   ctx.__tg = [];
   r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'cancel', order: '1001', details: 'Customer changed her mind' } });
   check('Requests: cancel request saved with the Shopify order, written by the employee, told in the group', [r, grp().map(x => x.body.text)],
-    r.ok && r.item.order === '#1001' && r.item.createdBy === 'Mona' && r.item.status === 'open' && grp().length === 1 && /طلب إلغاء جديد[\s\S]*#1001[\s\S]*Mona/.test(grp()[0].body.text));
+    r.ok && r.item.order === '#1001' && r.item.createdBy === 'Mona' && r.item.status === 'open' && grp().length >= 1 && /طلب إلغاء جديد[\s\S]*#1001[\s\S]*Mona/.test(grp()[0].body.text));
   const cq = r.item.id;
   r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'edit', order: '1001', details: '' } });
   check('Requests: a change request needs details', r, r.ok === false && /details/.test(r.error));
@@ -932,6 +934,61 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Cancel request: photos are not kept (not a photo kind)', r, r.ok && r.item.photos === 0);
   r = tp({ action: 'reqInit' });
   check('Requests: the list shows every entry, newest first', r.items.map(x => x.kind + ':' + x.status), r.ok && r.items.length === 8 && r.items[0].kind === 'cancel' && r.items[1].kind === 'exchange');
+
+  // ---- Cancel / change request -> the pick list is made again without that order
+  sheets.Requests.rows.length = 1; sheets.PickLists.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1;
+  r = post({ action: 'createPickList', key: 'kkk' }); const plOld = r.pickList.id;
+  check('Revise: start with one list of #1001, #1002, #1006', r.pickList, r.created && r.pickList.orders === 3);
+  ctx.__tg = [];
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'cancel', order: '1001', details: 'Changed her mind' } });
+  const plNew = r.pick && r.pick.pickList && r.pick.pickList.id;
+  check('Revise: a cancel request makes the list again without that order, the old one is finished', r.pick,
+    r.ok && r.pick.revised && plNew && plNew !== plOld && r.pick.pickList.kind === 'revised' && r.pick.pickList.orders === 2 && r.pick.replaces.join() === plOld);
+  let g = post({ action: 'getPickList', key: 'kkk', id: plNew }).pickList;
+  check('Revise: the new list has no item of #1001, keeps the others, says what to put back', g,
+    !g.items.some(p => p.orders.indexOf('#1001') !== -1) && g.items.map(p => p.sku + 'x' + p.quantity).join() === 'FDx3,6723085x1' && g.replaces.join() === plOld &&
+    g.removed.map(p => p.sku + 'x' + p.quantity).join() === '6723085x2,TOYx1' && /طلب إلغاء #1001/.test(g.note));
+  let ls = post({ action: 'listPickLists', key: 'kkk' }).pickLists;
+  check('Revise: the old list is hidden (finished), the new one open', ls.map(x => x.id + ':' + x.done), ls.find(x => x.id === plOld).done && !ls.find(x => x.id === plNew).done);
+  check('Revise: the group is told, with the items to put back and their bins', grp().map(x => x.body.text),
+    grp().some(x => /قائمة تجميع مُحدَّثة بعد طلب إلغاء #1001[\s\S]*2 طلب · 2 منتج[\s\S]*فأعدها إلى مكانها[\s\S]*Kitten - 2kg × 2 \(الرف: A-10\)[\s\S]*Toy × 1/.test(x.body.text)));
+  r = post({ action: 'createPickList', key: 'kkk' });
+  check('Revise: while the request is open, the order is not put on a new list', r, r.ok && r.created === false);
+  const cancelReq = sheets.Requests.rows.slice(1).find(x => x[1] === 'cancel')[0];
+  ctx.__tg = [];
+  r = post({ action: 'reqStatus', tpin: '1234', id: cancelReq, status: 'rejected' });
+  check('Revise: request refused -> the group is told the order goes on the next list', grp().map(x => x.body.text), r.ok && grp().some(x => /سيُضاف الطلب إلى قائمة التجميع التالية/.test(x.body.text)));
+  r = post({ action: 'createPickList', key: 'kkk' });
+  g = r.created && post({ action: 'getPickList', key: 'kkk', id: r.pickList.id }).pickList;
+  check('Revise: ... and it does: the next list has only #1001', g && g.items.map(p => p.sku + ':' + p.orders.join('+')), r.created && r.pickList.orders === 1 && g.items.every(p => p.orders.join() === '#1001'));
+  // a change request for an order on a FINISHED list only: no new list, but the items may have to go back
+  post({ action: 'setPickListDone', key: 'kkk', id: r.pickList.id, done: true });
+  ctx.__tg = []; const nLists = sheets.PickLists.rows.length;
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'edit', order: '1001', details: '4kg instead of 2kg' } });
+  check('Revise: order only on a finished list -> no new list, the group is told to put the items back', [r.pick, grp().map(x => x.body.text)],
+    r.ok && r.pick.revised === false && r.pick.finished && sheets.PickLists.rows.length === nLists && grp().some(x => /طلب تعديل #1001[\s\S]*قائمة تجميع منتهية[\s\S]*فأعدها/.test(x.body.text)));
+  // an order on no list: nothing to make again (it is simply held)
+  sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1;
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'cancel', order: '1001' } });
+  check('Revise: order on no pick list -> nothing made, still held', r.pick, r.ok && r.pick.revised === false && r.pick.onList === false);
+  r = post({ action: 'createPickList', key: 'kkk' }); g = post({ action: 'getPickList', key: 'kkk', id: r.pickList.id }).pickList;
+  check('Revise: the next list leaves the held order out', g.items.map(p => p.orders.join('+')), r.created && r.pickList.orders === 2 && !g.items.some(p => p.orders.indexOf('#1001') !== -1));
+  // the only order of a list is cancelled: the list is closed, no empty list made
+  sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1;
+  const realBuild = ctx.buildPickList_;
+  ctx.buildPickList_ = (q, s, skip, o) => { const x = realBuild(q, s, skip, o); if (!o && !/id:/.test(String(q))) { const i = x.orderIds.indexOf('o1'); x.orderIds = i === -1 ? [] : ['o1']; x.products = x.products.filter(p => p.orders.indexOf('#1001') !== -1).map(p => Object.assign({}, p, { orders: ['#1001'] })); } return x; };
+  r = post({ action: 'createPickList', key: 'kkk' }); const solo = r.pickList.id; ctx.buildPickList_ = realBuild;
+  ctx.__tg = []; const n2 = sheets.PickLists.rows.length;
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'cancel', order: '1001' } });
+  ls = post({ action: 'listPickLists', key: 'kkk' }).pickLists;
+  check('Revise: the only order cancelled -> the list is closed, no empty list', [r.pick, ls], r.ok && r.pick.revised && !r.pick.pickList && sheets.PickLists.rows.length === n2 &&
+    ls.find(x => x.id === solo).done && grp().some(x => /لا توجد طلبات أخرى في القائمة، فأُغلقت/.test(x.body.text)));
+  // Shopify cannot be read: the request is still saved
+  sheets.Requests.rows.length = 1;
+  const realRev = ctx.plRevise_; ctx.plRevise_ = () => { throw new Error('Shopify down'); };
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'cancel', order: '1001' } }); ctx.plRevise_ = realRev;
+  check('Revise: a failure never fails the request', r, r.ok && r.item.status === 'open' && r.pick === null);
+  sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1;
 
   // ---- Monthly evaluation (social media): the owner's sheet, Aya's numbers
   r = post({ action: 'evalInit', tpin: '1234' });
