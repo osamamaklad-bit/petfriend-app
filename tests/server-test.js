@@ -1183,5 +1183,24 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
     /9 digits/.test(r.error) && r2.ok === false && /not found/.test(r2.error) && sheets.Errors.getLastRow() === e1);
 }
 
+// ---- finish several pick lists at once (owner 2026-11-29)
+{
+  const P = sheets.PickLists || ctx.SpreadsheetApp.getActive().insertSheet('PickLists'), now = new Date();
+  ['PL-B1', 'PL-B2', 'PL-B3'].forEach(id => P.rows.push([id, now, 'auto', 1, 1, 'gid://shopify/Order/1', '[]']));
+  const before = sheets.PickListsDone ? sheets.PickListsDone.getLastRow() : 1;
+  let r = post({ action: 'setPickListDone', key: 'kkk', ids: ['PL-B1', 'PL-B2', 'PL-B2', 'PL-nope'], done: true });
+  let l = post({ action: 'listPickLists', key: 'kkk' });
+  const st = id => (l.pickLists.find(x => x.id === id) || {}).done;
+  check('Pick lists: several finished in one request (duplicates and unknown ids skipped)', [r, sheets.PickListsDone.rows.slice(before)],
+    r.ok && r.count === 2 && st('PL-B1') === true && st('PL-B2') === true && st('PL-B3') === false && sheets.PickListsDone.getLastRow() === before + 2);
+  r = post({ action: 'setPickListDone', key: 'kkk', ids: ['PL-B1', 'PL-B2', 'PL-B3'], done: true });
+  l = post({ action: 'listPickLists', key: 'kkk' });
+  check('Pick lists: finishing again keeps one mark each', sheets.PickListsDone.rows.slice(before), r.ok && r.count === 3 && sheets.PickListsDone.getLastRow() === before + 3 && st('PL-B3') === true);
+  r = post({ action: 'setPickListDone', key: 'kkk', ids: [], done: true });
+  const r2 = post({ action: 'setPickListDone', key: 'kkk', ids: ['PL-B1'] , done: true });
+  const r3 = post({ action: 'setPickListDone', key: 'bad', ids: ['PL-B1'], done: true });
+  check('Pick lists: none chosen refused (not logged); needs the Orders pass', [r, r3], r.ok === false && /at least one/.test(r.error) && r2.ok && r3.ok === false);
+}
+
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));
 process.exit(failed ? 1 : 0);

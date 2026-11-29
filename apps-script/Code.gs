@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-29.7';
+const SERVER_VERSION = '2026-11-29.8';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1333,22 +1333,28 @@ function plDone_() {
 }
 /** done = true: mark the pick list finished (hidden in the app); false: open it again. */
 function setPickListDone_(r) {
-  const id = String((r && r.id) || '');
+  // one list ({id}) or several at once ({ids}: "Finish selected" in the app, owner 2026-11-29)
+  const many = Array.isArray(r && r.ids);
+  const want = (many ? r.ids : [r && r.id]).map(function (x) { return String(x || ''); }).filter(Boolean);
+  if (!want.length) throw uerr_('Choose at least one pick list');
+  if (want.length > 200) throw uerr_('Too many pick lists at once');
   const ids = {}; plRows_().forEach(function (x) { ids[String(x[0])] = 1; });
-  if (!ids[id]) throw new Error('Pick list not found');
+  const list = want.filter(function (id, i) { return ids[id] && want.indexOf(id) === i; });
+  if (!list.length) throw uerr_('Pick list not found');
+  const done = r.done !== false, on = {}; list.forEach(function (id) { on[id] = 1; });
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const s = plDoneSheet_(), n = s.getLastRow();
     const col = n > 1 ? s.getRange(2, 1, n - 1, 1).getValues() : [];
-    // drop this list's old mark and marks of lists that no longer exist (bottom up, so row numbers stay right)
+    // drop these lists' old marks and marks of lists that no longer exist (bottom up, so row numbers stay right)
     for (let i = col.length - 1; i >= 0; i--) {
       const v = String(col[i][0]);
-      if (v === id || !ids[v]) deleteDataRows_(s, i + 2, 1);
+      if (on[v] || !ids[v]) deleteDataRows_(s, i + 2, 1);
     }
-    if (r.done !== false) s.appendRow([id, new Date()]);
+    if (done) { const now = new Date(); s.getRange(s.getLastRow() + 1, 1, list.length, 2).setValues(list.map(function (id) { return [id, now]; })); }
   } finally { lock.releaseLock(); }
-  logActivity_('Pick list', r.done !== false ? 'done' : 'reopen', id, 0);
-  return { ok: true, id: id, done: r.done !== false };
+  list.forEach(function (id) { logActivity_('Pick list', done ? 'done' : 'reopen', id, 0, many ? { bulk: list.length } : null); });
+  return many ? { ok: true, ids: list, done: done, count: list.length } : { ok: true, id: list[0], done: done };
 }
 
 /** For the app: one pick list with its products. */
