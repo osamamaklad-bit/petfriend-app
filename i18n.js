@@ -299,7 +299,7 @@
     'Back to Bosta': 'العودة إلى بوسطة',
     'Carrier (Aramex, J&T, courier...)': 'شركة الشحن (أرامكس، J&T، مندوب...)',
     'Reference (empty = auto code)': 'المرجع (فارغ = كود تلقائي)',
-    'Last 10 digits of barcode': 'آخر 10 أرقام من الباركود',
+    'Barcode number (last 9 or 10 digits)': 'رقم الباركود (آخر 9 أو 10 أرقام)',
     'Take photo': 'التقاط صورة',
     'Note (optional)': 'ملاحظة (اختياري)',
     'Add photo anyway': 'أضف الصورة على أي حال',
@@ -317,7 +317,7 @@
     'Saving...': 'جارٍ الحفظ...',
     'Searching...': 'جارٍ البحث...',
     'Not synced with Bosta yet': 'لم تتم المزامنة مع بوسطة بعد',
-    'Need at least 10 digits of the barcode': 'مطلوب 10 أرقام على الأقل من الباركود',
+    'Need at least 9 digits of the barcode': 'مطلوب 9 أرقام على الأقل من الباركود',
     'Add at least one photo': 'أضف صورة واحدة على الأقل',
     'Bad request': 'طلب غير صالح',
 

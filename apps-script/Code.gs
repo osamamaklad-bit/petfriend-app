@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-29.5';
+const SERVER_VERSION = '2026-11-29.6';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -455,12 +455,10 @@ function checkWaybill_(code, orderName) {
   const digits = String(code || '').replace(/\D/g, '');
   if (digits.length < 9 || digits.length > 20) return { ok: true, bosta: false };
   if (!P.getProperty('BOSTA_API_KEY')) throw new Error('Bosta is not set up (BOSTA_API_KEY)');
-  const tn = digits.length >= 10 ? digits.slice(-10) : digits;
-  let d;
-  try { d = bosta_(tn); } catch (e) {
-    if (/Bosta (400|404)/.test(e.message)) return { ok: true, bosta: false, tn: tn };
-    throw e;
-  }
+  const b = bostaTn_(digits), tn = b.tn;        // last 10 digits, or the last 9
+  if (b.found === false) return { ok: true, bosta: false, tn: tn };
+  if (b.error) throw new Error(b.error);
+  const d = b.data;
   const ref = String((d && d.businessReference) || ''), refNum = (ref.match(/#?\s*(\d+)\s*$/) || [])[1] || '';
   const want = String(orderName || '').replace(/\D/g, '');
   return { ok: true, bosta: true, tn: tn, ref: ref, refOrder: refNum ? '#' + refNum : '',
@@ -639,11 +637,10 @@ function processReturn_(body) {
   const carrier = String(body.carrier || '').trim().slice(0, 40);
   let shipTn = String(body.shipment).trim().slice(0, 60);
   if (!carrier) {
-    shipTn = shipTn.replace(/\D/g, '').slice(-10);
-    if (shipTn.length < 9) throw uerr_('Not a Bosta waybill: ' + body.shipment + '. Scan again, or choose Other carrier.');
-    if (P.getProperty('BOSTA_API_KEY')) {
-      try { bosta_(shipTn); } catch (e) { if (/Bosta (400|404)/.test(e.message)) throw uerr_(shipTn + ' not found in Bosta. Scan again, or choose Other carrier.'); }
-    }
+    if (shipTn.replace(/\D/g, '').length < 9) throw uerr_('Not a Bosta waybill: ' + body.shipment + '. Scan again, or choose Other carrier.');
+    const b = bostaTn_(shipTn);                 // last 10 digits, or the last 9
+    shipTn = b.tn;
+    if (b.found === false) throw uerr_(shipTn + ' not found in Bosta. Scan again, or choose Other carrier.');
   }
   const reason = body.reason || 'UNKNOWN';
 
@@ -2789,20 +2786,19 @@ function findRow_(name, tn) {
 
 /** photos: array of data URLs (jpeg) */
 function saveShipment(pin, tn, photos, note, force) {
-  pin_(pin); tn = String(tn).replace(/\D/g, '').slice(-10);
-  if (!/^\d{10}$/.test(tn)) throw new Error('Need at least 10 digits of the barcode');
+  pin_(pin);
+  if (String(tn).replace(/\D/g, '').length < 9) throw new Error('Need at least 9 digits of the barcode');
   if (!photos || !photos.length) throw new Error('Add at least one photo');
-  if (!force && !findRow_('Tracking', tn) && P.getProperty('BOSTA_API_KEY')) {
-    try { bosta_(tn); } catch (e) {               // block misreads: number must exist in Bosta
-      if (/Bosta (400|404)/.test(e.message)) throw new Error(tn + ' not found in Bosta. Misread, scan again.');
-    }
-  }
+  // last 10 digits, or the last 9; block misreads: the number must exist in Bosta (or already be ours)
+  const b = bostaTn_(tn, { force: force, known: function (x) { return !!findRow_('Tracking', x); } });
+  tn = b.tn;
+  if (b.found === false) throw new Error(tn + ' not found in Bosta. Misread, scan again.');
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const r0 = findRow_('Tracking', tn);
     if (r0 && !force && Number(sh_('Tracking').getRange(r0, 3).getValue()) > 0) {
       const first = rows_('Shipments').find(x => String(x[1]) === tn);
-      return { duplicate: true, at: first ? Utilities.formatDate(new Date(first[0]), 'Africa/Cairo', 'dd MMM HH:mm') : '' };
+      return { duplicate: true, tn: tn, at: first ? Utilities.formatDate(new Date(first[0]), 'Africa/Cairo', 'dd MMM HH:mm') : '' };
     }
     const user = Session.getActiveUser().getEmail() || 'app', now = new Date(), f = folder_();
     photos.forEach((d, i) => {
@@ -2815,26 +2811,24 @@ function saveShipment(pin, tn, photos, note, force) {
     if (r) t.getRange(r, 3).setValue(Number(t.getRange(r, 3).getValue()) + photos.length);
     else t.appendRow(["'" + tn, now, photos.length, '', '', false]);
     logActivity_('Shipments', 'photo', tn, photos.length);
-    return { saved: photos.length };
+    return { saved: photos.length, tn: tn };
   } finally { lock.releaseLock(); }
 }
 
 /** A shipment coming BACK (returned by Bosta or by the customer): photos saved to Shipments with carrier
  *  "Bosta return". Does not touch Tracking (that sheet follows outgoing shipments and their fees). */
 function saveReturn(pin, tn, photos, note, force) {
-  pin_(pin); tn = String(tn).replace(/\D/g, '').slice(-10);
-  if (!/^\d{10}$/.test(tn)) throw new Error('Need at least 10 digits of the barcode');
+  pin_(pin);
+  if (String(tn).replace(/\D/g, '').length < 9) throw new Error('Need at least 9 digits of the barcode');
   if (!photos || !photos.length) throw new Error('Add at least one photo');
-  if (!force && P.getProperty('BOSTA_API_KEY')) {
-    try { bosta_(tn); } catch (e) {               // block misreads: number must exist in Bosta
-      if (/Bosta (400|404)/.test(e.message)) throw new Error(tn + ' not found in Bosta. Misread, scan again.');
-    }
-  }
+  const b = bostaTn_(tn, { force: force });     // last 10 digits, or the last 9; block misreads
+  tn = b.tn;
+  if (b.found === false) throw new Error(tn + ' not found in Bosta. Misread, scan again.');
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     if (!force) {
       const first = rows_('Shipments').find(x => String(x[1]) === tn && /return$/i.test(String(x[6] || '')));
-      if (first) return { duplicate: true, at: Utilities.formatDate(new Date(first[0]), 'Africa/Cairo', 'dd MMM HH:mm') };
+      if (first) return { duplicate: true, tn: tn, at: Utilities.formatDate(new Date(first[0]), 'Africa/Cairo', 'dd MMM HH:mm') };
     }
     const user = Session.getActiveUser().getEmail() || 'app', now = new Date(), f = folder_(), s = carrierCol_();
     photos.forEach((d, i) => {
@@ -2843,7 +2837,7 @@ function saveReturn(pin, tn, photos, note, force) {
       s.appendRow([now, "'" + tn, file.getId(), file.getUrl(), sheetText_(note), user, 'Bosta return']);
     });
     logActivity_('Shipments', 'return photo', tn, photos.length);
-    return { saved: photos.length };
+    return { saved: photos.length, tn: tn };
   } finally { lock.releaseLock(); }
 }
 
@@ -2923,8 +2917,9 @@ function getShipmentThumbs(pin, ids) {
 /** q = Bosta tracking (last 10 digits used) or any other-carrier reference / OTH- code. */
 function getShipment(pin, q) {
   pin_(pin); q = String(q).trim().toUpperCase().replace(/\s+/g, '');
-  const d = q.replace(/\D/g, ''), t10 = d.length >= 10 ? d.slice(-10) : '';
-  const rows = rows_('Shipments').filter(r => { const s = String(r[1]).toUpperCase(); return s === q || (t10 && s === t10); });
+  const d = q.replace(/\D/g, ''), t10 = d.length >= 10 ? d.slice(-10) : '', t9 = d.length >= 9 ? d.slice(-9) : '';
+  // a Bosta number is the last 10 digits of the barcode, or sometimes the last 9
+  const rows = rows_('Shipments').filter(r => { const s = String(r[1]).toUpperCase(); return s === q || (t10 && s === t10) || (t9 && s === t9); });
   const isRet = r => /return$/i.test(String(r[6] || ''));
   const photos = rows.slice(-8).map(r => ({
     time: Utilities.formatDate(new Date(r[0]), 'Africa/Cairo', 'dd MMM HH:mm'), note: r[4], url: r[3], ret: isRet(r),
@@ -2932,7 +2927,7 @@ function getShipment(pin, q) {
   })).filter(function (p) { return p.img; });
   const out = rows.filter(r => !isRet(r)), retRows = rows.filter(isRet);
   const carrier = out.length ? String(out[out.length - 1][6] || 'Bosta')
-    : retRows.length ? String(retRows[retRows.length - 1][6]).replace(/\s*return$/i, '') || 'Bosta' : (t10 ? 'Bosta' : '');
+    : retRows.length ? String(retRows[retRows.length - 1][6]).replace(/\s*return$/i, '') || 'Bosta' : (t10 || t9 ? 'Bosta' : '');
   const t = t10 && carrier === 'Bosta' ? rows_('Tracking').find(r => String(r[0]) === t10) : null;
   const b = t ? rows_('Bulky').find(r => String(r[0]) === t10) : null;
   return { tn: t ? t10 : q, carrier, photos, returned: retRows.length > 0, state: t ? t[3] : '', size: t ? t[4] : '',
@@ -2950,6 +2945,28 @@ function bosta_(tn) {
   const res = UrlFetchApp.fetch(url, { headers: h, muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) throw new Error('Bosta ' + res.getResponseCode() + ' for ' + tn);
   return JSON.parse(res.getContentText()).data;
+}
+/* A Bosta tracking number is the LAST 10 digits of the label's barcode, but sometimes only the last 9 (owner,
+ * 2026-11-29). bostaTn_ tries the last 10 digits, then the last 9: a number we already have (known(tn), e.g. in
+ * Tracking) wins, else the one Bosta knows. Returns { tn, found }: found false = Bosta knows neither (tn = the
+ * 10-digit try); found null = not checked (no BOSTA_API_KEY, force, or Bosta could not be reached). */
+function bostaTnCands_(raw) {
+  const d = String(raw || '').replace(/\D/g, ''), c = [];
+  if (d.length >= 10) c.push(d.slice(-10));
+  if (d.length >= 9) c.push(d.slice(-9));
+  return c;
+}
+function bostaTn_(raw, opts) {
+  opts = opts || {};
+  const c = bostaTnCands_(raw);
+  if (!c.length) return { tn: '', found: false };
+  for (let i = 0; i < c.length; i++) if (opts.known && opts.known(c[i])) return { tn: c[i], found: true, known: true };
+  if (opts.force || !P.getProperty('BOSTA_API_KEY')) return { tn: c[0], found: null };
+  for (let i = 0; i < c.length; i++) {
+    try { return { tn: c[i], found: true, data: bosta_(c[i]) }; }
+    catch (e) { if (!/Bosta (400|404)/.test(e.message)) return { tn: c[0], found: null, error: e.message }; }   // Bosta down: keep the 10 digits
+  }
+  return { tn: c[0], found: false };
 }
 /** Walk the delivery log oldest->newest; the last pricing values win. */
 function pricing_(d) {

@@ -47,7 +47,7 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
     <div class="row"><input id="car" list="cars" placeholder="Carrier (Aramex, J&amp;T, courier...)"><datalist id="cars"><option>Aramex</option><option>J&amp;T</option><option>Mylerz</option><option>R2S</option><option>Private courier</option></datalist></div>
     <div class="row"><input id="ref" placeholder="Reference (empty = auto code)" oninput="this.value=this.value.toUpperCase().replace(/\s+/g,'')"><button onclick="scan('ref')">Scan</button></div>
   </div>
-  <div class="row" id="bRow"><input id="tn" inputmode="numeric" placeholder="Last 10 digits of barcode" oninput="this.value=this.value.replace(/\D/g,'').slice(-10)" onkeydown="if(event.key==='Enter')snap.click()"><button onclick="scan()">Scan</button></div>
+  <div class="row" id="bRow"><input id="tn" inputmode="numeric" placeholder="Barcode number (last 9 or 10 digits)" oninput="this.value=this.value.replace(/\D/g,'').slice(-10)" onkeydown="if(event.key==='Enter')snap.click()"><button onclick="scan()">Scan</button></div>
   <div id="reader"></div>
   <div class="row"><button class="p" style="flex:1" onclick="snap.click()">Take photo</button></div>
   <input id="snap" type="file" accept="image/*" capture="environment" multiple class="hide" onchange="addPhotos(this.files)">
@@ -94,10 +94,10 @@ function shrink(file){return new Promise(ok=>{const im=new Image();im.onload=()=
 async function addPhotos(fs){
   const list=[];
   for(const f of fs){ list.push(await shrink(f));
-    if(!other&&$('tn').value.length<10){ try{ const r=new Html5Qrcode('reader'); const t=await r.scanFile(f,false); $('tn').value=t.replace(/\D/g,'').slice(-10); r.clear() }catch(e){} } }
+    if(!other&&$('tn').value.length<9){ try{ const r=new Html5Qrcode('reader'); const t=await r.scanFile(f,false); $('tn').value=t.replace(/\D/g,'').slice(-10); r.clear() }catch(e){} } }
   $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join('');
   if(other) return saveOther(list);
-  if($('tn').value.length<10) return say('Scan or type the tracking number, then take the photo',true);
+  if($('tn').value.length<9) return say('Scan or type the tracking number, then take the photo',true);
   autoSave(list);
 }
 function frame(){
@@ -112,7 +112,7 @@ async function scan(target){
       if(done) return;
       const txt=t.trim().toUpperCase().replace(/\s+/g,''), raw=txt.replace(/\D/g,''); let tn;
       if(target==='ref'){ if(txt.length<3) return; tn=txt }                 // other carrier: any barcode text
-      else if(raw.length>=10) tn=raw.slice(-10);                              // Bosta: last 10 digits
+      else if(raw.length>=9) tn=raw.slice(-10);                               // Bosta: last 10 digits (the server tries the last 9 too)
       else if(target==='q'&&txt.length>=3) tn=txt;
       else return;
       if(!target&&tn===lastTn&&Date.now()-lastAt<8000){ say(tn+' just handled. Move to the next label.',true); return }
@@ -138,11 +138,12 @@ function saveOther(list){
   }).withFailureHandler(fail).saveOther(pin,car,$('ref').value,list,$('note').value,ret)
 }
 function autoSave(list,force){
-  const tn=$('tn').value.trim(); if(busy||tn.length<10) return;
+  const tn=$('tn').value.trim(); if(busy||tn.length<9) return;
   busy=true; pending=list; $('force').classList.add('hide'); say('Saving '+tn+'...');
   google.script.run.withSuccessHandler(r=>{ busy=false; lastTn=tn; lastAt=Date.now();
-    if(r.duplicate){ say((ret?'Return '+tn+' is already saved (':tn+' is already saved (')+r.at+'). Not duplicated.',true); $('force').classList.remove('hide') }
-    else { say((ret?'Return saved: ':'Saved ')+tn+(camMode?'. Scan the next one...':'')); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
+    const n=r.tn||tn;   // the number really used: the last 10 digits, or the last 9 when Bosta knows only those
+    if(r.duplicate){ say((ret?'Return '+n+' is already saved (':n+' is already saved (')+r.at+'). Not duplicated.',true); $('force').classList.remove('hide') }
+    else { say((ret?'Return saved: ':'Saved ')+n+(camMode?'. Scan the next one...':'')); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
   }).withFailureHandler(fail)[ret?'saveReturn':'saveShipment'](pin,tn,list,$('note').value,!!force)
 }
 function find(){

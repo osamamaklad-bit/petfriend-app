@@ -132,7 +132,7 @@ const ctx = {
     else if (url.includes('wallet/transactions')) { const pg = +(url.match(/page=(\d+)/) || [0, 1])[1]; ctx.__feedPages = (ctx.__feedPages || 0) + 1;
       ans = { data: { transactions: pg === 1 ? [{ type: 'cashout' }, { trackingNumber: '5550000001' }] : pg === 2 ? [{ trackingNumber: 5550000002 }, { delivery: { trackingNumber: '5550000001' } }] : [] } }; }
     else if (url.includes('bosta') && url.split('/').pop() === '7770000001') { code = 401; ans = {}; }
-    else if (url.includes('bosta')) { const tn = url.split('/').pop(); if (tn === '1111111111') { code = 404; ans = {}; } else ans = { data: { createdAt: tn === '5550000002' ? '2026-10-01T09:00:00.000Z' : undefined, state: { value: 'Delivered' }, log: [], wallet: { cashCycle: { size: 'Light Bulky', bosta_fees: 55 } }, businessReference: tn === '2222222222' ? 'petsfriend-5972:#1007' : tn === '8888888888' || tn === '8888888889' ? 'petsfriend-5972:#1008' : '#1001' } }; }
+    else if (url.includes('bosta')) { const tn = url.split('/').pop(); ctx.__bostaAsked = (ctx.__bostaAsked || []).concat([tn]); if (/^1{9,10}$/.test(tn) || tn === '4123456789') { code = 404; ans = {}; } else ans = { data: { createdAt: tn === '5550000002' ? '2026-10-01T09:00:00.000Z' : undefined, state: { value: 'Delivered' }, log: [], wallet: { cashCycle: { size: 'Light Bulky', bosta_fees: 55 } }, businessReference: tn === '2222222222' ? 'petsfriend-5972:#1007' : tn === '8888888888' || tn === '8888888889' ? 'petsfriend-5972:#1008' : '#1001' } }; }
     else ans = shopifyAnswer(url, body);
     return { getResponseCode: () => code, getContentText: () => JSON.stringify(ans) }; } },
   ContentService: { createTextOutput: t => ({ setMimeType() { return this; }, getContent: () => t }), MimeType: { JSON: 'json' } },
@@ -177,6 +177,27 @@ r = post({ fn: 'checkPin', args: ['0'] }); check('Shipments wrong PIN', r, r.err
 r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA'], 'note', false] }); check('Shipments save photo', r, r.result && r.result.saved === 1);
 r = post({ fn: 'saveShipment', args: ['2222', '1111111111', ['data:image/jpeg;base64,AA'], '', false] }); check('Shipments misread blocked', r, /not found in Bosta/.test(r.error));
 r = post({ fn: 'getShipment', args: ['2222', '9022895919'] }); check('Shipments search', r, r.result && r.result.photos.length === 1);
+// the tracking number is sometimes only the LAST 9 digits of the barcode: 4123456789 is not in Bosta, 123456789 is
+ctx.__bostaAsked = [];
+r = post({ fn: 'saveShipment', args: ['2222', '004123456789', ['data:image/jpeg;base64,AA'], '', false] });
+check('Shipments: last 10 digits unknown to Bosta -> the last 9 are tried and saved', [r, ctx.__bostaAsked],
+  r.result && r.result.saved === 1 && r.result.tn === '123456789' && ctx.__bostaAsked.join() === '4123456789,123456789' && sheets.Tracking.rows.some(x => String(x[0]).replace(/^'/, '') === '123456789'));
+ctx.__bostaAsked = [];
+r = post({ fn: 'saveShipment', args: ['2222', '4123456789', ['data:image/jpeg;base64,AA'], '', false] });
+check('Shipments: the same label again -> found in Tracking, no Bosta call, not duplicated', [r, ctx.__bostaAsked], r.result && r.result.duplicate && r.result.tn === '123456789' && ctx.__bostaAsked.length === 0);
+r = post({ fn: 'saveShipment', args: ['2222', '123456789', ['data:image/jpeg;base64,AA'], '', false] });
+check('Shipments: 9 digits typed are enough', r, r.result && r.result.tn === '123456789');
+r = post({ fn: 'saveShipment', args: ['2222', '12345678', ['data:image/jpeg;base64,AA'], '', false] });
+check('Shipments: fewer than 9 digits refused', r, /at least 9 digits/.test(r.error));
+ctx.__bostaAsked = [];
+r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA'], '', true] });
+check('Shipments: a 10-digit number Bosta knows stays 10 digits (no 9-digit try)', [r, ctx.__bostaAsked], r.result && r.result.tn === '9022895919' && ctx.__bostaAsked.length === 0);
+r = post({ fn: 'getShipment', args: ['2222', '4123456789'] });
+check('Shipments search: the 10 digits of the label find the shipment saved as 9', r, r.result && r.result.photos.length >= 1);
+r = post({ fn: 'saveReturn', args: ['2222', '4123456789', ['data:image/jpeg;base64,AA'], '', false] });
+check('Return shipment: last 9 digits used when the 10 are not in Bosta', r, r.result && r.result.tn === '123456789');
+r = post({ action: 'checkWaybill', key: 'kkk', code: '4123456789', orderName: '#1001' });
+check('Fulfill waybill: last 9 digits used when the 10 are not in Bosta', r, r.ok && r.bosta && r.tn === '123456789' && r.matches);
 r = post({ fn: 'eval', args: [] }); check('Shipments unknown fn refused', r, r.error === 'Bad request');
 r = post({ action: 'deleteEverything' }); check('Unknown action refused', r, r.ok === false);
 r = JSON.parse(ctx.doPost({ postData: { contents: 'not json' } }).getContent()); check('Bad JSON refused', r, r.ok === false);
@@ -467,7 +488,7 @@ post({ fn: 'saveShipment', args: ['2222', '4444444444', ['data:image/jpeg;base64
 r = post({ fn: 'getShipment', args: ['2222', '4444444444'] });
 check('Search: return photos flagged, carrier stays Bosta', r.result, r.result.returned === true && r.result.carrier === 'Bosta' && r.result.photos.filter(p => p.ret).length === 3 && r.result.photos.filter(p => !p.ret).length === 1);
 r = post({ action: 'dailySummary', key: 'kkk' });
-check('Today: return photos counted apart (incl. the 2 from Returns above)', r.returnPhotos, r.ok && r.returnPhotos.count === 5 && r.returnPhotos.qty === 6);
+check('Today: return photos counted apart (incl. the 2 from Returns above + the 9-digit one)', r.returnPhotos, r.ok && r.returnPhotos.count === 6 && r.returnPhotos.qty === 7);
 
 // ---- Fulfill with a Bosta waybill
 r = post({ action: 'checkWaybill', key: 'kkk', code: '2222222222', orderName: '#1007' });

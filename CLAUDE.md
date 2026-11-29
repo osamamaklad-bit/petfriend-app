@@ -153,6 +153,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   lists. Only the held order's own list(s) finished: no new list, the group is told to put the items back. The held order
   is taken off the old lists' OrderIds, so once the request is closed (change done or refused) it goes on the next list
   (the group is told); a cancelled order no longer qualifies. A failure never fails the request (Errors line).
+- Bosta tracking numbers (owner, 2026-11-29): the tracking number is the LAST 10 digits of the label's barcode, but
+  sometimes only the LAST 9. `bostaTn_` (server) tries the last 10, then the last 9: a number already in `Tracking` wins,
+  else the one Bosta knows (only if Bosta refuses the 10 is the 9 tried); neither known = "not found in Bosta". Used by
+  `saveShipment`, `saveReturn`, `checkWaybill_` (Fulfill / Save tracking) and `processReturn`; replies carry `tn` (the
+  number really saved) and the Shipments screen shows it. 9 digits are the minimum; search matches the last 10 or 9.
 - Return shipments (own tab): `saveReturn` saves photos with carrier `Bosta return` (other carriers: `<carrier> return`),
   never touches `Tracking`; logged as `return photo`.
 - Photo log ("Log" in Shipments and Return shipments): `getShipmentLog(pin, period, kind, text)` reads the `Shipments`
