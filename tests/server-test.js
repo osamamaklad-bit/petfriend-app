@@ -84,7 +84,8 @@ function shopifyAnswer(url, body, headers) {
       { lineItems: { nodes: items } });
     const LI = (q, title, vt, v) => ({ quantity: q, title, variantTitle: vt, variant: v });
     const kitten = V('v1', '6723085', 'Kitten 2kg', 'A-10', 'A-1', 'https://cdn/v1.jpg'), toy = V('v2', 'TOY', 'Default Title', '', 'B-2', ''), food = V('v3', 'FD', '12kg', 'A-2', '', '');
-    const page1 = [ O('o1', '#1001', { displayFinancialStatus: 'PAID' }, [LI(2, 'Kitten', '2kg', kitten), LI(1, 'Toy', 'Default Title', toy)]),
+    const o1Items = ctx.__o1 === 'kitten3' ? [LI(3, 'Kitten', '2kg', kitten)] : ctx.__o1 === 'kitten1' ? [LI(1, 'Kitten', '2kg', kitten)] : [LI(2, 'Kitten', '2kg', kitten), LI(1, 'Toy', 'Default Title', toy)];   // an order edited in Shopify
+    const page1 = [ O('o1', '#1001', { displayFinancialStatus: 'PAID' }, o1Items),
                     O('o2', '#1002', { tags: ['Confirmed'] }, [LI(1, 'Kitten', '2kg', kitten)]),
                     O('o3', '#1003', { tags: ['confirmed', 'Not confirmed yet'] }, [LI(9, 'Kitten', '2kg', kitten)]) ];
     const page2 = [ O('o4', '#1004', { displayFinancialStatus: 'PAID', cancelledAt: '2026-11-01' }, [LI(9, 'Toy', '', toy)]),
@@ -1023,6 +1024,46 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   ls = post({ action: 'listPickLists', key: 'kkk' }).pickLists;
   check('Revise: the only order cancelled -> the list is closed, no empty list', [r.pick, ls], r.ok && r.pick.revised && !r.pick.pickList && sheets.PickLists.rows.length === n2 &&
     ls.find(x => x.id === solo).done && grp().some(x => /لا توجد طلبات أخرى في القائمة، فأُغلقت/.test(x.body.text)));
+  // ---- a change carried out: update the pick list with the order as it is now (owner, 2026-11-30)
+  sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1; ctx.__o1 = '';
+  post({ action: 'createPickList', key: 'kkk' });
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'edit', order: '1001', details: '3 kitten bags, no toy' } });
+  const editReq = r.item.id, plWithout = r.pick.pickList.id;
+  ctx.__o1 = 'kitten3'; ctx.__tg = [];
+  r = post({ action: 'reqStatus', tpin: '1234', id: editReq, status: 'done', updatePick: true });
+  const plUpd = r.pick && r.pick.pickList && r.pick.pickList.id;
+  g = plUpd && post({ action: 'getPickList', key: 'kkk', id: plUpd }).pickList;
+  check('Update after a change: the open list is made again with the order as it is now', g && [g.items.map(p => p.sku + 'x' + p.quantity + ':' + p.orders.join('+')), g.added, g.carry],
+    r.ok && r.pick.list && r.pick.changed && g.replaces.join() === plWithout && g.items.map(p => p.sku + 'x' + p.quantity).join() === 'FDx3,6723085x4' &&
+    g.added.map(p => p.sku + 'x' + p.quantity).join() === '6723085x3' && g.removed.length === 0 && g.carry.join() === 'v3' && g.held.kind === 'update' && g.held.order === '#1001');
+  ls = post({ action: 'listPickLists', key: 'kkk' }).pickLists;
+  check('Update after a change: the old list is finished, the group is told what to pick on top', [ls.map(x => x.id + ':' + x.done), grp().map(x => x.body.text)],
+    ls.find(x => x.id === plWithout).done && !ls.find(x => x.id === plUpd).done && grp().some(x => /بعد تعديل الطلب #1001[\s\S]*اجمع أيضًا:[\s\S]*Kitten - 2kg × 3/.test(x.body.text)) &&
+    !grp().some(x => /قائمة التجميع التالية/.test(x.body.text)));
+  // edited again in Shopify: "Update from Shopify" on the pick list screen
+  ctx.__o1 = 'kitten1'; ctx.__tg = [];
+  r = post({ action: 'refreshPickList', key: 'kkk', id: plUpd });
+  g = r.pickList && post({ action: 'getPickList', key: 'kkk', id: r.pickList.id }).pickList;
+  check('Update from Shopify: fewer items -> put back the difference, ticks kept on that line', g && [g.removed, g.carry],
+    r.ok && r.changed && g.removed.map(p => p.sku + 'x' + p.quantity).join() === '6723085x2' && g.added.length === 0 && g.carry.indexOf('v1') !== -1 && grp().some(x => /تحديثها من شوبيفاي[\s\S]*فأعدها إلى مكانها[\s\S]*Kitten - 2kg × 2/.test(x.body.text)));
+  const plLast = r.pickList.id, nRows = sheets.PickLists.rows.length;
+  r = post({ action: 'refreshPickList', key: 'kkk', id: plLast });
+  check('Update from Shopify: nothing changed -> no new list', r, r.ok && r.changed === false && sheets.PickLists.rows.length === nRows);
+  r = post({ action: 'refreshPickList', key: 'kkk', id: plUpd });
+  check('Update from Shopify: a finished list is refused', r, r.ok === false && /finished/.test(r.error));
+  r = post({ action: 'refreshPickList', key: 'nope', id: plLast });
+  check('Update from Shopify: needs the Orders pass', r, r.ok === false);
+  // the order is on no open list: a new pick list takes it
+  sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1;
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'edit', order: '1001', details: 'x' } });
+  r = post({ action: 'reqStatus', tpin: '1234', id: r.item.id, status: 'done', updatePick: true });
+  check('Update after a change: on no open list -> a new pick list is made with it', r.pick, r.ok && r.pick.list === false && r.pick.created && r.pick.pickList.orders === 3);
+  sheets.Requests.rows.length = 1;
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'edit', order: '1001', details: 'x' } });
+  r = post({ action: 'reqStatus', tpin: '1234', id: r.item.id, status: 'done' });
+  check('Update after a change: only when asked', r, r.ok && r.pick === null);
+  ctx.__o1 = ''; sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1;
+
   // Shopify cannot be read: the request is still saved
   sheets.Requests.rows.length = 1;
   const realRev = ctx.plRevise_; ctx.plRevise_ = () => { throw new Error('Shopify down'); };

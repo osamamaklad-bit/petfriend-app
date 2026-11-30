@@ -433,10 +433,16 @@
       if (!v) return;
       note = v.note;
     }
+    // a change carried out: the pick list can be updated with the order as it is now (owner, 2026-11-30)
+    const updatePick = x.kind === 'edit' && status === 'done' && !!x.order &&
+      await pfConfirm(T('Update the pick list with the changed order now?'), { title: x.order, ok: 'Update pick list', cancel: 'Not now' });
     await run('Saving...', async function () {
-      await api({ action: 'reqStatus', id: x.id, status: status, note: note });
+      const r = await api({ action: 'reqStatus', id: x.id, status: status, note: note, updatePick: updatePick });
       await load(true);
-      say('Saved and sent to the Telegram group.', 'ok');
+      const p = r.pick, pm = !p ? '' : p.ok === false ? T('The pick list could not be updated:') + ' ' + p.error
+        : T(p.list ? (p.changed ? 'The pick list was updated with the changed order.' : 'The pick list already matches the order.')
+          : p.created ? 'A new pick list was made with this order.' : 'The order will be on the next pick list.');
+      say(T('Saved and sent to the Telegram group.') + (pm ? '\n' + pm : ''), p && p.ok === false ? 'bad' : 'ok');
     });
   }
 

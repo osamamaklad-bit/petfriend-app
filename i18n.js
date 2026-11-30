@@ -39,6 +39,21 @@
     'They are made automatically from 10:00 to 14:00 (not on Fridays), or press Create pick list now.': 'تُنشأ تلقائيًا من الساعة 10:00 إلى 14:00 (عدا يوم الجمعة)، أو اضغط «إنشاء قائمة الآن».',
     // ---- pick list made again after a cancel / change request (2026-11-29)
     'Updated': 'مُحدَّثة',
+    '↻ Update from Shopify': '↻ تحديث من شوبيفاي',
+    'Updating from Shopify...': 'جارٍ التحديث من شوبيفاي...',
+    'Nothing changed in Shopify: the list is up to date.': 'لم يتغير شيء في شوبيفاي: القائمة محدَّثة.',
+    'Pick list updated: see what to pick on top or put back.': 'حُدِّثت القائمة: انظر ما يجب جمعه إضافةً وما يجب إعادته.',
+    'No order of this list is left to pick, so it was closed.': 'لم يبقَ في هذه القائمة طلب للتجميع، فأُغلقت.',
+    'Updated from Shopify.': 'قائمة مُحدَّثة من شوبيفاي.',
+    'Pick these too:': 'اجمع هذه المنتجات أيضًا:',
+    'Update the pick list with the changed order now?': 'هل تريد تحديث قائمة التجميع بالطلب بعد تعديله الآن؟',
+    'Update pick list': 'تحديث قائمة التجميع',
+    'Not now': 'ليس الآن',
+    'The pick list could not be updated:': 'تعذّر تحديث قائمة التجميع:',
+    'The pick list was updated with the changed order.': 'حُدِّثت قائمة التجميع بالطلب بعد تعديله.',
+    'The pick list already matches the order.': 'قائمة التجميع مطابقة للطلب بالفعل.',
+    'A new pick list was made with this order.': 'أُنشئت قائمة تجميع جديدة تضم هذا الطلب.',
+    'The order will be on the next pick list.': 'سيُضاف الطلب إلى قائمة التجميع التالية.',
     'A new version of the app is ready. Tap to update.': 'يتوفر إصدار جديد من التطبيق. اضغط للتحديث.',
     'Updating...': 'جارٍ التحديث...',
     'The camera scanner did not load. Try again.': 'لم يُحمَّل ماسح الكاميرا. حاول مرة أخرى.',
@@ -676,6 +691,7 @@
 
   // Text with names / numbers in it. First match wins, so specific ones come before general ones.
   var PATTERNS = [
+    [/^Updated after order (\S+) was changed\.$/, 'قائمة مُحدَّثة بعد تعديل الطلب $1.'],
     [/^Updated after a cancel request for (\S+): its items were taken off this list\.$/, 'قائمة مُحدَّثة بعد طلب إلغاء $1: حُذفت منتجاته من هذه القائمة.'],
     [/^Updated after a change request for (\S+): its items were taken off this list\.$/, 'قائمة مُحدَّثة بعد طلب تعديل $1: حُذفت منتجاته من هذه القائمة.'],
     [/^(\d+) shipments? · (\d+) photos?$/, '$1 شحنة · $2 صورة'],

@@ -156,6 +156,7 @@
     <div class="bar">
       <button id="finishBtn" class="finish">✓ Finished</button>
       <button id="printBtn">Print</button>
+      <button id="syncBtn">↻ Update from Shopify</button>
       <label><input type="checkbox" id="hidePicked"> Hide picked</label>
     </div>
     <div id="printHead"><h2>PetFriend Pick List</h2><div id="printSub"></div></div>
@@ -300,6 +301,7 @@
     if (!c.replaces || !c.replaces.length || Object.keys(picked).some((k) => k.indexOf(c.id + '|') === 0)) return;
     let n = 0;
     c.items.forEach(function (p) {
+      if (Array.isArray(c.carry) && c.carry.indexOf(p.key) === -1) return;   // more to pick on this line: not ticked
       if (c.replaces.some((old) => picked[old + '|' + p.key])) { picked[c.id + '|' + p.key] = 1; n++; }
     });
     if (n) savePicked();
@@ -348,6 +350,7 @@
     const done = ps.filter((p) => picked[pickKey(p)]).length;
     $('plName').textContent = fmt(c.createdAt);
     $('finishBtn').textContent = c.done ? 'Open again' : '✓ Finished';
+    $('syncBtn').hidden = !!c.done;
     $('finishBtn').className = c.done ? 'reopen' : 'finish';
     $('genAt').textContent = '';
     $('sumText').textContent = c.orders + (c.orders === 1 ? ' order' : ' orders') + ' · ' + ps.length + (ps.length === 1 ? ' product' : ' products') + ' · ' + units + ' units';
@@ -405,12 +408,15 @@
     if (!h) return;
     box.innerHTML = '';
     const t = document.createElement('b'); t.className = 'h';
-    t.textContent = (h.kind === 'cancel' ? 'Updated after a cancel request for ' : 'Updated after a change request for ') + h.order + ': its items were taken off this list.';
+    t.textContent = h.kind === 'refresh' ? 'Updated from Shopify.' : h.kind === 'update' ? 'Updated after order ' + h.order + ' was changed.'
+      : (h.kind === 'cancel' ? 'Updated after a cancel request for ' : 'Updated after a change request for ') + h.order + ': its items were taken off this list.';
     box.appendChild(t);
-    if (c.removed && c.removed.length) {
-      const p = document.createElement('div'); p.textContent = 'If you already picked these items, put them back:'; box.appendChild(p);
+    [['added', 'Pick these too:'], ['removed', 'If you already picked these items, put them back:']].forEach(function (part) {
+      const items = c[part[0]];
+      if (!items || !items.length) return;
+      const p = document.createElement('div'); p.textContent = part[1]; box.appendChild(p);
       const ul = document.createElement('ul');
-      c.removed.forEach(function (x) {
+      items.forEach(function (x) {
         // name, quantity and bin each isolated, so Arabic and Latin text stay in order
         const li = document.createElement('li'), n = document.createElement('bdi'), q = document.createElement('b');
         n.textContent = x.variantName ? x.title + ' - ' + x.variantName : x.title; n.setAttribute('data-no-i18n', '');
@@ -422,7 +428,7 @@
         ul.appendChild(li);
       });
       box.appendChild(ul);
-    }
+    });
   }
 
   $('list').addEventListener('click', function (e) {
@@ -440,6 +446,21 @@
     render();
   });
   $('hidePicked').addEventListener('change', render);
+  // the list made again from its orders as they are now in Shopify (an order changed after the list was made)
+  $('syncBtn').addEventListener('click', async function () {
+    const c = state.current;
+    if (!c || c.done || state.busy) return;
+    state.busy = true; $('syncBtn').disabled = true; say('Updating from Shopify...');
+    let r = null;
+    try { r = await api({ action: 'refreshPickList', id: c.id }); }
+    catch (e) { say(e.message, 'bad'); }
+    finally { state.busy = false; $('syncBtn').disabled = false; }
+    if (!r) return;
+    if (!r.changed) { say('Nothing changed in Shopify: the list is up to date.', 'ok'); return; }
+    await loadLists(true);
+    if (r.pickList) { await openList(r.pickList.id); say('Pick list updated: see what to pick on top or put back.', 'ok'); }
+    else { closeList(); say('No order of this list is left to pick, so it was closed.', 'ok'); }
+  });
   $('refreshBtn').addEventListener('click', function () { loadLists(); });
   $('createBtn').addEventListener('click', createNow);
   $('backBtn').addEventListener('click', closeList);

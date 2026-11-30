@@ -172,6 +172,14 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   lists. Only the held order's own list(s) finished: no new list, the group is told to put the items back. The held order
   is taken off the old lists' OrderIds, so once the request is closed (change done or refused) it goes on the next list
   (the group is told); a cancelled order no longer qualifies. A failure never fails the request (Errors line).
+- Updating a pick list after an order changed (owner, 2026-11-30; `plUpdateOrder_`, `plRefresh_`, `plRebuild_`): marking a
+  change (`edit`) request "Carried out" in Customer service asks "Update the pick list with the changed order now?"
+  (`reqStatus` with `updatePick`): the newest unfinished list (7 days) that has the order, or that it was taken off for
+  this request (`held.order`), is made again from Shopify with the order as it is now; on no open list a new pick list is
+  made (`createPickList_('manual')`). The Pick list screen has "↻ Update from Shopify" (`refreshPickList`, Orders pass, open
+  lists only) for orders edited straight in Shopify. The new list (kind `revised`, `held.kind` `update` / `refresh`)
+  replaces the old one (finished) and stores `added` (pick on top), `removed` (put back) and `carry` (keys whose ticks are
+  copied: their quantity did not grow); the group gets both lists with bins. Nothing changed = no new list.
 - Bosta tracking numbers (owner, 2026-11-29): the tracking number is the LAST 10 digits of the label's barcode, but
   sometimes only the LAST 9. `bostaTn_` (server) tries the last 10, then the last 9: a number already in `Tracking` wins,
   else the one Bosta knows (only if Bosta refuses the 10 is the 9 tried); neither known = "not found in Bosta". Used by

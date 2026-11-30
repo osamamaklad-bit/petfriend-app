@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-30.1';
+const SERVER_VERSION = '2026-11-30.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -324,6 +324,7 @@ const ORDER_ACTIONS = {
   getPickList: function (r) { return getPickList_(r.id); },
   createPickList: function () { return createPickList_('manual'); },
   setPickListDone: function (r) { return setPickListDone_(r); },
+  refreshPickList: function (r) { return plRefresh_(r.id); },
   dailySummary: function () { return dailySummary_(); },
   expiryReport: function (r) { return expiryReport_(r); },
   lookupProduct: function (r) { return lookupProduct_(r); },
@@ -1295,6 +1296,86 @@ function plRevise_(info, kind) {
   } finally { lock.releaseLock(); }
 }
 
+/* =====================================================================================
+ * Updating a pick list after an order was changed (owner, 2026-11-30)
+ * - Customer service: a change request marked "Carried out" can update the pick list at once (reqStatus with
+ *   updatePick): plUpdateOrder_ finds the newest unfinished list (last 7 days) that has the order, or that it was taken
+ *   off for this request (held.order), and makes it again with the order as it is now in Shopify. If none, a new pick
+ *   list is made (like "Create pick list now"), which takes the order.
+ * - Pick list screen: "Update from Shopify" (refreshPickList) makes an open list again from its orders as they are now.
+ * The new list (kind "revised") replaces the old one (finished): `added` = what to pick on top, `removed` = what to put
+ * back, `carry` = lines whose ticks stay (their quantity did not grow). Nothing changed = no new list.
+ * ===================================================================================== */
+const gidNum_ = function (x) { return String(x || '').replace(/^.*?(\d+)$/, '$1'); };
+function plItemsLine_(p) {
+  return '  • ' + p.title + (p.variantName ? ' - ' + p.variantName : '') + ' × ' + p.quantity + ((p.variantBin || p.productBin) ? ' (الرف: ' + (p.variantBin || p.productBin) + ')' : '');
+}
+/** Makes list `row` (sheet row rowNo) again from Shopify, with extra order ids (numbers) added. Caller holds the lock. */
+function plRebuild_(rowNo, row, addNums, why, held) {
+  const old = plData_(row), oldQ = {};
+  old.items.forEach(function (p) { oldQ[p.key] = p; });
+  const nums = {};
+  String(row[5] || '').replace(/^'/, '').split(',').filter(Boolean).forEach(function (x) { nums[gidNum_(x)] = 1; });
+  (addNums || []).forEach(function (n) { if (n) nums[n] = 1; });
+  const list = Object.keys(nums), qs = [], hold = plHeld_();
+  for (let i = 0; i < list.length; i += 50) qs.push(list.slice(i, i + 50).map(function (x) { return 'id:' + x; }).join(' OR '));
+  const pl = qs.length ? buildPickList_(qs, 'CREATED_AT', function (id, name) { return !!hold[name]; }) : { orderIds: [], products: [] };
+  const added = [], removed = [], carry = [], newQ = {};
+  pl.products.forEach(function (p) {
+    newQ[p.key] = p;
+    const was = oldQ[p.key] ? oldQ[p.key].quantity : 0;
+    if (p.quantity > was) added.push(Object.assign({}, p, { quantity: p.quantity - was }));
+    else carry.push(p.key);
+  });
+  old.items.forEach(function (p) {
+    const now = newQ[p.key] ? newQ[p.key].quantity : 0;
+    if (p.quantity > now) removed.push(Object.assign({}, p, { quantity: p.quantity - now }));
+  });
+  if (!added.length && !removed.length) return { changed: false };
+  const id = String(row[0]);
+  let made = null;
+  if (pl.orderIds.length) made = plAppend_('revised', pl, { replaces: [id], removed: removed, added: added, carry: carry, note: why, held: held });
+  plDoneSheet_().appendRow([id, new Date()]);
+  logActivity_('Pick list', 'updated', made ? made.id : '-', pl.orderIds.length, { replaces: id, added: added.length, removed: removed.length });
+  tgNotify_('picklist', '🔁 قائمة تجميع مُحدَّثة بعد ' + why + '\n' + (made ? pl.orderIds.length + ' طلب · ' + pl.products.length + ' منتج' : 'لا توجد طلبات أخرى في القائمة، فأُغلقت.') +
+    (added.length ? '\n➕ اجمع أيضًا:\n' + added.map(plItemsLine_).join('\n') : '') +
+    (removed.length ? '\n↩️ إذا جمعت هذه المنتجات فأعدها إلى مكانها:\n' + removed.map(plItemsLine_).join('\n') : '') +
+    (made ? '\nافتح التطبيق ← قائمة التجميع' : ''));
+  return { changed: true, pickList: made, replaces: id, added: added.length, removed: removed.length };
+}
+/** Pick list screen: "Update from Shopify" on an open list. */
+function plRefresh_(id) {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const rows = plRows_(), i = rows.findIndex(function (r) { return String(r[0]) === String(id); });
+    if (i === -1) throw uerr_('Pick list not found');
+    if (plDone_()[String(id)]) throw uerr_('This pick list is finished: open it again first');
+    return Object.assign({ ok: true }, plRebuild_(i + 2, rows[i], [], 'تحديثها من شوبيفاي', { kind: 'refresh' }));
+  } finally { lock.releaseLock(); }
+}
+/** Customer service: the change to order `name` is done; put it on the pick list as it is now. */
+function plUpdateOrder_(name, orderId) {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  let rows, target = -1;
+  try {
+    rows = plRows_();
+    const done = plDone_(), cutoff = Date.now() - 7 * 864e5;
+    for (let i = rows.length - 1; i >= 0 && target === -1; i--) {   // newest first
+      const row = rows[i];
+      if (done[String(row[0])] || new Date(row[1]).getTime() < cutoff) continue;
+      const d = plData_(row);
+      if ((d.held && d.held.order === name) || d.items.some(function (p) { return (p.orders || []).indexOf(name) !== -1; })) target = i;
+    }
+    if (target !== -1) {
+      let num = gidNum_(orderId);
+      if (!num) { try { num = gidNum_(reqOrder_(name).id); } catch (e) { num = ''; } }
+      return Object.assign({ ok: true, list: true }, plRebuild_(target + 2, rows[target], [num], 'تعديل الطلب ' + name, { kind: 'update', order: name }));
+    }
+  } finally { lock.releaseLock(); }
+  const r = createPickList_('manual');   // on no open list: a new pick list takes it (with any other order waiting)
+  return { ok: true, list: false, created: !!r.created, pickList: r.pickList || null };
+}
+
 /** Makes a new pick list of the eligible orders not listed before. kind: 'auto' | 'manual'. */
 function createPickList_(kind) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
@@ -1420,7 +1501,7 @@ function getPickList_(id) {
   if (!row) throw new Error('Pick list not found');
   const d = plData_(row), done = plDone_();
   return { ok: true, pickList: Object.assign(plSummary_(row), { items: d.items, orderStatus: orderStatus_(String(row[5] || '')),
-    replaces: d.replaces || [], removed: d.removed || [], note: d.note || '', held: d.held || null, done: !!done[String(id)], doneAt: done[String(id)] || '' }) };
+    replaces: d.replaces || [], removed: d.removed || [], added: d.added || [], carry: d.carry || null, note: d.note || '', held: d.held || null, done: !!done[String(id)], doneAt: done[String(id)] || '' }) };
 }
 
 /** Current fulfillment status of a pick list's orders: { '#1001': 'FULFILLED', ... } (empty if Shopify can't be read). */
@@ -2583,8 +2664,13 @@ function reqStatus_(r, who) {
   logActivity_('Customers', x.Kind + ' ' + x.Status, x.Order || x.Customer, 0, { by: who.name });
   if (res.changed) tgNotify_('requests', (x.Status === 'rejected' || x.Status === 'denied' ? '❌ ' : x.Status === 'working' ? '⏳ ' : '✅ ') +
     REQ_KINDS[x.Kind] + (x.Order ? ' ' + x.Order : '') + ': ' + REQ_STATUS_AR[x.Status] + '\n✍️ ' + who.name + (x.Note ? '\n📝 ' + x.Note : '') +
-    (PL_HOLD_KINDS[x.Kind] && x.Order && (x.Status === 'rejected' || (x.Kind === 'edit' && x.Status === 'done')) ? '\n🧾 سيُضاف الطلب إلى قائمة التجميع التالية' : ''));
-  return { ok: true, item: reqOut_(x) };
+    (PL_HOLD_KINDS[x.Kind] && x.Order && !r.updatePick && (x.Status === 'rejected' || (x.Kind === 'edit' && x.Status === 'done')) ? '\n🧾 سيُضاف الطلب إلى قائمة التجميع التالية' : ''));
+  let pick = null;   // a change carried out: update the pick list now, if asked (owner, 2026-11-30)
+  if (r.updatePick && x.Kind === 'edit' && x.Status === 'done' && x.Order) {
+    let info = null; try { info = JSON.parse(x.OrderInfo || 'null'); } catch (e) {}
+    try { pick = plUpdateOrder_(x.Order, info && info.id); } catch (e) { logError_('Pick list', 'update for ' + x.Order, e); pick = { ok: false, error: e.message }; }
+  }
+  return { ok: true, item: reqOut_(x), pick: pick };
 }
 /** An inspection button pressed in the group. Anyone in the store's group can answer; the name is saved. */
 function reqAnswer_(q, m) {
