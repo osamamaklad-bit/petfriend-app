@@ -180,6 +180,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   lists only) for orders edited straight in Shopify. The new list (kind `revised`, `held.kind` `update` / `refresh`)
   replaces the old one (finished) and stores `added` (pick on top), `removed` (put back) and `carry` (keys whose ticks are
   copied: their quantity did not grow); the group gets both lists with bins. Nothing changed = no new list.
+- An order changed while open in Fulfill (owner, 2026-11-30; `syncOrder`, orders/index.html): "↻ Update from Shopify"
+  on the open order, a quiet check when the page is shown again (`pf-show`, app back to the foreground), and a check just
+  before Fulfill when the order was opened more than 2 min ago (`ORDER_STALE_MS`). The order is read again (`getOrder`)
+  and the scans of items still there are kept (by variant, never above the new quantity), with fresh line ids; a change
+  stops Fulfill and shows "+n × item / −n × item"; an order fulfilled meanwhile is closed with a message.
 - Bosta tracking numbers (owner, 2026-11-29): the tracking number is the LAST 10 digits of the label's barcode, but
   sometimes only the LAST 9. `bostaTn_` (server) tries the last 10, then the last 9: a number already in `Tracking` wins,
   else the one Bosta knows (only if Bosta refuses the 10 is the 9 tried); neither known = "not found in Bosta". Used by

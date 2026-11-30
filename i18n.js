@@ -39,6 +39,8 @@
     'They are made automatically from 10:00 to 14:00 (not on Fridays), or press Create pick list now.': 'تُنشأ تلقائيًا من الساعة 10:00 إلى 14:00 (عدا يوم الجمعة)، أو اضغط «إنشاء قائمة الآن».',
     // ---- pick list made again after a cancel / change request (2026-11-29)
     'Updated': 'مُحدَّثة',
+    'Nothing changed in Shopify: the order is up to date.': 'لم يتغير شيء في شوبيفاي: الطلب محدَّث.',
+    'Checking the order in Shopify...': 'جارٍ التحقق من الطلب في شوبيفاي...',
     '↻ Update from Shopify': '↻ تحديث من شوبيفاي',
     'Updating from Shopify...': 'جارٍ التحديث من شوبيفاي...',
     'Nothing changed in Shopify: the list is up to date.': 'لم يتغير شيء في شوبيفاي: القائمة محدَّثة.',
@@ -691,6 +693,8 @@
 
   // Text with names / numbers in it. First match wins, so specific ones come before general ones.
   var PATTERNS = [
+    [/^Order (\S+) was changed in Shopify\. The items below are updated:$/, 'عُدِّل الطلب $1 في شوبيفاي. حُدِّثت المنتجات أدناه:'],
+    [/^Order (\S+) was fulfilled meanwhile \(in Shopify or on another phone\)\.$/, 'جُهِّز الطلب $1 في هذه الأثناء (في شوبيفاي أو على هاتف آخر).'],
     [/^Updated after order (\S+) was changed\.$/, 'قائمة مُحدَّثة بعد تعديل الطلب $1.'],
     [/^Updated after a cancel request for (\S+): its items were taken off this list\.$/, 'قائمة مُحدَّثة بعد طلب إلغاء $1: حُذفت منتجاته من هذه القائمة.'],
     [/^Updated after a change request for (\S+): its items were taken off this list\.$/, 'قائمة مُحدَّثة بعد طلب تعديل $1: حُذفت منتجاته من هذه القائمة.'],

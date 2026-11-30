@@ -7,7 +7,7 @@ window.PF_API_URL = 'https://script.google.com/macros/s/AKfycbxCt3AtTpBYGvVmicXQ
  * instead of edits silently not being saved. */
 window.PF_MIN_SERVER = '2026-11-30.2';
 /* This app's version, shown at the bottom of every Settings window. Raise it on every release. */
-window.PF_APP_VERSION = '2026-11-30.2';
+window.PF_APP_VERSION = '2026-11-30.3';
 
 /* Clear messages instead of the browser's "Failed to fetch" when the server can't be reached, and instead of
  * "Unexpected token <" when Google answers with a web page (sign-in, quota, error page) instead of data. */

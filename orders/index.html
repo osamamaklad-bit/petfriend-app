@@ -301,6 +301,7 @@
   <div id="orderTitle" class="ordertitle" hidden>
     <strong id="orderName"></strong><span id="orderSummary"></span>
   </div>
+  <button class="ghost" id="orderSync" type="button" hidden>↻ Update from Shopify</button>
   <button class="ghost" id="labelsBtn" hidden>Print labels</button>
   <div id="trackLine" class="steps" hidden></div>
   <input type="file" id="photoIn" accept="image/*" capture="environment" multiple hidden>
@@ -435,6 +436,7 @@
       if (data.done) { state.order.done = true; state.order.status = data.status; state.order.existing = data.tracking || []; }
       state.items = data.items.map((i) => Object.assign({ got: 0, rej: 0, can: 0, verified: false }, i)); // verified = its code was scanned; rej / can = rejected / cancelled (Receive)
       state.requestId = newRequestId(); // same id if Receive is tapped twice, so stock is never added twice
+      state.loadedAt = Date.now();      // Fulfill checks Shopify again before sending an order opened a while ago
       $('orderInput').value = '';
       render();
       if (isRcv()) say(data.order.name + (data.order.supplier ? ' from ' + data.order.supplier : '') + ': scan each item that arrived.', 'ok');
@@ -764,6 +766,7 @@
     if (isChk()) { renderCheck(); return; }
     $('orderTitle').hidden = !state.order;
     $('labelsBtn').hidden = !(state.order && isRcv());
+    $('orderSync').hidden = !(state.order && !isRcv() && !isRet() && !state.order.done);
     $('orderInput').placeholder = state.order ? 'Item barcode or SKU' : isRcv() ? 'PO number' : 'Order number';
     $('loadBtn').textContent = state.order ? 'Add' : 'Load';
     $('orderInput').inputMode = state.order ? 'text' : 'numeric'; // SKUs can contain letters
@@ -1246,9 +1249,62 @@
     } finally { state.busy = false; }
   }
 
+  /* An order changed in Shopify while it is open in Fulfill (owner, 2026-11-30): read it again and keep the scans of the
+   * items that are still there (by variant; never more than the new quantity). how: 'manual' (the button), 'auto' (the
+   * page shown again) or 'before' (just before Fulfill). Returns true when nothing changed (Fulfill may go on). */
+  const ORDER_STALE_MS = 2 * 60 * 1000;
+  async function syncOrder(how) {
+    if (!state.order || isRcv() || isRet() || isChk() || state.order.done) return true;
+    const name = state.order.name;
+    if (how === 'manual') say('Updating from Shopify...');
+    let data;
+    try { data = await api({ action: 'getOrder', query: name.replace(/^#/, ''), allowDone: true }); }
+    catch (e) { if (how === 'manual') say(e.message, 'bad'); return how === 'before'; }   // not reached: the server checks again
+    if (!state.order || state.order.name !== name) return true;     // another order was opened meanwhile
+    if (data.done) {
+      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
+      say('Order ' + name + ' was fulfilled meanwhile (in Shopify or on another phone).', 'warn'); feedback('warn'); loadList();
+      return false;
+    }
+    const key = (i) => i.variantId || i.foliId, was = {}, now = {}, title = {};
+    state.items.forEach((i) => { was[key(i)] = (was[key(i)] || 0) + i.need; title[key(i)] = i.title; });
+    data.items.forEach((i) => { now[key(i)] = (now[key(i)] || 0) + i.need; title[key(i)] = i.title; });
+    const lines = Object.keys(Object.assign({}, was, now)).map(function (k) {
+      const d = (now[k] || 0) - (was[k] || 0);
+      return d ? '\u2066' + (d > 0 ? '+' + d : '−' + (-d)) + ' × ' + title[k] + '\u2069' : '';   // kept left-to-right in Arabic too
+    }).filter(Boolean);
+    // fresh line ids from Shopify, the scans kept
+    const old = {}; state.items.forEach((i) => { old[key(i)] = i; });
+    state.items = data.items.map(function (n) {
+      const o = old[key(n)];
+      return Object.assign({ got: 0, rej: 0, can: 0, verified: false }, n, o ? { verified: o.verified, got: Math.min(o.got, n.need) } : {});
+    });
+    state.loadedAt = Date.now();
+    render();
+    if (lines.length) { say(T('Order ' + name + ' was changed in Shopify. The items below are updated:') + '\n' + lines.join('\n'), 'warn'); feedback('warn'); return false; }
+    if (how === 'manual') say('Nothing changed in Shopify: the order is up to date.', 'ok');
+    return true;
+  }
+  $('orderSync').addEventListener('click', async function () {
+    if (state.busy) return;
+    state.busy = true; this.disabled = true;
+    try { await syncOrder('manual'); } finally { state.busy = false; this.disabled = false; }
+  });
+  // back on this page (another tab, or the app reopened): check the open order again
+  async function syncQuiet() { if (state.busy || !state.order) return; state.busy = true; try { await syncOrder('auto'); } finally { state.busy = false; } }
+  window.addEventListener('message', function (e) { if (e.origin === location.origin && e.data === 'pf-show') syncQuiet(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) syncQuiet(); });
+
   async function submitFulfill() {
     if (state.busy) return;
     if (state.items.some((i) => !i.verified)) { say('Scan the barcode of every item first', 'bad'); feedback('bad'); return; }
+    if (Date.now() - (state.loadedAt || 0) > ORDER_STALE_MS) {   // opened a while ago: make sure it was not changed meanwhile
+      state.busy = true; $('fulfillBtn').disabled = true; say('Checking the order in Shopify...');
+      let ok = true;
+      try { ok = await syncOrder('before'); } finally { state.busy = false; render(); }
+      if (!ok) return;
+      if (state.items.some((i) => !i.verified)) { say('Scan the barcode of every item first', 'bad'); feedback('bad'); return; }
+    }
     state.busy = true; $('fulfillBtn').disabled = true;
     say('Fulfilling ' + state.order.name + '...');
     try {
