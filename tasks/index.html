@@ -177,20 +177,27 @@
     $('noPass').hidden = !on;
     if (on) pfEmpty($('noPass'), { icon: '🔑', text: 'Enter the Tasks pass to start.\nThe manager has it, or gives each employee their own.', button: 'Enter the pass', onClick: openSettings });
   }
+  function apply(d, ev) {
+    state.data = d; state.ev = ev;
+    $('who').textContent = d.role === 'manager' ? T('Manager') : d.me;
+    $('who').toggleAttribute('data-no-i18n', d.role !== 'manager');
+    $('seg').hidden = d.role !== 'manager' && !ev.allowed;
+    document.querySelectorAll('#seg button[data-v=repeats], #seg button[data-v=staff]').forEach((b) => { b.hidden = d.role !== 'manager'; });
+    document.querySelector('#seg button[data-v=eval]').hidden = !ev.allowed;
+    if (state.view === 'eval' && !ev.allowed) state.view = 'tasks';
+    render();
+  }
   async function load(quiet) {
     noPass(!store.get('pf_tpin'));
     if (!store.get('pf_tpin')) { say(''); return; }   // the card says it
-    if (!quiet) say('Loading...');
+    // shown at once from the copy saved on this phone, then refreshed (owner, 2026-11-30)
+    const saved = !state.data ? pfCache.get('tasks', store.get('pf_tpin')) : null;
+    if (saved && saved.data && saved.data.d) { apply(saved.data.d, saved.data.ev); say('Updating...'); }
+    else if (!quiet) say('Loading...');
     try {
       const [d, ev] = await Promise.all([api({ action: 'tasksInit' }), api({ action: 'evalInit' }).catch(() => ({ allowed: false }))]);
-      state.data = d; state.ev = ev;
-      $('who').textContent = d.role === 'manager' ? T('Manager') : d.me;
-      $('who').toggleAttribute('data-no-i18n', d.role !== 'manager');
-      $('seg').hidden = d.role !== 'manager' && !ev.allowed;
-      document.querySelectorAll('#seg button[data-v=repeats], #seg button[data-v=staff]').forEach((b) => { b.hidden = d.role !== 'manager'; });
-      document.querySelector('#seg button[data-v=eval]').hidden = !ev.allowed;
-      if (state.view === 'eval' && !ev.allowed) state.view = 'tasks';
-      render();
+      pfCache.set('tasks', store.get('pf_tpin'), { d: d, ev: ev });
+      apply(d, ev);
       const open = d.tasks.filter((t) => t.status === 'open'), late = open.filter((t) => t.late).length;
       if (d.role === 'manager' && !d.telegram) say('Telegram is not set up yet (TELEGRAM_BOT_TOKEN): tasks are saved, but not sent.', 'bad');
       else if (d.role === 'manager' && d.staff && !d.staff.length) say('Start by adding your employees (Staff).', '');

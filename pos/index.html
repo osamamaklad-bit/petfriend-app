@@ -4,7 +4,6 @@
 <title>PetFriend POS</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../settings.js"></script>
-<script src="../vendor/html5-qrcode.min.js"></script>
 <meta name="theme-color" content="#8ef5fc">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -191,7 +190,7 @@ $('cam').onclick = async () => {
         try { const b = await det.detect($('v')); if (b[0]) await onCode(b[0].rawValue); } catch (e) {}
         setTimeout(loop, 250);
       })();
-    } else if (window.Html5Qrcode) {
+    } else if (await pfScanner().catch(function () { return null; })) {   // loaded on first use
       $('reader').style.display = 'block';
       qr = new Html5Qrcode('reader');
       await qr.start({ facingMode: 'environment' },

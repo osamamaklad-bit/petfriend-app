@@ -12,7 +12,6 @@
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../settings.js"></script>
 <script src="../labels.js"></script>
-<script src="../vendor/html5-qrcode.min.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
   [hidden] { display: none !important; }
@@ -107,6 +106,9 @@
   #poHint { color: var(--muted); font-size: 12px; text-align: center; margin: 2px 0 4px; }
   #showHiddenBtn { width: 100%; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; padding: 10px; }
   .trackline { margin: -2px 2px 8px; font-size: 13px; color: var(--muted); }
+  /* the list shown from the copy saved on the phone while the server answers */
+  .sync { font-size: 12px; color: var(--muted); margin-inline-start: 8px; }
+  .sync.old { color: var(--warn); }
   /* the 2 required steps before Fulfill / Return: 1 scan the shipment barcode, 2 take its photo */
   .steps { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
   .steps .st { display: flex; align-items: center; gap: 8px; background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 8px 10px; font-size: 14px; min-height: 48px; }
@@ -284,7 +286,7 @@
   <div id="banner">Pick an order, scan its barcode, or type the number.</div>
 
   <div id="openOrders">
-    <div class="ordertitle"><strong id="listTitle">Open orders</strong><span id="ordersCount"></span></div>
+    <div class="ordertitle"><strong id="listTitle">Open orders</strong><span id="ordersCount"></span><span id="syncNote" class="sync" hidden></span></div>
     <div class="chips" id="chips">
       <button data-f="all" class="on">All</button>
       <button data-f="UNFULFILLED">Unfulfilled</button>
@@ -448,19 +450,26 @@
 
   // ---------- open orders list ----------
   async function loadList() {
-    const mode = state.mode;
-    state.orders = []; state.listErr = ''; state.listLoading = true; renderOrders();
-    $('ordersCount').textContent = 'loading...';
-    let rows = [];
+    const mode = state.mode, key = store.get('appKey'), cname = mode === 'receive' ? 'pos' : 'orders';
+    // shown at once from the copy saved on this phone, then refreshed (owner, 2026-11-30)
+    const saved = pfCache.get(cname, key);
+    state.listErr = '';
+    if (saved && Array.isArray(saved.data)) { state.orders = saved.data; state.listLoading = false; renderOrders(); syncNote('Updating...'); }
+    else { state.orders = []; state.listLoading = true; renderOrders(); $('ordersCount').textContent = 'loading...'; }
+    let rows = null;
     try {
       rows = (await api({ action: mode === 'receive' ? 'listPOs' : 'listOrders' })).orders || [];
     } catch (e) {
-      if (mode === state.mode) { say(e.message, 'bad'); state.listErr = e.message; }
+      if (mode === state.mode) say(e.message, 'bad');
     }
     if (mode !== state.mode) return; // switched mode while loading
-    state.orders = rows; state.listLoading = false;
+    state.listLoading = false;
+    if (rows) { pfCache.set(cname, key, rows); state.orders = rows; syncNote(''); }
+    else if (saved) syncNote('Saved copy (' + fmtDate(new Date(saved.at).toISOString()) + ')', true);   // server not reached: keep the saved list
+    else state.listErr = 'failed';
     renderOrders();
   }
+  function syncNote(text, old) { const n = $('syncNote'); n.hidden = !text; n.textContent = text; n.className = 'sync' + (old ? ' old' : ''); }
 
   // what the list says when it has nothing to show: no pass yet, loading, could not load, or really empty
   function emptyList(box, term) {
@@ -716,6 +725,7 @@
     if (state.camOn) { await stopCamera(); return; }
     $('camwrap').classList.add('on');
     try {
+      await pfScanner();   // loaded on first use
       const F = Html5QrcodeSupportedFormats;
       state.scanner = new Html5Qrcode('reader', {
         formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE, F.DATA_MATRIX],

@@ -39,6 +39,10 @@
     'They are made automatically from 10:00 to 14:00 (not on Fridays), or press Create pick list now.': 'تُنشأ تلقائيًا من الساعة 10:00 إلى 14:00 (عدا يوم الجمعة)، أو اضغط «إنشاء قائمة الآن».',
     // ---- pick list made again after a cancel / change request (2026-11-29)
     'Updated': 'مُحدَّثة',
+    'A new version of the app is ready. Tap to update.': 'يتوفر إصدار جديد من التطبيق. اضغط للتحديث.',
+    'Updating...': 'جارٍ التحديث...',
+    'The camera scanner did not load. Try again.': 'لم يُحمَّل ماسح الكاميرا. حاول مرة أخرى.',
+    'The camera scanner did not load. Check the internet and try again.': 'لم يُحمَّل ماسح الكاميرا. تحقق من الإنترنت وحاول مرة أخرى.',
     '＋ Photo': '＋ صورة',
     'Remove the photos': 'حذف الصور',
     '📷 Another photo of this shipment': '📷 صورة أخرى لنفس الشحنة',
@@ -744,6 +748,7 @@
     [/^(\d+) return photos?$/, '$1 صورة مرتجع'],
     [/^Show finished pick lists \((\d+)\)$/, 'عرض القوائم المنتهية ($1)'],
     [/^Photos taken: (\d+)$/, 'الصور الملتقطة: $1'],
+    [/^Saved copy \((.+)\)$/, 'نسخة محفوظة ($1)'],
     [/^Added to the same shipment: (\S+)$/, 'أُضيفت إلى نفس الشحنة: $1'],
     [/^Last Bosta check (.+)$/, 'آخر فحص لبوسطة $1'],
     [/^(\d+) shipments? checked$/, 'تم فحص $1 شحنة'],

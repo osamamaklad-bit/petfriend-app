@@ -196,7 +196,24 @@
   show(HOME);
   if (PAGES[start] && start !== HOME) go(start);
 
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  // Pages open from the copy saved on the phone (sw.js). A new version is saved in the background; when it takes
+  // over, a bar says so: tapping it reloads the app (owner, 2026-11-30). Checked again whenever the app comes back.
+  if ('serviceWorker' in navigator) {
+    const hadOne = !!navigator.serviceWorker.controller;   // first install: nothing to announce
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) reg.update().catch(function () {}); });
+    }).catch(function () {});
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadOne || document.getElementById('pfNew')) return;
+      const b = document.createElement('button');
+      b.id = 'pfNew'; b.type = 'button';
+      b.textContent = 'A new version of the app is ready. Tap to update.';
+      b.style.cssText = 'position:fixed;left:8px;right:8px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:9999;background:#e3031b;color:#fff;border:0;' +
+        'border-radius:12px;padding:12px 14px;font:700 15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-shadow:0 6px 20px #0004;cursor:pointer';
+      b.addEventListener('click', function () { location.reload(); });
+      document.body.appendChild(b);
+    });
+  }
 })();
 </script>
 </body>

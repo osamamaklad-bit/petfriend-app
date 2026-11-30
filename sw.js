@@ -1,6 +1,6 @@
 // One service worker for all three tools: makes the app installable and lets the screens open offline.
 // Bump CACHE when you release, so phones drop old copies.
-const CACHE = 'petfriend-v76';
+const CACHE = 'petfriend-v77';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './config.js', './i18n.js', './settings.js', './labels.js', './fonts/Cairo-Bold.ttf',
   './pos/index.html', './orders/index.html', './picklist/index.html', './shipments/index.html', './today/index.html', './tasks/index.html', './customers/index.html',
@@ -25,14 +25,19 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return; // API calls (POST to Apps Script) always go to the network
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
-  // Network first so updates show up straight away; fall back to the cache when offline.
-  // Our own files are re-checked with the server every time (GitHub Pages otherwise lets the
-  // browser reuse a copy for 10 minutes, which made new versions show up late).
-  const fresh = fetch(req, { cache: 'no-cache' });
+  // Fast open (owner, 2026-11-30): our own files come straight from the copy saved on the phone, and are checked
+  // with the server in the background (the next open gets the newer copy). A release changes CACHE above: the new
+  // service worker saves the whole new version first, then takes over, and the main page shows "A new version is
+  // ready" (index.html). Files not saved yet come from the network. The page address may carry ?only=check: the
+  // saved Orders page is the same file.
+  const fresh = fetch(req, { cache: 'no-cache' }).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+    return res;
+  });
   e.respondWith(
-    fresh.then((res) => {
-      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
-      return res;
-    }).catch(() => caches.match(req, { ignoreSearch: true }))   // orders/index.html?only=check = the cached Orders page
+    caches.open(CACHE).then((c) => c.match(req, { ignoreSearch: true })).then((hit) => {
+      if (hit) { e.waitUntil(fresh.catch(() => {})); return hit; }
+      return fresh.catch(() => caches.match(req, { ignoreSearch: true }));
+    })
   );
 });

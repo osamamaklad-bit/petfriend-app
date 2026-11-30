@@ -49,7 +49,15 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   variant added up), not editable. "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
   one 50x25 mm page per label) and `saveLabels` stores it in the Drive folder "PetFriend Labels" (`LABELS_FOLDER_ID`);
   "Print here" uses the browser. Tests decode the printed barcodes with html5-qrcode.
-- `sw.js`: offline cache. **Bump `CACHE` on every release.**
+- `sw.js`: offline cache. **Bump `CACHE` on every release.** Fast open (owner, 2026-11-30): our files are served from the
+  saved copy at once and refreshed in the background; a release (new `CACHE`) saves the whole new version, takes over,
+  and the main page shows "A new version of the app is ready. Tap to update." (`#pfNew`, index.html; the SW is checked
+  again whenever the app comes back to the foreground). Without a `CACHE` bump phones only get changed files a open later.
+- Speed (owner, 2026-11-30): the camera library (`vendor/html5-qrcode`) is NOT in the pages' `<script>` tags: `await
+  pfScanner()` (settings.js) loads it on the first camera use (Orders, POS, Shipments). Lists (open orders, purchase
+  orders, pick lists, tasks, customer service) show the last copy saved on the phone at once (`pfCache`, settings.js,
+  per pass fingerprint), with "Updating..." / "Saved copy (time)" when the server can't be reached; actions always wait
+  for the server.
 - `apps-script/Code.gs`: the ONE Google Apps Script server for every tab. Bump `SERVER_VERSION` on every change.
 - `tests/server-test.js`: runs `Code.gs` in Node with fake Google, Shopify and Bosta services:
   `node tests/server-test.js apps-script/Code.gs`. Add a check for every server change.

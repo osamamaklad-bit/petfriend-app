@@ -280,6 +280,39 @@
     return c;
   }
 
+  /* The barcode camera library (vendor/html5-qrcode, ~375 KB) is loaded only when the camera is first opened
+   * (owner, 2026-11-30: faster pages). await pfScanner() before new Html5Qrcode(...). */
+  var scannerP = null;
+  function pfScanner() {
+    if (window.Html5Qrcode) return Promise.resolve(window.Html5Qrcode);
+    if (!scannerP) scannerP = new Promise(function (ok, bad) {
+      var s = document.createElement('script');
+      s.src = new URL('vendor/html5-qrcode.min.js', BASE).href;
+      s.onload = function () { window.Html5Qrcode ? ok(window.Html5Qrcode) : bad(new Error('The camera scanner did not load. Try again.')); };
+      s.onerror = function () { scannerP = null; bad(new Error('The camera scanner did not load. Check the internet and try again.')); };
+      document.head.appendChild(s);
+    });
+    return scannerP;
+  }
+  window.pfScanner = pfScanner;
+
+  /* Lists shown at once from the last copy saved on this phone, then refreshed from the server (owner, 2026-11-30).
+   * Saved per pass (a short fingerprint, never the pass), so another employee's pass never shows someone else's list.
+   *   const c = pfCache.get('orders', pass); if (c) show(c.data);   ...   pfCache.set('orders', pass, fresh)
+   * Only lists are saved this way; actions (fulfill, receive, save...) always wait for the server. */
+  function fp(s) { var h = 5381; s = String(s || ''); for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); }
+  window.pfCache = {
+    get: function (name, pass) {
+      try { var v = localStorage.getItem('pfc_' + name + '_' + fp(pass)); return v ? JSON.parse(v) : null; } catch (e) { return null; }
+    },
+    set: function (name, pass, data) {
+      try {
+        var v = JSON.stringify({ at: Date.now(), data: data });
+        if (v.length < 1500000) localStorage.setItem('pfc_' + name + '_' + fp(pass), v);
+      } catch (e) { /* full or blocked: the list just loads from the server */ }
+    }
+  };
+
   window.pfSettings = pfSettings;
   window.pfEmpty = pfEmpty;
   window.pfConfirm = pfConfirm;

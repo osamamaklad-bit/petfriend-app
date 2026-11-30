@@ -162,9 +162,15 @@
   async function load(quiet) {
     noPass(!store.get('pf_tpin'));
     if (!store.get('pf_tpin')) { say(''); return; }   // the card says it
-    if (!quiet) say('Loading...');
+    // shown at once from the copy saved on this phone, then refreshed (owner, 2026-11-30)
+    const saved = !state.data ? pfCache.get('requests', store.get('pf_tpin')) : null;
+    if (saved && saved.data && saved.data.items) {
+      state.data = saved.data; $('who').textContent = state.data.role === 'manager' ? T('Manager') : state.data.me;
+      $('who').toggleAttribute('data-no-i18n', state.data.role !== 'manager'); render(); say('Updating...');
+    } else if (!quiet) say('Loading...');
     try {
       state.data = await api({ action: 'reqInit' });
+      pfCache.set('requests', store.get('pf_tpin'), state.data);
       $('who').textContent = state.data.role === 'manager' ? T('Manager') : state.data.me;
       $('who').toggleAttribute('data-no-i18n', state.data.role !== 'manager');
       render();
@@ -443,6 +449,7 @@
     const v = await pfSettings({ title: 'Settings', fields: [{ key: 'tpin', label: 'Tasks pass', hint: 'The same pass as the Tasks tab: the manager\'s, or your own.', secret: true, value: store.get('pf_tpin') }] });
     if (!v) return;
     store.set('pf_tpin', v.tpin);
+    state.data = null;   // another pass: never keep the previous person's list
     if (v.tpin) load();
   }
   $('settingsBtn').addEventListener('click', openSettings);

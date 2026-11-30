@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pet Friend Shipments</title><script src="../config.js"></script><script src="../i18n.js"></script><script src="../settings.js"></script><link rel="icon" href="../icon-192.png"><meta name="theme-color" content="#e3031b"><meta name="apple-mobile-web-app-capable" content="yes">
-<script src="../vendor/html5-qrcode.min.js"></script>
+
 <style>
 :root{--bg:#e9fcfd;--ink:#2a1417;--mut:#6b5f62;--card:#fff;--line:#b9ecf1;--acc:#e3031b;--on:#fff;--warn:#9a4a00}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1c1e;--ink:#eaf7f8;--mut:#8fb0b3;--card:#17282b;--line:#27403f;--acc:#ff4a5c;--on:#1a0508;--warn:#f0a35e}}
@@ -108,7 +108,7 @@ async function addPhotos(fs){
   const list=[];
   if(moreMode&&lastSaved){ moreMode=false; for(const f of fs) list.push(await shrink(f)); $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join(''); return saveMore(list) }
   for(const f of fs){ list.push(await shrink(f));
-    if(!other&&$('tn').value.length<9){ try{ const r=new Html5Qrcode('reader'); const t=await r.scanFile(f,false); $('tn').value=t.replace(/\D/g,'').slice(-10); r.clear() }catch(e){} } }
+    if(!other&&$('tn').value.length<9){ try{ await pfScanner(); const r=new Html5Qrcode('reader'); const t=await r.scanFile(f,false); $('tn').value=t.replace(/\D/g,'').slice(-10); r.clear() }catch(e){} } }
   $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join('');
   if(other) return saveOther(list);
   if($('tn').value.length<9) return say('Scan or type the tracking number, then take the photo',true);
@@ -122,7 +122,7 @@ function frame(){
 async function scan(target){
   const el=$(target||'tn'); say('Point the camera at the barcode...'); camMode=!target;
   let cand='', hits=0, done=false;
-  try{ qr=new Html5Qrcode('reader'); await qr.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:120}},async t=>{
+  try{ await pfScanner(); qr=new Html5Qrcode('reader'); await qr.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:120}},async t=>{
       if(done) return;
       const txt=t.trim().toUpperCase().replace(/\s+/g,''), raw=txt.replace(/\D/g,''); let tn;
       if(target==='ref'){ if(txt.length<3) return; tn=txt }                 // other carrier: any barcode text

@@ -192,9 +192,13 @@
 
   // ---------- the pick lists ----------
   async function loadLists(quiet) {
-    if (!state.lists.length && !quiet && !state.current) pfEmpty($('lists'), { icon: '⏳', text: 'Loading pick lists...' });
+    // shown at once from the copy saved on this phone, then refreshed (owner, 2026-11-30)
+    const saved = !state.lists.length && !state.current ? pfCache.get('picklists', store.get('appKey')) : null;
+    if (saved && Array.isArray(saved.data)) { state.lists = saved.data; renderLists(); if (!quiet) say('Updating...'); }
+    else if (!state.lists.length && !quiet && !state.current) pfEmpty($('lists'), { icon: '⏳', text: 'Loading pick lists...' });
     try {
       const d = await api({ action: 'listPickLists' });
+      pfCache.set('picklists', store.get('appKey'), d.pickLists);
       const fresh = state.known ? d.pickLists.filter((x) => !state.known[x.id]) : [];
       state.lists = d.pickLists;
       state.known = {}; d.pickLists.forEach((x) => { state.known[x.id] = 1; });
