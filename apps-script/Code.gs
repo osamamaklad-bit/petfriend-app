@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-30.3';
+const SERVER_VERSION = '2026-11-30.4';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -2974,10 +2974,17 @@ function findRow_(name, tn) {
 }
 
 /** photos: array of data URLs (jpeg) */
+/* A new Bosta shipment (outgoing or return) needs 2 photos (owner, 2026-11-30): the label (taken when the barcode is
+ * read) and the whole shipment from a distance. force (more photos of a shipment already saved) may send one. */
+const SHIP_MIN_PHOTOS = 2;
+function needShipPhotos_(photos, force) {
+  if (!photos || !photos.length) throw uerr_('Add at least one photo');
+  if (!force && photos.length < SHIP_MIN_PHOTOS) throw uerr_('Take 2 photos: the label, then the whole shipment from a distance');
+}
 function saveShipment(pin, tn, photos, note, force) {
   pin_(pin);
   if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
-  if (!photos || !photos.length) throw uerr_('Add at least one photo');
+  needShipPhotos_(photos, force);
   // last 10 digits, or the last 9; block misreads: the number must exist in Bosta (or already be ours)
   const b = bostaTn_(tn, { force: force, known: function (x) { return !!findRow_('Tracking', x); } });
   tn = b.tn;
@@ -3009,7 +3016,7 @@ function saveShipment(pin, tn, photos, note, force) {
 function saveReturn(pin, tn, photos, note, force) {
   pin_(pin);
   if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
-  if (!photos || !photos.length) throw uerr_('Add at least one photo');
+  needShipPhotos_(photos, force);
   const b = bostaTn_(tn, { force: force });     // last 10 digits, or the last 9; block misreads
   tn = b.tn;
   if (b.found === false) throw uerr_(tn + ' not found in Bosta. Misread, scan again.');

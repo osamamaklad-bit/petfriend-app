@@ -202,6 +202,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   new number is typed or Other carrier is switched. Orders page (Fulfill, Returns, Save tracking): the photo step holds up
   to 5 photos (`state.photo` is a list; "＋ Photo", ✕ clears); the server takes `photo` as one data URL or a list of up
   to `ORDER_PHOTOS_MAX` (5) (`orderPhotos_`), one `Shipments` row each, `Tracking` counts them all.
+- Two photos per new Bosta shipment (owner, 2026-11-30; Shipments and Return shipments): the label (the camera frame
+  when the barcode is read) and the whole shipment FROM A DISTANCE. After the scan the scanner camera stays open and a big
+  "📷 Photo of the whole shipment (from a distance)" button (`#farBtn`, `farPhoto`) takes the second photo from it (or
+  opens the phone camera); a typed number + one photo also asks for it (`held`, `askFar`). The server refuses fewer than
+  `SHIP_MIN_PHOTOS` (2) in `saveShipment` / `saveReturn` unless `force` (more photos of a shipment already saved).
+  Other carriers (`saveOther`) are unchanged.
 - Return shipments (own tab): `saveReturn` saves photos with carrier `Bosta return` (other carriers: `<carrier> return`),
   never touches `Tracking`; logged as `return photo`.
 - Photo log ("Log" in Shipments and Return shipments): `getShipmentLog(pin, period, kind, text)` reads the `Shipments`

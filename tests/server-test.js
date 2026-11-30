@@ -191,27 +191,34 @@ r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', restoc
 check('Returns: another carrier (e.g. brought by the customer) kept as typed', sheets.Shipments.rows.at(-1), r.ok && sheets.Shipments.rows.at(-1)[6] === 'Customer return' && String(sheets.Shipments.rows.at(-1)[1]) === 'RET-77');
 r = post({ fn: 'checkPin', args: ['2222'] }); check('Shipments PIN ok', r, r.result === true);
 r = post({ fn: 'checkPin', args: ['0'] }); check('Shipments wrong PIN', r, r.error === 'Wrong PIN');
-r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA'], 'note', false] }); check('Shipments save photo', r, r.result && r.result.saved === 1);
-r = post({ fn: 'saveShipment', args: ['2222', '1111111111', ['data:image/jpeg;base64,AA'], '', false] }); check('Shipments misread blocked', r, /not found in Bosta/.test(r.error));
-r = post({ fn: 'getShipment', args: ['2222', '9022895919'] }); check('Shipments search', r, r.result && r.result.photos.length === 1);
+r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], 'note', false] }); check('Shipments save photo', r, r.result && r.result.saved === 2);
+r = post({ fn: 'saveShipment', args: ['2222', '1111111111', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] }); check('Shipments misread blocked', r, /not found in Bosta/.test(r.error));
+r = post({ fn: 'getShipment', args: ['2222', '9022895919'] }); check('Shipments search', r, r.result && r.result.photos.length === 2);
+// 2 photos for a new shipment: the label and the whole shipment from a distance (owner, 2026-11-30)
+r = post({ fn: 'saveShipment', args: ['2222', '9022895920', ['data:image/jpeg;base64,AA'], '', false] });
+check('Shipments: one photo is refused (label + photo from a distance)', r, /Take 2 photos/.test(r.error) && !sheets.Tracking.rows.some(x => String(x[0]).replace(/^'/, '') === '9022895920'));
+r = post({ fn: 'saveReturn', args: ['2222', '9022895920', ['data:image/jpeg;base64,AA'], '', false] });
+check('Return shipment: one photo is refused too', r, /Take 2 photos/.test(r.error));
+r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA'], '', true] });
+check('Shipments: one more photo of a shipment already saved (force) is fine', r, r.result && r.result.saved === 1);
 // the tracking number is sometimes only the LAST 9 digits of the barcode: 4123456789 is not in Bosta, 123456789 is
 ctx.__bostaAsked = [];
-r = post({ fn: 'saveShipment', args: ['2222', '004123456789', ['data:image/jpeg;base64,AA'], '', false] });
+r = post({ fn: 'saveShipment', args: ['2222', '004123456789', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] });
 check('Shipments: last 10 digits unknown to Bosta -> the last 9 are tried and saved', [r, ctx.__bostaAsked],
-  r.result && r.result.saved === 1 && r.result.tn === '123456789' && ctx.__bostaAsked.join() === '4123456789,123456789' && sheets.Tracking.rows.some(x => String(x[0]).replace(/^'/, '') === '123456789'));
+  r.result && r.result.saved === 2 && r.result.tn === '123456789' && ctx.__bostaAsked.join() === '4123456789,123456789' && sheets.Tracking.rows.some(x => String(x[0]).replace(/^'/, '') === '123456789'));
 ctx.__bostaAsked = [];
-r = post({ fn: 'saveShipment', args: ['2222', '4123456789', ['data:image/jpeg;base64,AA'], '', false] });
+r = post({ fn: 'saveShipment', args: ['2222', '4123456789', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] });
 check('Shipments: the same label again -> found in Tracking, no Bosta call, not duplicated', [r, ctx.__bostaAsked], r.result && r.result.duplicate && r.result.tn === '123456789' && ctx.__bostaAsked.length === 0);
-r = post({ fn: 'saveShipment', args: ['2222', '123456789', ['data:image/jpeg;base64,AA'], '', false] });
+r = post({ fn: 'saveShipment', args: ['2222', '123456789', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] });
 check('Shipments: 9 digits typed are enough', r, r.result && r.result.tn === '123456789');
-r = post({ fn: 'saveShipment', args: ['2222', '12345678', ['data:image/jpeg;base64,AA'], '', false] });
+r = post({ fn: 'saveShipment', args: ['2222', '12345678', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] });
 check('Shipments: fewer than 9 digits refused', r, /at least 9 digits/.test(r.error));
 ctx.__bostaAsked = [];
 r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA'], '', true] });
 check('Shipments: a 10-digit number Bosta knows stays 10 digits (no 9-digit try)', [r, ctx.__bostaAsked], r.result && r.result.tn === '9022895919' && ctx.__bostaAsked.length === 0);
 r = post({ fn: 'getShipment', args: ['2222', '4123456789'] });
 check('Shipments search: the 10 digits of the label find the shipment saved as 9', r, r.result && r.result.photos.length >= 1);
-r = post({ fn: 'saveReturn', args: ['2222', '4123456789', ['data:image/jpeg;base64,AA'], '', false] });
+r = post({ fn: 'saveReturn', args: ['2222', '4123456789', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] });
 check('Return shipment: last 9 digits used when the 10 are not in Bosta', r, r.result && r.result.tn === '123456789');
 r = post({ action: 'checkWaybill', key: 'kkk', code: '4123456789', orderName: '#1001' });
 check('Fulfill waybill: last 9 digits used when the 10 are not in Bosta', r, r.ok && r.bosta && r.tn === '123456789' && r.matches);
@@ -494,18 +501,18 @@ check('Pick list: finish / reopen logged, not counted as new lists', sheets.Acti
 r = post({ fn: 'saveReturn', args: ['2222', 'abc 4444444444', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], 'torn box', false] });
 check('Return shipment: photos saved as "Bosta return"', sheets.Shipments.rows.slice(-2).map(x => x[6]), r.result && r.result.saved === 2 && sheets.Shipments.rows.slice(-2).every(x => x[6] === 'Bosta return' && x[1] === '4444444444'));
 check('Return shipment: Tracking (outgoing) not touched', sheets.Tracking.rows.some(x => String(x[0]) === '4444444444'), !sheets.Tracking.rows.some(x => String(x[0]) === '4444444444'));
-r = post({ fn: 'saveReturn', args: ['2222', '4444444444', ['data:image/jpeg;base64,AA'], '', false] });
+r = post({ fn: 'saveReturn', args: ['2222', '4444444444', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] });
 check('Return shipment: second save is a duplicate unless forced', r.result, r.result && r.result.duplicate === true);
 r = post({ fn: 'saveReturn', args: ['2222', '4444444444', ['data:image/jpeg;base64,AA'], '', true] }); check('Return shipment: forced adds', r.result, r.result && r.result.saved === 1);
-r = post({ fn: 'saveReturn', args: ['2222', '1111111111', ['data:image/jpeg;base64,AA'], '', false] }); check('Return shipment: misread (not in Bosta) refused', r, /not found in Bosta/.test(r.error || ''));
-r = post({ fn: 'saveReturn', args: ['9999', '4444444444', ['data:image/jpeg;base64,AA'], '', false] }); check('Return shipment: wrong PIN refused', r, /PIN/.test(r.error || ''));
+r = post({ fn: 'saveReturn', args: ['2222', '1111111111', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] }); check('Return shipment: misread (not in Bosta) refused', r, /not found in Bosta/.test(r.error || ''));
+r = post({ fn: 'saveReturn', args: ['9999', '4444444444', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] }); check('Return shipment: wrong PIN refused', r, /PIN/.test(r.error || ''));
 r = post({ fn: 'saveOther', args: ['2222', 'Aramex', 'AR1', ['data:image/jpeg;base64,AA'], '', true] });
 check('Return shipment: other carrier marked as return', sheets.Shipments.rows.at(-1)[6], r.result && sheets.Shipments.rows.at(-1)[6] === 'Aramex return');
 post({ fn: 'saveShipment', args: ['2222', '4444444444', ['data:image/jpeg;base64,AA'], 'out', true] });
 r = post({ fn: 'getShipment', args: ['2222', '4444444444'] });
 check('Search: return photos flagged, carrier stays Bosta', r.result, r.result.returned === true && r.result.carrier === 'Bosta' && r.result.photos.filter(p => p.ret).length === 3 && r.result.photos.filter(p => !p.ret).length === 1);
 r = post({ action: 'dailySummary', key: 'kkk' });
-check('Today: return photos counted apart (incl. the Returns above, one with 2 photos, + the 9-digit one)', r.returnPhotos, r.ok && r.returnPhotos.count === 7 && r.returnPhotos.qty === 9);
+check('Today: return photos counted apart (incl. the Returns above, one with 2 photos, + the 9-digit one)', r.returnPhotos, r.ok && r.returnPhotos.count === 7 && r.returnPhotos.qty === 10);
 
 // ---- Fulfill with a Bosta waybill
 r = post({ action: 'checkWaybill', key: 'kkk', code: '2222222222', orderName: '#1007' });

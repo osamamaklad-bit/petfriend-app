@@ -8,6 +8,7 @@
 h1{font-size:20px;margin:0 0 12px;display:flex;align-items:center;gap:10px}.logo{width:44px;height:44px;border-radius:12px}.tabs{display:flex;gap:8px;margin-bottom:12px}
 button,input{font:inherit;border-radius:8px;border:1px solid var(--line);padding:12px;background:var(--card);color:var(--ink)}
 button{cursor:pointer}button.p{background:var(--acc);border-color:var(--acc);color:var(--on);font-weight:600}
+button.far{display:block;width:100%;margin:8px 0;padding:16px;font-size:18px;font-weight:800;border-radius:14px}button.far.hide{display:none}
 .tabs button{flex:1}.tabs .on{border-color:var(--acc);color:var(--acc);font-weight:600}
 .row{display:flex;gap:8px;margin:8px 0}.row input{flex:1;min-width:0}input#tn{font-size:20px;letter-spacing:1px}
 #reader{width:100%}.thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
@@ -41,7 +42,7 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
 <div id="app">
 <div class="tabs"><button id="t1" class="on" onclick="tab(1)">Save</button><button id="t3" class="hide" onclick="tab(3)">Save return</button><button id="t2" onclick="tab(2)">Search</button><button id="t4" onclick="tab(4)">Log</button></div>
 <div id="v1">
-  <div id="retNote" class="retnote hide">Return shipment: scan the label of the package that came back, then photograph it.</div>
+  <div id="retNote" class="retnote hide">Return shipment: scan the label of the package that came back, then photograph the whole package from a distance.</div>
   <div class="row"><button id="oBtn" style="flex:1;font-size:14px;padding:8px" onclick="setOther(!other)">Other carrier / no tracking</button></div>
   <div id="oRow" class="hide">
     <div class="row"><input id="car" list="cars" placeholder="Carrier (Aramex, J&amp;T, courier...)"><datalist id="cars"><option>Aramex</option><option>J&amp;T</option><option>Mylerz</option><option>R2S</option><option>Private courier</option></datalist></div>
@@ -49,6 +50,7 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
   </div>
   <div class="row" id="bRow"><input id="tn" inputmode="numeric" placeholder="Barcode number (last 9 or 10 digits)" oninput="this.value=this.value.replace(/\D/g,'').slice(-10);noMore()" onkeydown="if(event.key==='Enter')snap.click()"><button onclick="scan()">Scan</button></div>
   <div id="reader"></div>
+  <button id="farBtn" class="p far hide" onclick="farPhoto()">📷 Photo of the whole shipment (from a distance)</button>
   <div class="row"><button class="p" style="flex:1" onclick="snap.click()">Take photo</button></div>
   <input id="snap" type="file" accept="image/*" capture="environment" multiple class="hide" onchange="addPhotos(this.files)">
   <div class="thumbs" id="th"></div>
@@ -94,7 +96,19 @@ function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggl
  * "already saved" warning (that one stays for the same label scanned again later). */
 let lastSaved=null, moreMode=false;
 function showMore(s){ lastSaved=s; moreMode=false; $('more').classList.remove('hide') }
-function noMore(){ lastSaved=null; moreMode=false; $('more').classList.add('hide') }
+function noMore(){ lastSaved=null; moreMode=false; $('more').classList.add('hide'); resetFar() }
+/* Two photos for a new shipment (owner, 2026-11-30): the label (taken when the barcode is read) and the whole shipment
+ * from a distance. After the scan the camera stays open: the employee steps back and taps the big button, which takes
+ * the second photo from the camera (or opens the phone camera when the scanner camera is not running). */
+const SHIP_MIN=2; let held=[];
+function resetFar(){ held=[]; const b=$('farBtn'); if(b) b.classList.add('hide') }
+function askFar(){ $('th').innerHTML=held.map(p=>'<img src="'+p+'">').join(''); $('farBtn').classList.remove('hide'); say('Step 2: step back and take a photo of the whole shipment.') }
+async function farPhoto(){
+  if(busy) return;
+  const f=frame();
+  if(f){ try{ await qr.stop(); qr.clear() }catch(e){} const list=held.concat([f]); resetFar(); $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join(''); autoSave(list) }
+  else $('snap').click();
+}
 async function morePhoto(){ if(!lastSaved||busy) return; try{ if(qr) await qr.stop() }catch(e){} moreMode=true; $('snap').click() }
 function saveMore(list){
   const s=lastSaved; if(!s) return; busy=true; say('Saving...');
@@ -112,7 +126,9 @@ async function addPhotos(fs){
   $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join('');
   if(other) return saveOther(list);
   if($('tn').value.length<9) return say('Scan or type the tracking number, then take the photo',true);
-  autoSave(list);
+  const all=held.concat(list);
+  if(all.length<SHIP_MIN){ held=all; return askFar() }       // the label only: the photo from a distance is still needed
+  resetFar(); $('th').innerHTML=all.map(p=>'<img src="'+p+'">').join(''); autoSave(all);
 }
 function frame(){
   const v=document.querySelector('#reader video'); if(!v||!v.videoWidth) return null;
@@ -121,6 +137,7 @@ function frame(){
 }
 async function scan(target){
   const el=$(target||'tn'); say('Point the camera at the barcode...'); camMode=!target;
+  if(!target) resetFar();
   let cand='', hits=0, done=false;
   try{ await pfScanner(); qr=new Html5Qrcode('reader'); await qr.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:120}},async t=>{
       if(done) return;
@@ -133,10 +150,12 @@ async function scan(target){
       if(tn!==cand){ cand=tn; hits=1; return }                           // need the same number 3 reads in a row
       if(++hits<3) return;
       done=true; const shot=frame();
+      el.value=tn;
+      if(!target&&shot){ held=[shot]; return askFar() }              // camera stays open for the photo from a distance
       try{await qr.stop();qr.clear()}catch(e){}
-      el.value=tn; if(target==='q') return find();
+      if(target==='q') return find();
       if(target==='ref') return say('Got '+tn+'. Now take the photo.');
-      if(shot){$('th').innerHTML='<img src="'+shot+'">';autoSave([shot])} else snap.click();
+      snap.click();
   }) }
   catch(e){ say('Camera blocked here. Type the number or take a photo of the label instead.',true) }
 }
