@@ -36,9 +36,9 @@
   .row .bins .oldb.bad span, .row .bins .oldb.bad b { color: var(--bad); }
   @media (prefers-color-scheme: dark) { .row .bins .oldb:not(.bad) { background: #3a2a0f; border-color: #a16207; } .row .bins .oldb:not(.bad) span, .row .bins .oldb:not(.bad) b { color: #fbbf24; } }
   .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-  .bar button { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 10px 14px; font: inherit; font-weight: 600; font-size: 15px; }
+  .bar button, #selBar button { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 10px 14px; font: inherit; font-weight: 600; font-size: 15px; }
   .bar button.primary { background: var(--accent); border-color: var(--accent); color: var(--on); }
-  .bar button:disabled { opacity: .45; }
+  .bar button:disabled, #selBar button:disabled { opacity: .45; }
   .bar label { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); margin-inline-start: auto; }
 
   #banner { white-space: pre-line; min-height: 44px; display: flex; align-items: center; padding: 10px 14px; border-radius: 10px; font-weight: 600;
@@ -85,6 +85,15 @@
   .pl.fin { opacity: .55; border-style: dashed; }
   .pl .tag.f { background: var(--ok-bg, #dcfce7); color: var(--ok, #15803d); }
   .pl .tag.r { background: var(--bad-bg); color: var(--bad); }
+  /* select several lists to finish them at once */
+  .pl .ck { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line, #cbd5e1); display: grid; place-items: center; font-weight: 800; color: #fff; }
+  .pl.sel { border-color: var(--ok, #15803d); background: var(--ok-bg, #dcfce7); }
+  .pl.sel .ck { background: var(--ok, #15803d); border-color: var(--ok, #15803d); }
+  .pl.nosel { opacity: .45; }
+  #selBar { position: sticky; bottom: 0; z-index: 5; display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 0; background: var(--paper); border-top: 1px solid var(--line, #cbd5e1); }
+  #selBar .finish { flex: 1 1 100%; background: var(--ok, #15803d); border-color: var(--ok, #15803d); color: #fff; font-size: 16px; padding: 12px; }
+  #selBar .finish:disabled { opacity: .5; }
+  #selBar button:not(.finish) { flex: 1; }
   /* a list made again after a cancel / change request: what changed, and the items to put back */
   #revNote { background: var(--bad-bg); border: 2px solid var(--bad); color: var(--ink); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
   #revNote b.h { display: block; color: var(--bad); margin-bottom: 4px; }
@@ -132,11 +141,13 @@
   <div class="bar">
     <button class="primary" id="createBtn">＋ Create pick list now</button>
     <button id="refreshBtn">↻ Refresh</button>
+    <button id="selectBtn" hidden>☑ Select</button>
   </div>
   <div id="banner">Pick lists are made automatically from 10:00 to 14:00 when new orders qualify (paid, or tagged "confirmed").</div>
 
   <!-- the pick lists of the last days -->
   <div id="lists"></div>
+  <div id="selBar" hidden><button id="selAll">Select all</button><button id="selCancel">Cancel</button><button id="selFinish" class="finish">✓ Finish selected (0)</button></div>
   <button id="showDoneBtn" hidden></button>
 
   <!-- one pick list -->
@@ -165,7 +176,7 @@
     get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   };
-  const state = { lists: [], current: null, busy: false, known: null, showDone: false };
+  const state = { lists: [], current: null, busy: false, known: null, showDone: false, sel: null };   // sel: {id: 1} while choosing lists to finish
   // picked lines are remembered on this phone, per pick list
   let picked = {};
   try { picked = JSON.parse(store.get('pf_picked2') || '{}'); } catch (e) { picked = {}; }
@@ -224,11 +235,22 @@
     const nFin = state.lists.filter((x) => x.done).length, btn = $('showDoneBtn');
     btn.hidden = !nFin;
     btn.textContent = state.showDone ? 'Hide finished pick lists' : 'Show finished pick lists (' + nFin + ')';
+    const sel = state.sel, openN = state.lists.filter((x) => !x.done).length;
+    if (sel) Object.keys(sel).forEach((id) => { if (!state.lists.some((x) => x.id === id && !x.done)) delete sel[id]; });   // gone or finished elsewhere
+    $('selectBtn').hidden = !!sel || openN < 2;
+    $('selBar').hidden = !sel;
+    if (sel) {
+      const n = Object.keys(sel).length;
+      $('selFinish').textContent = '✓ Finish selected (' + n + ')'; $('selFinish').disabled = !n || state.busy;
+      $('selAll').textContent = n === openN ? 'Select none' : 'Select all';
+    }
     state.lists.filter((x) => !x.done || state.showDone).forEach(function (x) {
       const done = doneCount(x.id);
       const b = document.createElement('button');
-      b.className = 'pl' + (isNew[x.id] ? ' new' : '') + (done && done >= x.products ? ' done' : '') + (x.done ? ' fin' : '');
-      b.innerHTML = '<div><div class="a"></div><div class="b"></div></div><div class="q"><b></b><span></span></div>';
+      b.className = 'pl' + (isNew[x.id] ? ' new' : '') + (done && done >= x.products ? ' done' : '') + (x.done ? ' fin' : '') +
+        (sel ? (x.done ? ' nosel' : sel[x.id] ? ' sel' : '') : '');
+      b.innerHTML = (sel ? '<span class="ck">' + (sel[x.id] ? '✓' : '') + '</span>' : '') +
+        '<div style="flex:1"><div class="a"></div><div class="b"></div></div><div class="q"><b></b><span></span></div>';
       b.querySelector('.a').textContent = fmt(x.createdAt);
       const tag = document.createElement('span'); tag.className = 'tag' + (x.kind === 'manual' ? ' m' : x.kind === 'revised' ? ' r' : '');
       tag.textContent = x.kind === 'manual' ? 'Manual' : x.kind === 'revised' ? 'Updated' : 'Automatic';
@@ -237,7 +259,20 @@
       b.querySelector('.b').textContent = x.orders + (x.orders === 1 ? ' order' : ' orders') + ' · ' + x.products + (x.products === 1 ? ' product' : ' products');
       b.querySelector('.q b').textContent = done + '/' + x.products;
       b.querySelector('.q span').textContent = 'picked';
-      b.addEventListener('click', function () { openList(x.id); });
+      // tap: open (or, while selecting, tick / untick); long press: start selecting with this list
+      let timer = null;
+      b.addEventListener('pointerdown', function () {
+        if (state.sel || x.done) return;
+        timer = setTimeout(function () { timer = null; b.dataset.long = '1'; state.sel = {}; state.sel[x.id] = 1; if (navigator.vibrate) navigator.vibrate(30); renderLists(); say('Tap the pick lists to finish, then Finish selected.', 'ok'); }, 550);
+      });
+      ['pointerup', 'pointerleave', 'pointercancel', 'pointermove'].forEach(function (ev) { b.addEventListener(ev, function (e) {
+        if (timer && (ev !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 6)) { clearTimeout(timer); timer = null; } }); });
+      b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () {
+        if (b.dataset.long) { delete b.dataset.long; return; }
+        if (state.sel) { if (x.done) return; if (state.sel[x.id]) delete state.sel[x.id]; else state.sel[x.id] = 1; renderLists(); return; }
+        openList(x.id);
+      });
       box.appendChild(b);
     });
     if (!box.children.length) pfEmpty(box, nFin
@@ -408,6 +443,28 @@
   $('refreshBtn').addEventListener('click', function () { loadLists(); });
   $('createBtn').addEventListener('click', createNow);
   $('backBtn').addEventListener('click', closeList);
+  // several lists at once: "Select" (or a long press on a list), tick them, "Finish selected"
+  $('selectBtn').addEventListener('click', function () { state.sel = {}; renderLists(); say('Tap the pick lists to finish, then Finish selected.', 'ok'); });
+  $('selCancel').addEventListener('click', function () { state.sel = null; renderLists(); say(''); });
+  $('selAll').addEventListener('click', function () {
+    const open = state.lists.filter((x) => !x.done);
+    state.sel = Object.keys(state.sel || {}).length === open.length ? {} : open.reduce((o, x) => { o[x.id] = 1; return o; }, {});
+    renderLists();
+  });
+  $('selFinish').addEventListener('click', async function () {
+    const ids = Object.keys(state.sel || {});
+    if (!ids.length || state.busy) return;
+    if (!await pfConfirm(T('Mark ' + ids.length + (ids.length === 1 ? ' pick list' : ' pick lists') + ' as finished? They will be hidden from the list.'), { title: 'Pick list', ok: '✓ Finished' })) return;
+    state.busy = true; $('selFinish').disabled = true;
+    try {
+      const d = await api({ action: 'setPickListDone', ids: ids, done: true });
+      state.lists.forEach((x) => { if (d.ids.indexOf(x.id) !== -1) x.done = true; });
+      state.sel = null; state.busy = false;
+      renderLists(); say(d.count + (d.count === 1 ? ' pick list finished and hidden.' : ' pick lists finished and hidden.'), 'ok');
+    } catch (e) { say(e.message, 'bad'); }
+    finally { state.busy = false; if (state.sel) renderLists(); }
+  });
+
   // finished: hidden from the list on every phone (saved on the server); "Open again" undoes it
   $('finishBtn').addEventListener('click', async function () {
     const c = state.current;

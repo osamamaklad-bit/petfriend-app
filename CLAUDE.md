@@ -50,7 +50,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   one 50x25 mm page per label) and `saveLabels` stores it in the Drive folder "PetFriend Labels" (`LABELS_FOLDER_ID`);
   "Print here" uses the browser. Tests decode the printed barcodes with html5-qrcode.
 - `sw.js`: offline cache. **Bump `CACHE` on every release.** Fast open (owner, 2026-11-30): our files are served from the
-  saved copy at once and refreshed in the background; a release (new `CACHE`) saves the whole new version, takes over,
+  saved copy (`vendor/` and `fonts/` from the phone only, never re-checked: they never change within a release) at once and refreshed in the background; a release (new `CACHE`) saves the whole new version, takes over,
   and the main page shows "A new version of the app is ready. Tap to update." (`#pfNew`, index.html; the SW is checked
   again whenever the app comes back to the foreground). Without a `CACHE` bump phones only get changed files a open later.
 - Speed (owner, 2026-11-30): the camera library (`vendor/html5-qrcode`) is NOT in the pages' `<script>` tags: `await
@@ -132,6 +132,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   goes to the group). The long Bosta runs use their own cache flag `bosta_busy` (`bostaBusy_`), never the script lock for
   minutes (that blocked adding an employee: "Lock timeout"); the hourly run skips while the job runs. Found 2026-11-25: Tracking only got photographed shipments after 11/11 (wallet feed added nothing). Dated by Bosta's
   shipment date (`ShipmentDate`, column 15 of `Bulky`), else the day it was found.
+  Key refused (2026-11-29): a 401 / 403 on a shipment lookup (`bosta_`) saves `BOSTA_KEY_BAD` ({since, last, code, told}),
+  tells the group once a day (kind `errors`), stops the check at once (`st.keyBad`, no per-shipment failures, a fee-feed
+  401 is not logged as a second problem) and the Dashboard shows a red bar + the Bosta tile says so (`bostaStatus_().keyBad`).
+  The first accepted lookup clears it and tells the group.
 - Fulfill: the waybill scan and the photo are OPTIONAL (owner, 2026-11-28): Fulfill works with neither; a scanned waybill
   is still checked and saved, a photo (only after a waybill) still saved. Panel shows "Optional: ..." (`optSteps()`).
 - Returns and "Save tracking" (order already fulfilled) REQUIRE two steps (owner's rule), shown as a 2-step panel
@@ -152,6 +156,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   to `Tracking` for the bulky check. An order already fulfilled opens in Fulfill (`getOrder` with `allowDone`) to add a
   Bosta number to its newest live shipment (`addOrderTracking`, `fulfillmentTrackingInfoUpdate`; existing numbers kept).
 - Pick list finished mark: `setPickListDone` (sheet `PickListsDone`); finished lists are hidden in the app.
+  Several at once (owner, 2026-11-29): "☑ Select" (shown with 2+ open lists) or a long press on a list starts choosing;
+  tap to tick, "Select all", "Finish selected (n)" sends `setPickListDone` with `ids` (one request, one lock, duplicates and
+  unknown ids skipped, reply `{ids, count}`); finished lists cannot be ticked.
+  Automatic finish (owner, 2026-11-29; `plAutoFinish_`, every hour from `syncBosta`): an unfinished list of the last 7 days
+  whose orders are ALL `FULFILLED` or cancelled in Shopify is finished (Activity `done` with `{auto: true}`), one group
+  message (kind `picklist`). Left alone: a list opened again by hand (`PL_REOPENED`, 8 days), a list with no orders, an
+  order Shopify did not answer for; a Shopify failure finishes nothing (one Errors line).
 - Cancel / change requests and the pick list (owner, 2026-11-29; `plRevise_`, `plHeld_`): an order with an OPEN `cancel` /
   `edit` request is held: left out of every new pick list. Saving such a request (order not fulfilled / cancelled) makes the
   UNFINISHED pick lists of the last 7 days that have this order again without it (kind `revised`: their orders that still
@@ -234,7 +245,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   finished tasks, and one morning list of everyone's open tasks.
 - Returns don't refund money; refunds are done in Shopify admin.
 - Logs: the `Activity` sheet records fulfill / return / receive / pick list / photo actions, and the `Errors`
-  sheet records server errors (wrong PIN or app key excluded). Both are kept for 60 days and summed up in the Today tab.
+  sheet records server errors (wrong PIN or app key excluded; scanning / typing mistakes are `uerr_` in every API,
+  Shipments too: short barcode, not in Bosta, no photo, unknown purchase order, nothing left to receive). Both are kept for 60 days and summed up in the Today tab.
 
 ## Security rules (review 2026-11-29)
 

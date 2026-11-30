@@ -5,7 +5,7 @@ window.PF_API_URL = 'https://script.google.com/macros/s/AKfycbxCt3AtTpBYGvVmicXQ
 /* The oldest server (SERVER_VERSION in apps-script/Code.gs) this app works with. Raise it when the app starts using
  * something new on the server: if the live server is older (deploy failed or not finished), every tab shows a warning
  * instead of edits silently not being saved. */
-window.PF_MIN_SERVER = '2026-11-29.7';
+window.PF_MIN_SERVER = '2026-11-30.1';
 /* This app's version, shown at the bottom of every Settings window. Raise it on every release. */
 window.PF_APP_VERSION = '2026-11-30.1';
 

@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-29.7';
+const SERVER_VERSION = '2026-11-30.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -948,7 +948,7 @@ function getPO_(body) {
   const list = allPOs_('id name', 250, 20);
   const found = list.filter(function (po) { return po.name.toUpperCase() === q; })[0] ||
                 list.filter(function (po) { return digits_(po.name) === num; })[0];
-  if (!found) throw new Error('Purchase order ' + q + ' not found (or not marked as ordered)');
+  if (!found) throw uerr_('Purchase order ' + q + ' not found (or not marked as ordered)');
 
   const po = shopifyAt_(RECEIVE_API,
     'query($id: ID!) { inventoryPurchaseOrder(id: $id) { id name origin { supplierName } destination { name location { id } }' +
@@ -977,7 +977,7 @@ function getPO_(body) {
       });
     }
   });
-  if (!items.length) throw new Error('Purchase order ' + po.name + ' has nothing left to receive');
+  if (!items.length) throw uerr_('Purchase order ' + po.name + ' has nothing left to receive');
   addBarcodes_(items);
   return {
     ok: true,
@@ -1347,22 +1347,71 @@ function plDone_() {
 }
 /** done = true: mark the pick list finished (hidden in the app); false: open it again. */
 function setPickListDone_(r) {
-  const id = String((r && r.id) || '');
+  // one list ({id}) or several at once ({ids}: "Finish selected" in the app, owner 2026-11-29)
+  const many = Array.isArray(r && r.ids);
+  const want = (many ? r.ids : [r && r.id]).map(function (x) { return String(x || ''); }).filter(Boolean);
+  if (!want.length) throw uerr_('Choose at least one pick list');
+  if (want.length > 200) throw uerr_('Too many pick lists at once');
   const ids = {}; plRows_().forEach(function (x) { ids[String(x[0])] = 1; });
-  if (!ids[id]) throw new Error('Pick list not found');
+  const list = want.filter(function (id, i) { return ids[id] && want.indexOf(id) === i; });
+  if (!list.length) throw uerr_('Pick list not found');
+  const done = r.done !== false, on = {}; list.forEach(function (id) { on[id] = 1; });
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const s = plDoneSheet_(), n = s.getLastRow();
     const col = n > 1 ? s.getRange(2, 1, n - 1, 1).getValues() : [];
-    // drop this list's old mark and marks of lists that no longer exist (bottom up, so row numbers stay right)
+    // drop these lists' old marks and marks of lists that no longer exist (bottom up, so row numbers stay right)
     for (let i = col.length - 1; i >= 0; i--) {
       const v = String(col[i][0]);
-      if (v === id || !ids[v]) deleteDataRows_(s, i + 2, 1);
+      if (on[v] || !ids[v]) deleteDataRows_(s, i + 2, 1);
     }
-    if (r.done !== false) s.appendRow([id, new Date()]);
+    if (done) { const now = new Date(); s.getRange(s.getLastRow() + 1, 1, list.length, 2).setValues(list.map(function (id) { return [id, now]; })); }
   } finally { lock.releaseLock(); }
-  logActivity_('Pick list', r.done !== false ? 'done' : 'reopen', id, 0);
-  return { ok: true, id: id, done: r.done !== false };
+  list.forEach(function (id) { logActivity_('Pick list', done ? 'done' : 'reopen', id, 0, r.auto ? { auto: true } : many ? { bulk: list.length } : null); });
+  if (!done) plReopened_(list);         // opened again by hand: the automatic finish leaves it alone
+  return many ? { ok: true, ids: list, done: done, count: list.length } : { ok: true, id: list[0], done: done };
+}
+
+/* Automatic finish (owner, 2026-11-29): every hour (from syncBosta) an UNFINISHED pick list of the last 7 days whose
+ * orders are ALL fulfilled or cancelled in Shopify is marked finished, and the group gets one message. A list opened
+ * again by hand ("Open again", kept in PL_REOPENED) is left alone; a list with no orders, or an order Shopify did not
+ * answer for, is never finished. */
+function plReopened_(add) {
+  let m = {}; try { m = JSON.parse(P.getProperty('PL_REOPENED') || '{}'); } catch (e) { m = {}; }
+  if (add) {
+    const cut = Date.now() - 8 * 864e5;
+    add.forEach(function (id) { m[id] = Date.now(); });
+    Object.keys(m).forEach(function (id) { if (m[id] < cut) delete m[id]; });
+    try { P.setProperty('PL_REOPENED', JSON.stringify(m)); } catch (e) {}
+  }
+  return m;
+}
+function plAutoFinish_() {
+  const cutoff = Date.now() - 7 * 864e5, done = plDone_(), skip = plReopened_();
+  const open = plRows_().filter(function (row) {
+    const id = String(row[0]);
+    return id && !done[id] && !skip[id] && new Date(row[1]).getTime() >= cutoff && String(row[5] || '').replace(/^'/, '').split(',').filter(Boolean).length;
+  });
+  if (!open.length) return { checked: 0, finished: [] };
+  const idsOf = function (row) { return String(row[5] || '').replace(/^'/, '').split(',').filter(Boolean); };
+  const all = {}; open.forEach(function (row) { idsOf(row).forEach(function (id) { all[id] = 1; }); });
+  const list = Object.keys(all), state = {};
+  for (let i = 0; i < list.length; i += 100) {       // a failure stops here: nothing is finished on a guess
+    shopify_('query($ids: [ID!]!) { nodes(ids: $ids) { ... on Order { id cancelledAt displayFulfillmentStatus } } }', { ids: list.slice(i, i + 100) })
+      .nodes.forEach(function (n) { if (n && n.id) state[n.id] = n.cancelledAt ? 'CANCELLED' : n.displayFulfillmentStatus; });
+  }
+  const fin = open.filter(function (row) { return idsOf(row).every(function (id) { return state[id] === 'FULFILLED' || state[id] === 'CANCELLED'; }); });
+  if (!fin.length) return { checked: open.length, finished: [] };
+  setPickListDone_({ ids: fin.map(function (row) { return String(row[0]); }), done: true, auto: true });
+  const tz = 'Africa/Cairo', today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const line = function (row) {
+    const t = new Date(row[1]), n = idsOf(row).length;
+    return '• ' + (Utilities.formatDate(t, tz, 'yyyy-MM-dd') === today ? '' : Utilities.formatDate(t, tz, 'dd/MM') + ' ') + Utilities.formatDate(t, tz, 'HH:mm') +
+      ' — ' + n + (n === 1 ? ' طلب' : n === 2 ? ' طلبان' : n <= 10 ? ' طلبات' : ' طلبًا');
+  };
+  tgNotify_('picklist', '✅ انتهت ' + (fin.length === 1 ? 'قائمة تجميع' : fin.length + ' من قوائم التجميع') + ' تلقائيًا، لأن كل طلباتها جُهِّزت أو أُلغيت:\n' +
+    fin.slice(0, 20).map(line).join('\n') + (fin.length > 20 ? '\n…' : ''));
+  return { checked: open.length, finished: fin.map(function (row) { return String(row[0]); }) };
 }
 
 /** For the app: one pick list with its products. */
@@ -2772,7 +2821,7 @@ function shipmentsApi_(q) {
   try {
     if (!Object.prototype.hasOwnProperty.call(SHIP_FNS, q.fn) || (q.args != null && !Array.isArray(q.args))) return { error: 'Bad request' };
     return { result: SHIP_FNS[q.fn].apply(null, q.args || []) };
-  } catch (err) { logError_('Shipments', q.fn, err); return { error: err.message }; }
+  } catch (err) { if (!err.user) logError_('Shipments', q.fn, err); return { error: err.message }; }   // scanning mistakes: shown, not logged
 }
 
 function checkPin(pin) { pin_(pin); return true; }
@@ -2801,12 +2850,12 @@ function findRow_(name, tn) {
 /** photos: array of data URLs (jpeg) */
 function saveShipment(pin, tn, photos, note, force) {
   pin_(pin);
-  if (String(tn).replace(/\D/g, '').length < 9) throw new Error('Need at least 9 digits of the barcode');
-  if (!photos || !photos.length) throw new Error('Add at least one photo');
+  if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
+  if (!photos || !photos.length) throw uerr_('Add at least one photo');
   // last 10 digits, or the last 9; block misreads: the number must exist in Bosta (or already be ours)
   const b = bostaTn_(tn, { force: force, known: function (x) { return !!findRow_('Tracking', x); } });
   tn = b.tn;
-  if (b.found === false) throw new Error(tn + ' not found in Bosta. Misread, scan again.');
+  if (b.found === false) throw uerr_(tn + ' not found in Bosta. Misread, scan again.');
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const r0 = findRow_('Tracking', tn);
@@ -2833,11 +2882,11 @@ function saveShipment(pin, tn, photos, note, force) {
  *  "Bosta return". Does not touch Tracking (that sheet follows outgoing shipments and their fees). */
 function saveReturn(pin, tn, photos, note, force) {
   pin_(pin);
-  if (String(tn).replace(/\D/g, '').length < 9) throw new Error('Need at least 9 digits of the barcode');
-  if (!photos || !photos.length) throw new Error('Add at least one photo');
+  if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
+  if (!photos || !photos.length) throw uerr_('Add at least one photo');
   const b = bostaTn_(tn, { force: force });     // last 10 digits, or the last 9; block misreads
   tn = b.tn;
-  if (b.found === false) throw new Error(tn + ' not found in Bosta. Misread, scan again.');
+  if (b.found === false) throw uerr_(tn + ' not found in Bosta. Misread, scan again.');
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     if (!force) {
@@ -2859,7 +2908,7 @@ function saveReturn(pin, tn, photos, note, force) {
 function saveOther(pin, carrier, ref, photos, note, isReturn) {
   pin_(pin); carrier = String(carrier || '').trim() || 'Other';
   if (isReturn) carrier += ' return';
-  if (!photos || !photos.length) throw new Error('Add at least one photo');
+  if (!photos || !photos.length) throw uerr_('Add at least one photo');
   const now = new Date();
   ref = String(ref || '').trim().toUpperCase().replace(/\s+/g, '') ||
     'OTH-' + Utilities.formatDate(now, 'Africa/Cairo', 'yyyyMMdd-HHmmss');
@@ -2956,9 +3005,29 @@ function installTrigger() {
 function bosta_(tn) {
   const url = (P.getProperty('BOSTA_DELIVERY_URL') || DEFAULT_URL).replace('{tn}', tn), h = {};
   h[P.getProperty('BOSTA_AUTH_HEADER_NAME') || 'Authorization'] = P.getProperty('BOSTA_API_KEY');
-  const res = UrlFetchApp.fetch(url, { headers: h, muteHttpExceptions: true });
-  if (res.getResponseCode() !== 200) throw new Error('Bosta ' + res.getResponseCode() + ' for ' + tn);
+  const res = UrlFetchApp.fetch(url, { headers: h, muteHttpExceptions: true }), code = res.getResponseCode();
+  if (code === 401 || code === 403) { bostaKeyBad_(code); const e = new Error('Bosta ' + code + ' for ' + tn + ': the Bosta API key was refused'); e.keyBad = true; throw e; }
+  if (code !== 200) throw new Error('Bosta ' + code + ' for ' + tn);
+  bostaKeyOk_();
   return JSON.parse(res.getContentText()).data;
+}
+/* Bosta refused BOSTA_API_KEY (401 / 403 on a shipment lookup, the documented endpoint): kept in BOSTA_KEY_BAD
+ * ({since, last, code, told}), the group is told once a day, the Dashboard shows a red bar, and the hourly check
+ * stops at the first refusal instead of trying every shipment. The first accepted lookup clears it (group told). */
+function bostaKeyState_() { try { return JSON.parse(P.getProperty('BOSTA_KEY_BAD') || 'null'); } catch (e) { return null; } }
+function bostaKeyBad_(code) {
+  const now = new Date(), day = Utilities.formatDate(now, 'Africa/Cairo', 'yyyy-MM-dd'), st = bostaKeyState_() || { since: now.toISOString() };
+  st.last = now.toISOString(); st.code = code;
+  const tell = st.told !== day;
+  st.told = day;
+  try { P.setProperty('BOSTA_KEY_BAD', JSON.stringify(st)); } catch (e) {}
+  if (tell) tgNotify_('errors', '🔑 رفضت بوسطة مفتاح الربط (BOSTA_API_KEY)، فتوقف فحص الشحنات كبيرة الحجم واستيراد الرسوم والتحقق من البوالص.\n' +
+    'الحل: أنشئ مفتاحًا جديدًا من لوحة بوسطة (الإعدادات ← API) وضعه في BOSTA_API_KEY في إعدادات مشروع Apps Script.');
+}
+function bostaKeyOk_() {
+  if (!P.getProperty('BOSTA_KEY_BAD')) return;
+  P.setProperty('BOSTA_KEY_BAD', '');
+  tgNotify_('errors', '✅ عاد مفتاح بوسطة إلى العمل، واستُؤنف فحص الشحنات.');
 }
 /* A Bosta tracking number is the LAST 10 digits of the label's barcode, but sometimes only the last 9 (owner,
  * 2026-11-29). bostaTn_ tries the last 10 digits, then the last 9: a number we already have (known(tn), e.g. in
@@ -3073,6 +3142,8 @@ function syncBosta(only, opts) {
   if (typeof only !== 'string') only = '';        // a time trigger passes an event object here
   opts = opts && typeof opts === 'object' && !opts.triggerUid ? opts : {};
   if (!only) { try { ensureExpiryTrigger_(); } catch (e) { console.error('expiry trigger', e.message); } }   // weekly expiry alert, no setup step
+  // finished pick lists close by themselves (all their orders fulfilled or cancelled); not part of the Bosta check
+  if (!only && !opts.skipImport) { try { plAutoFinish_(); } catch (e) { logError_('Pick list', 'auto finish', e); } }
   // the hourly run: not while the 14-day job (or another run) is checking; the job holds the flag itself
   const own = !only && !opts.skipImport;
   if (own && !bostaBusy_(true)) return { skipped: 'busy' };
@@ -3080,9 +3151,10 @@ function syncBosta(only, opts) {
 }
 function syncBostaRun_(only, opts) {
   if (!only) watchSecrets_();
+  let feeErr = null;
   const st = { at: new Date().toISOString(), fees: null, shopify: null, checked: 0, bulkyNew: 0, bulkyUpdated: 0, failed: 0, firstError: '' };
   if (!only && !opts.skipImport) {
-    try { st.fees = importFromFees(opts.feePages); } catch (e) { st.fees = { error: e.message }; logError_('Shipments', 'Bosta fees import', e); }
+    try { st.fees = importFromFees(opts.feePages); } catch (e) { st.fees = { error: e.message }; feeErr = e; }   // logged after the check (below)
     try { st.shopify = importFromShopify_(opts.days); } catch (e) { st.shopify = { error: e.message }; logError_('Shipments', 'Bosta numbers from Shopify', e); }
   }
   const t0 = Date.now(), limit = opts.limitMs || 300000, flag = new RegExp(P.getProperty('FLAG_REGEX') || 'bulky', 'i');
@@ -3112,6 +3184,7 @@ function syncBostaRun_(only, opts) {
           '\nالرسوم: ' + (p.final !== '' ? p.final + ' جنيه (خُصمت)' : (p.vat || '?') + ' جنيه (متوقعة)')); }
     } catch (e) {
       console.error(tn, e.message);
+      if (e.keyBad) { st.keyBad = true; lastI = i; break; }   // the key is refused: every other shipment would fail too
       if (/Bosta (400|404)/.test(e.message))             // not a Bosta shipment (misread): mark & stop retrying
         T.getRange(i + 1, 4, 1, 3).setValues([['NOT IN BOSTA', '', true]]);
       else { st.failed++; if (!st.firstError) st.firstError = tn + ': ' + e.message; }
@@ -3121,6 +3194,9 @@ function syncBostaRun_(only, opts) {
   for (let k = data.length - 1; k >= 1; k--) if (data[k][5] !== true && k <= lastI) { st.more = true; break; }   // time ran out first
   // e.g. an expired Bosta key fails every shipment: one line in Errors per run, not one per shipment
   if (st.failed) logError_('Shipments', 'Bosta sync', new Error(st.failed + ' shipment(s) failed. First: ' + st.firstError));
+  if (st.keyBad) st.more = false;          // nothing more can be checked until the key is fixed
+  // a fee feed refused because the whole key is refused is not a second problem: the key notice covers it
+  if (feeErr && !(st.keyBad || (bostaKeyState_() && /40[13]/.test(feeErr.message)))) logError_('Shipments', 'Bosta fees import', feeErr);
   if (!only && !opts.skipImport) try { P.setProperty('BOSTA_LAST_SYNC', JSON.stringify(st)); } catch (e) {}
   return st;
 }
@@ -3265,7 +3341,7 @@ function bostaStatus_() {
   const trig = (function () { try { return ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'syncBosta'); } catch (e) { return null; } })();
   let open = 0, tracked = 0;
   try { rows_('Tracking').forEach(r => { tracked++; if (r[5] !== true) open++; }); } catch (e) {}
-  return { last: last, trigger: trig, tracked: tracked, open: open };
+  return { last: last, trigger: trig, tracked: tracked, open: open, keyBad: bostaKeyState_() };
 }
 
 /* =====================================================================================

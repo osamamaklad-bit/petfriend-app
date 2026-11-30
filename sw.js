@@ -1,6 +1,6 @@
 // One service worker for all three tools: makes the app installable and lets the screens open offline.
 // Bump CACHE when you release, so phones drop old copies.
-const CACHE = 'petfriend-v77';
+const CACHE = 'petfriend-v78';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './config.js', './i18n.js', './settings.js', './labels.js', './fonts/Cairo-Bold.ttf',
   './pos/index.html', './orders/index.html', './picklist/index.html', './shipments/index.html', './today/index.html', './tasks/index.html', './customers/index.html',
@@ -25,6 +25,15 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return; // API calls (POST to Apps Script) always go to the network
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
+  // The libraries (vendor/) and the font never change between releases (a new version gets a new CACHE name):
+  // read them from the phone at once, without asking GitHub first, so the camera and labels open faster.
+  if (/\/(vendor|fonts)\//.test(url.pathname)) {
+    e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+      return res;
+    })));
+    return;
+  }
   // Fast open (owner, 2026-11-30): our own files come straight from the copy saved on the phone, and are checked
   // with the server in the background (the next open gets the newer copy). A release changes CACHE above: the new
   // service worker saves the whole new version first, then takes over, and the main page shows "A new version is

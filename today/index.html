@@ -34,6 +34,8 @@
   #banner { min-height: 40px; display: flex; align-items: center; padding: 8px 14px; border-radius: 10px; font-weight: 600; margin-bottom: 10px;
     background: var(--card); border: 2px solid var(--line); color: var(--muted); }
   #banner.bad { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+  #keyBad { background: var(--bad-bg); border: 1.5px solid var(--bad); color: var(--bad); border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
+  #keyBad b { display: block; font-size: 15px; }
   .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .tile { background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 12px; }
   .tile .l { color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -107,6 +109,7 @@
   <div id="dash">
   <div class="bar"><button id="refreshBtn">↻ Refresh</button></div>
   <div id="banner">Today's work in one place.</div>
+  <div id="keyBad" role="alert" hidden><b>🔑 Bosta refused the API key</b><span></span></div>
   <div class="tiles" id="tiles"></div>
   <h2 id="errTitle">Errors today</h2>
   <div id="errors"></div>
@@ -200,8 +203,13 @@
     // Bosta bulky check (hourly): is it running, and what did it find today
     const bo = d.bosta || {}, lb = bo.last, bk = d.bulky || { count: 0 };
     const age = lb && lb.at ? (Date.now() - new Date(lb.at).getTime()) / 36e5 : null;
-    const bad = bo.trigger === false || age == null || age > 2 || (lb && lb.failed > 0);
+    const kb = bo.keyBad;          // Bosta refused BOSTA_API_KEY: nothing is checked until a new key is saved
+    $('keyBad').hidden = !kb;
+    if (kb) $('keyBad').querySelector('span').textContent = T('Since') + ' ' + fmtWhen(kb.since) + '. ' +
+      T('Bulky checks, fee import and waybill checks are stopped. Make a new key in the Bosta dashboard (Settings > API) and put it in BOSTA_API_KEY in the Apps Script project settings.');
+    const bad = !!kb || bo.trigger === false || age == null || age > 2 || (lb && lb.failed > 0);
     box.appendChild(tile('bosta' + (bad ? ' has' : ''), 'Bulky shipments today', String(bk.count), [
+      kb ? 'Bosta refused the API key' : '',
       bo.trigger === false ? 'Hourly Bosta check is off' : '',
       lb && lb.at ? 'Last Bosta check ' + fmtWhen(lb.at) : 'Bosta check never ran',
       lb ? lb.checked + (lb.checked === 1 ? ' shipment checked' : ' shipments checked') : '',

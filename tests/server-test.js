@@ -60,7 +60,10 @@ function shopifyAnswer(url, body, headers) {
   }
   if (/fulfillment \{ id status \}/.test(q)) { ctx.__ful = body.variables.f; }
   if (/fulfillment \{ id status \}/.test(q)) return { data: { fulfillmentCreate: { fulfillment: { id: 'F1', status: 'SUCCESS' }, userErrors: [] } } };
-  if (/nodes\(ids: \$ids\) \{ \.\.\. on Order/.test(q)) return { data: { nodes: body.variables.ids.map((id, i) => ({ id, name: '#100' + (i + 1), cancelledAt: null, displayFulfillmentStatus: i === 0 ? 'FULFILLED' : 'UNFULFILLED' })) } };
+  if (/nodes\(ids: \$ids\) \{ \.\.\. on Order/.test(q)) { const S = ctx.__orderStates;
+    if (S && S.__fail) return { errors: [{ message: 'Throttled' }] };
+    return { data: { nodes: body.variables.ids.map((id, i) => S ? (S[id] ? { id, name: '#' + id, cancelledAt: S[id] === 'CANCELLED' ? '2026-11-29' : null, displayFulfillmentStatus: S[id] === 'CANCELLED' ? 'UNFULFILLED' : S[id] } : null)
+      : ({ id, name: '#100' + (i + 1), cancelledAt: null, displayFulfillmentStatus: i === 0 ? 'FULFILLED' : 'UNFULFILLED' })) } }; }
   if (/inventoryShipmentMarkInTransit/.test(q)) { ctx.__marked = (ctx.__marked || []).concat([body.variables.id]); return { data: { inventoryShipmentMarkInTransit: { inventoryShipment: { id: body.variables.id, status: 'IN_TRANSIT' }, userErrors: [] } } }; }
   if (/draftOrderCreate/.test(q)) { ctx.__posOrders = (ctx.__posOrders || 0) + 1; return { data: { draftOrderCreate: { draftOrder: { id: 'D' + ctx.__posOrders }, userErrors: [] } } }; }
   if (/draftOrderComplete/.test(q)) return { data: { draftOrderComplete: { draftOrder: { order: { id: 'O', name: '#P' + ctx.__posOrders, totalPriceSet: { shopMoney: { amount: '100.0' } }, fulfillmentOrders: { nodes: [{ id: 'FO' }] } } }, userErrors: [] } } };
@@ -127,11 +130,12 @@ const ctx = {
     else if (url.includes('api.telegram.org') && url.endsWith('/getUpdates') && ctx.__tgUpdates) { ctx.__tgOffsets = (ctx.__tgOffsets || []).concat([body.offset]); ans = { ok: true, result: ctx.__tgUpdates }; ctx.__tgUpdates = []; }
     else if (url.includes('api.telegram.org')) { if (url.endsWith('/getUpdates')) ans = { ok: true, result: [{ message: { chat: { id: -100777, type: 'supergroup', title: 'PetFriend staff' } } }, { message: { chat: { id: 5, type: 'private' } } }] };
       else { ctx.__tg = (ctx.__tg || []).concat([{ url, body }]); ans = { ok: true, result: { message_id: 1 } }; } }
+    else if (url.includes('bosta') && ctx.__bostaKey401 && (url.includes('deliveries/business') || url.includes('wallet'))) { code = 401; ans = {}; }
     else if (url.includes('deliveries/search')) { const pg = body.pageNumber; ans = { data: { deliveries: pg === 1 ? [{ trackingNumber: '4440000001', createdAt: new Date(Date.now() - 2 * 864e5).toISOString() },
       { trackingNumber: '4440000002', createdAt: new Date(Date.now() - 5 * 864e5).toISOString() }] : [{ trackingNumber: '4440000009', createdAt: new Date(Date.now() - 40 * 864e5).toISOString() }] } }; }
     else if (url.includes('wallet/transactions')) { const pg = +(url.match(/page=(\d+)/) || [0, 1])[1]; ctx.__feedPages = (ctx.__feedPages || 0) + 1;
       ans = { data: { transactions: pg === 1 ? [{ type: 'cashout' }, { trackingNumber: '5550000001' }] : pg === 2 ? [{ trackingNumber: 5550000002 }, { delivery: { trackingNumber: '5550000001' } }] : [] } }; }
-    else if (url.includes('bosta') && url.split('/').pop() === '7770000001') { code = 401; ans = {}; }
+    else if (url.includes('bosta') && url.split('/').pop() === '7770000001') { code = 500; ans = {}; }
     else if (url.includes('bosta')) { const tn = url.split('/').pop(); ctx.__bostaAsked = (ctx.__bostaAsked || []).concat([tn]); if (/^1{9,10}$/.test(tn) || tn === '4123456789') { code = 404; ans = {}; } else ans = { data: { createdAt: tn === '5550000002' ? '2026-10-01T09:00:00.000Z' : undefined, state: { value: 'Delivered' }, log: [], wallet: { cashCycle: { size: 'Light Bulky', bosta_fees: 55 } }, businessReference: tn === '2222222222' ? 'petsfriend-5972:#1007' : tn === '8888888888' || tn === '8888888889' ? 'petsfriend-5972:#1008' : '#1001' } }; }
     else ans = shopifyAnswer(url, body);
     return { getResponseCode: () => code, getContentText: () => JSON.stringify(ans) }; } },
@@ -455,7 +459,7 @@ let st = ctx.syncBosta({ triggerUid: '1' });
 const trk = sheets.Tracking.rows.map(x => String(x[0]));
 check('Bosta: numbers from wallet pages 1 and 2 (number or text) imported once', st.fees, st.fees.pages === 3 && ['5550000001', '5550000002'].every(t => trk.filter(x => x === t).length === 1));
 check('Bosta: Bosta numbers on Shopify fulfillments imported, other carriers skipped', st.shopify, st.shopify.found === 1 && trk.filter(x => x === '6660000001').length === 1 && !trk.some(x => /0141/.test(x)));
-check('Bosta: a failing shipment (401) -> one line in Errors with the count', sheets.Errors.rows.slice(1, errN + 1), st.failed === 1 && sheets.Errors.getLastRow() === errN + 1 && /1 shipment\(s\) failed.*7770000001.*401/.test(sheets.Errors.rows[errN][3]));
+check('Bosta: a failing shipment (Bosta 500) -> one line in Errors with the count', sheets.Errors.rows.slice(1, errN + 1), st.failed === 1 && sheets.Errors.getLastRow() === errN + 1 && /1 shipment\(s\) failed.*7770000001.*500/.test(sheets.Errors.rows[errN][3]));
 check('Bosta: newly found bulky shipment logged to Activity', st.bulkyNew, st.bulkyNew >= 1 && sheets.Activity.rows.some(x => x[1] === 'Shipments' && x[2] === 'bulky'));
 r = post({ action: 'dailySummary', key: 'kkk' });
 check('Today: Bosta sync status (last run, open shipments, bulky today)', r.bosta, r.ok && r.bosta.last && r.bosta.last.checked === st.checked && r.bosta.open >= 1 && typeof r.bosta.trigger === 'boolean' && r.bulky.count >= 1);
@@ -1167,6 +1171,80 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   delete ctx.__cache['badlogin_Orders']; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
   r = post({ action: 'listOrders', key: 'kkk' });
   check('Security: after the 15 minutes the right pass works again', r, r.ok !== false);
+}
+
+// ---- Bosta refuses the API key (2026-11-29): stop at once, the group told once a day, Dashboard bar, cleared when it works
+{
+  props.TELEGRAM_BOT_TOKEN = '123:abc'; props.TELEGRAM_CHAT_ID = '-100777'; ctx.__tg = [];
+  const T = sheets.Tracking, base = T.rows.length;
+  for (let i = 0; i < 5; i++) T.rows.push(["'88800000" + i + '0', new Date(), 0, '', '', false]);
+  ctx.__bostaKey401 = true; ctx.__bostaAsked = []; const e0 = sheets.Errors.getLastRow();
+  let st = ctx.syncBosta({ triggerUid: '9' });
+  const asked = (ctx.__bostaAsked || []).length;
+  check('Bosta key refused: the check stops at the first refusal, no Errors lines, the group told once', [st, sheets.Errors.rows.slice(e0)],
+    st.keyBad === true && st.checked === 1 && st.failed === 0 && st.more === false && st.fees.error && sheets.Errors.rows.slice(e0).filter(x => x[0] && x[2] !== 'secret changed').length === 0
+    && ctx.__tg.filter(x => /رفضت بوسطة مفتاح الربط/.test(x.body.text)).length === 1);
+  ctx.syncBosta({ triggerUid: '9' });
+  check('Bosta key refused: told only once a day', ctx.__tg.map(x => x.body.text), ctx.__tg.filter(x => /رفضت بوسطة/.test(x.body.text)).length === 1);
+  let r = post({ action: 'dailySummary', key: 'kkk' });
+  check('Bosta key refused: the Dashboard gets it (since, code)', r.bosta.keyBad, r.bosta.keyBad && r.bosta.keyBad.code === 401 && !!r.bosta.keyBad.since);
+  ctx.__bostaKey401 = false; ctx.__tg = [];
+  st = ctx.syncBosta({ triggerUid: '9' });
+  r = post({ action: 'dailySummary', key: 'kkk' });
+  check('Bosta key works again: cleared, the group told, the check goes on', [st, r.bosta.keyBad], !r.bosta.keyBad && !st.keyBad && st.checked > 1 && ctx.__tg.filter(x => /عاد مفتاح بوسطة/.test(x.body.text)).length === 1);
+  T.rows.length = base; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
+  // scanning / typing mistakes are shown in the app, not logged
+  const e1 = sheets.Errors.getLastRow();
+  r = post({ fn: 'saveShipment', args: ['2222', '12', ['data:image/jpeg;base64,AA'], ''] });
+  const r2 = post({ action: 'getPO', key: 'kkk', query: '99999999' });
+  check('Typing mistakes (short barcode, unknown purchase order) are shown, not logged in Errors', [r, r2, sheets.Errors.rows.slice(e1)],
+    /9 digits/.test(r.error) && r2.ok === false && /not found/.test(r2.error) && sheets.Errors.getLastRow() === e1);
+}
+
+// ---- finish several pick lists at once (owner 2026-11-29)
+{
+  const P = sheets.PickLists || ctx.SpreadsheetApp.getActive().insertSheet('PickLists'), now = new Date();
+  ['PL-B1', 'PL-B2', 'PL-B3'].forEach(id => P.rows.push([id, now, 'auto', 1, 1, 'gid://shopify/Order/1', '[]']));
+  const before = sheets.PickListsDone ? sheets.PickListsDone.getLastRow() : 1;
+  let r = post({ action: 'setPickListDone', key: 'kkk', ids: ['PL-B1', 'PL-B2', 'PL-B2', 'PL-nope'], done: true });
+  let l = post({ action: 'listPickLists', key: 'kkk' });
+  const st = id => (l.pickLists.find(x => x.id === id) || {}).done;
+  check('Pick lists: several finished in one request (duplicates and unknown ids skipped)', [r, sheets.PickListsDone.rows.slice(before)],
+    r.ok && r.count === 2 && st('PL-B1') === true && st('PL-B2') === true && st('PL-B3') === false && sheets.PickListsDone.getLastRow() === before + 2);
+  r = post({ action: 'setPickListDone', key: 'kkk', ids: ['PL-B1', 'PL-B2', 'PL-B3'], done: true });
+  l = post({ action: 'listPickLists', key: 'kkk' });
+  check('Pick lists: finishing again keeps one mark each', sheets.PickListsDone.rows.slice(before), r.ok && r.count === 3 && sheets.PickListsDone.getLastRow() === before + 3 && st('PL-B3') === true);
+  r = post({ action: 'setPickListDone', key: 'kkk', ids: [], done: true });
+  const r2 = post({ action: 'setPickListDone', key: 'kkk', ids: ['PL-B1'] , done: true });
+  const r3 = post({ action: 'setPickListDone', key: 'bad', ids: ['PL-B1'], done: true });
+  check('Pick lists: none chosen refused (not logged); needs the Orders pass', [r, r3], r.ok === false && /at least one/.test(r.error) && r2.ok && r3.ok === false);
+}
+
+// ---- pick lists finish by themselves when all their orders are fulfilled or cancelled (owner 2026-11-29)
+{
+  props.TELEGRAM_BOT_TOKEN = '123:abc'; props.TELEGRAM_CHAT_ID = '-100777'; ctx.__tg = [];
+  const P = sheets.PickLists, now = new Date(), old = new Date(Date.now() - 9 * 864e5);
+  P.rows.push(['PL-A1', now, 'auto', 2, 3, "'gid://O/1,gid://O/2", '[]'], ['PL-A2', now, 'auto', 1, 1, 'gid://O/3', '[]'],
+              ['PL-A3', now, 'manual', 1, 1, 'gid://O/4', '[]'], ['PL-A4', old, 'auto', 1, 1, 'gid://O/5', '[]'],
+              ['PL-A5', now, 'auto', 1, 1, 'gid://O/6', '[]'], ['PL-A6', now, 'revised', 0, 0, '', '[]']);
+  post({ action: 'setPickListDone', key: 'kkk', id: 'PL-A3', done: true }); post({ action: 'setPickListDone', key: 'kkk', id: 'PL-A3', done: false });  // opened again by hand
+  ctx.__orderStates = { 'gid://O/1': 'FULFILLED', 'gid://O/2': 'CANCELLED', 'gid://O/3': 'PARTIALLY_FULFILLED', 'gid://O/4': 'FULFILLED', 'gid://O/5': 'FULFILLED' };   // O/6: Shopify did not answer
+  ctx.syncBosta({ triggerUid: 'pl' });
+  let l = post({ action: 'listPickLists', key: 'kkk' });
+  const d = id => (l.pickLists.find(x => x.id === id) || {}).done;
+  check('Pick list auto finish: all orders fulfilled / cancelled -> finished; partly fulfilled, reopened by hand, unanswered or empty -> left open',
+    ['A1', 'A2', 'A3', 'A5', 'A6'].map(k => k + ':' + d('PL-' + k)), d('PL-A1') === true && d('PL-A2') === false && d('PL-A3') === false && d('PL-A5') === false && d('PL-A6') === false);
+  const tg = ctx.__tg.filter(x => /تلقائيًا/.test(x.body.text));
+  check('Pick list auto finish: one group message, logged as automatic', [tg.map(x => x.body.text), sheets.Activity.rows.filter(x => x[3] === 'PL-A1')],
+    tg.length === 1 && /قائمة تجميع تلقائيًا/.test(tg[0].body.text) && /طلبان/.test(tg[0].body.text) && sheets.Activity.rows.some(x => x[1] === 'Pick list' && x[2] === 'done' && x[3] === 'PL-A1' && /auto/.test(x[5])));
+  ctx.__tg = []; ctx.syncBosta({ triggerUid: 'pl' });
+  check('Pick list auto finish: nothing new -> no message', ctx.__tg.map(x => x.body.text), !ctx.__tg.some(x => /تلقائيًا/.test(x.body.text)));
+  ctx.__orderStates['gid://O/3'] = 'FULFILLED'; ctx.__orderStates.__fail = true; const e0 = sheets.Errors.getLastRow();
+  ctx.syncBosta({ triggerUid: 'pl' }); l = post({ action: 'listPickLists', key: 'kkk' });
+  check('Pick list auto finish: Shopify failing finishes nothing (one Errors line)', [d('PL-A2'), sheets.Errors.rows.slice(e0)], d('PL-A2') === false && sheets.Errors.rows.slice(e0).some(x => /auto finish/.test(x[2])));
+  delete ctx.__orderStates.__fail; ctx.syncBosta({ triggerUid: 'pl' }); l = post({ action: 'listPickLists', key: 'kkk' });
+  check('Pick list auto finish: once Shopify answers, the now fulfilled list is finished', d('PL-A2'), d('PL-A2') === true);
+  delete ctx.__orderStates; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));
