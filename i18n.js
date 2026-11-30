@@ -39,6 +39,13 @@
     'They are made automatically from 10:00 to 14:00 (not on Fridays), or press Create pick list now.': 'تُنشأ تلقائيًا من الساعة 10:00 إلى 14:00 (عدا يوم الجمعة)، أو اضغط «إنشاء قائمة الآن».',
     // ---- pick list made again after a cancel / change request (2026-11-29)
     'Updated': 'مُحدَّثة',
+    'No new pick list was made. Why the open orders are not on one:': 'لم تُنشأ قائمة تجميع جديدة. سبب عدم وجود الطلبات المفتوحة في قائمة:',
+    'No new pick list was made: no open order is waiting.': 'لم تُنشأ قائمة تجميع جديدة: لا يوجد طلب مفتوح في الانتظار.',
+    'Finish a list only when its orders are packed. Pick them again if they still need picking.': 'أنهِ القائمة فقط بعد تغليف طلباتها. اجمعها مرة أخرى إن كانت ما زالت تحتاج إلى تجميع.',
+    'Open that list below.': 'افتح تلك القائمة بالأسفل.',
+    'Close the request in Customer service first.': 'أغلق الطلب في خدمة العملاء أولًا.',
+    'Only paid orders, or orders tagged "confirmed" (without "not confirmed yet"), go on a pick list.': 'تدخل قائمة التجميع الطلبات المدفوعة فقط، أو الطلبات التي عليها وسم "confirmed" (دون "not confirmed yet").',
+    'Make a new pick list with the orders that are on finished lists but not fulfilled yet?': 'هل تريد إنشاء قائمة تجميع جديدة بالطلبات الموجودة في قوائم منتهية ولم تُجهَّز بعد؟',
     'Nothing changed in Shopify: the order is up to date.': 'لم يتغير شيء في شوبيفاي: الطلب محدَّث.',
     'Checking the order in Shopify...': 'جارٍ التحقق من الطلب في شوبيفاي...',
     '↻ Update from Shopify': '↻ تحديث من شوبيفاي',
@@ -693,6 +700,11 @@
 
   // Text with names / numbers in it. First match wins, so specific ones come before general ones.
   var PATTERNS = [
+    [/^On a finished pick list, but not fulfilled yet \((\d+)\)$/, 'في قائمة تجميع منتهية، ولم يُجهَّز بعد ($1)'],
+    [/^Already on an open pick list \((\d+)\)$/, 'في قائمة تجميع مفتوحة بالفعل ($1)'],
+    [/^Waiting: a cancel or change request is still open \((\d+)\)$/, 'في الانتظار: يوجد طلب إلغاء أو تعديل مفتوح ($1)'],
+    [/^Not paid and not tagged "confirmed" in Shopify \((\d+)\)$/, 'غير مدفوع وليس عليه وسم "confirmed" في شوبيفاي ($1)'],
+    [/^Pick them again \((\d+)\)$/, 'اجمعها مرة أخرى ($1)'],
     [/^Order (\S+) was changed in Shopify\. The items below are updated:$/, 'عُدِّل الطلب $1 في شوبيفاي. حُدِّثت المنتجات أدناه:'],
     [/^Order (\S+) was fulfilled meanwhile \(in Shopify or on another phone\)\.$/, 'جُهِّز الطلب $1 في هذه الأثناء (في شوبيفاي أو على هاتف آخر).'],
     [/^Updated after order (\S+) was changed\.$/, 'قائمة مُحدَّثة بعد تعديل الطلب $1.'],

@@ -75,6 +75,13 @@ function shopifyAnswer(url, body, headers) {
   if (/metafieldDefinitions/.test(q)) { ctx.__defAsked = (ctx.__defAsked || []).concat([body.variables]); return { data: { metafieldDefinitions: { nodes: body.variables.key === 'expiry_date' ? [{ type: { name: 'date' } }] : [] } } }; }
   if (/metafieldsSet/.test(q)) { ctx.__sets = body.variables.m; body.variables.m.forEach(m => { const al = m.ownerId === 'V1' ? 'vBin' : (m.key === 'expiry_date' ? 'pExp' : m.key === 'expiry_date_of_previous_batch' ? 'pExpPrev' : 'pBin'); ctx.__meta[al] = { value: m.value, type: m.type }; }); return { data: { metafieldsSet: { metafields: [], userErrors: [] } } }; }
   if (/metafieldsDelete/.test(q)) { ctx.__dels = body.variables.m; body.variables.m.forEach(m => { const al = m.ownerId === 'V1' ? 'vBin' : (m.key === 'expiry_date' ? 'pExp' : m.key === 'expiry_date_of_previous_batch' ? 'pExpPrev' : 'pBin'); ctx.__meta[al] = null; }); return { data: { metafieldsDelete: { userErrors: [] } } }; }
+  if (/query pickWaiting/.test(q)) return { data: { orders: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [
+    { id: 'o1', name: '#1001', tags: [], cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PAID' },
+    { id: 'o2', name: '#1002', tags: ['Confirmed'], cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PENDING' },
+    { id: 'o3', name: '#1003', tags: ['confirmed', 'Not confirmed yet'], cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PENDING' },
+    { id: 'o7', name: '#1007', tags: [], cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PENDING' },
+    { id: 'o4', name: '#1004', tags: [], cancelledAt: '2026-11-01', displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PAID' },
+    { id: 'o6', name: '#1006', tags: ['confirmed'], cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PENDING' } ] } } };
   if (/orders\(first: 10, after: \$cursor, query: \$q, sortKey: \$sort\)/.test(q)) {
     ctx.__pickQ = (ctx.__pickQ || []).concat([body.variables]);
     const V = (id, sku, name, vb, pb, img) => ({ id, sku, title: name, media: { nodes: img ? [{ preview: { image: { url: img } } }] : [] }, metafield: vb ? { value: vb } : null,
@@ -1063,6 +1070,29 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = post({ action: 'reqStatus', tpin: '1234', id: r.item.id, status: 'done' });
   check('Update after a change: only when asked', r, r.ok && r.pick === null);
   ctx.__o1 = ''; sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1;
+
+  // ---- "Create pick list now" makes nothing: say why for each open order; pick finished ones again (owner, 2026-11-30)
+  sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1; ctx.__o1 = '';
+  r = post({ action: 'createPickList', key: 'kkk' }); const plW = r.pickList.id;
+  r = post({ action: 'createPickList', key: 'kkk' });
+  const why = (r) => (r.waiting || []).map(x => x.name + ':' + x.why + (x.notYet ? '(not yet)' : '') + (x.list ? '@' + x.list : '') + (x.kind ? '/' + x.kind : '')).join(' ');
+  check('Pick waiting: nothing new -> each open order with its reason (on a list, not confirmed / paid)', why(r),
+    r.ok && r.created === false && why(r) === '#1001:open@' + plW + ' #1002:open@' + plW + ' #1003:unconfirmed(not yet) #1007:unconfirmed #1006:open@' + plW);
+  post({ action: 'setPickListDone', key: 'kkk', id: plW, done: true });
+  r = post({ action: 'createPickList', key: 'kkk' });
+  check('Pick waiting: the list was finished but the orders are not fulfilled -> "finished"', why(r), r.created === false && why(r) === '#1001:finished@' + plW + ' #1002:finished@' + plW + ' #1003:unconfirmed(not yet) #1007:unconfirmed #1006:finished@' + plW);
+  post({ action: 'reqSave', tpin: '1234', req: { kind: 'edit', order: '1001', details: 'x' } });
+  r = post({ action: 'createPickList', key: 'kkk' });
+  check('Pick waiting: an open change request -> "held"', why(r), /#1001:held\/edit/.test(why(r)));
+  r = post({ action: 'createPickList', key: 'kkk', again: true });
+  g = r.created && post({ action: 'getPickList', key: 'kkk', id: r.pickList.id }).pickList;
+  check('Pick them again: a new list with the orders only on finished lists (held ones still left out)', g && g.items.map(p => p.orders.join('+')),
+    r.ok && r.created && r.pickList.orders === 2 && !g.items.some(p => p.orders.indexOf('#1001') !== -1));
+  r = post({ action: 'createPickList', key: 'kkk', again: true });
+  check('Pick them again: not twice (they are on an open list now)', r, r.ok && r.created === false);
+  ctx.__hour = 11; ctx.__day = 1; const nAuto = sheets.PickLists.rows.length; sheets.PickListsDone.rows.length = 1; ctx.scheduledPicklistCheck();
+  check('Pick waiting: the automatic run never picks finished-list orders again', sheets.PickLists.rows.length, sheets.PickLists.rows.length === nAuto);
+  sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1;
 
   // Shopify cannot be read: the request is still saved
   sheets.Requests.rows.length = 1;

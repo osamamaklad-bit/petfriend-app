@@ -163,6 +163,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   whose orders are ALL `FULFILLED` or cancelled in Shopify is finished (Activity `done` with `{auto: true}`), one group
   message (kind `picklist`). Left alone: a list opened again by hand (`PL_REOPENED`, 8 days), a list with no orders, an
   order Shopify did not answer for; a Shopify failure finishes nothing (one Errors line).
+- "Create pick list now" made nothing (owner, 2026-11-30: "2 open orders, no new list"): the reply carries `waiting`
+  (`pickWaiting_`, manual only): each open unfulfilled order with why it is not on a new list: `finished` (only on finished
+  lists), `open` (on an open list), `held` (open cancel / change request), `unconfirmed` (not paid and no `confirmed` tag,
+  or `not confirmed yet`). The Pick list screen shows them grouped (`#waitBox`); "Pick them again (n)" sends
+  `createPickList` with `again` (`newPickOrders_(true)`: orders only on FINISHED lists count as new; held ones still out).
+  The automatic run never picks finished-list orders again.
 - Cancel / change requests and the pick list (owner, 2026-11-29; `plRevise_`, `plHeld_`): an order with an OPEN `cancel` /
   `edit` request is held: left out of every new pick list. Saving such a request (order not fulfilled / cancelled) makes the
   UNFINISHED pick lists of the last 7 days that have this order again without it (kind `revised`: their orders that still

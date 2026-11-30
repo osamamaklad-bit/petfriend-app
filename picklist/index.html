@@ -100,6 +100,15 @@
   #revNote ul { margin: 6px 0 0; padding-inline-start: 20px; }
   #revNote li { margin: 3px 0; }
   #revNote li span.bin { color: var(--muted); font-size: 13px; }
+  /* "Create pick list now" made nothing: why each open order is not on a new list */
+  #waitBox { background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+  #waitBox b.h { display: block; margin-bottom: 6px; }
+  #waitBox .grp { margin: 8px 0 0; }
+  #waitBox .grp .t { font-weight: 700; font-size: 14px; }
+  #waitBox .grp .t small { display: block; font-weight: 400; color: var(--muted); }
+  #waitBox .names { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+  #waitBox .names span { border: 1px solid var(--line); border-radius: 99px; padding: 2px 10px; font-size: 13px; font-weight: 700; }
+  #waitBox button { margin-top: 8px; width: 100%; border: 0; border-radius: 10px; padding: 11px; font: inherit; font-weight: 700; background: var(--accent); color: var(--on); cursor: pointer; }
   .bar button.finish { background: var(--ok, #15803d); border-color: var(--ok, #15803d); color: #fff; }
   .bar button.reopen { border-color: var(--ok, #15803d); color: var(--ok, #15803d); }
   #showDoneBtn { width: 100%; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; padding: 10px; cursor: pointer; }
@@ -145,6 +154,7 @@
   </div>
   <div id="banner">Pick lists are made automatically from 10:00 to 14:00 when new orders qualify (paid, or tagged "confirmed").</div>
 
+  <div id="waitBox" hidden></div>
   <!-- the pick lists of the last days -->
   <div id="lists"></div>
   <div id="selBar" hidden><button id="selAll">Select all</button><button id="selCancel">Cancel</button><button id="selFinish" class="finish">✓ Finish selected (0)</button></div>
@@ -289,7 +299,7 @@
       const d = await api({ action: 'getPickList', id: id });
       state.current = d.pickList;
       carryTicks(d.pickList);
-      $('lists').hidden = true; $('showDoneBtn').hidden = true; $('detail').hidden = false; $('createBtn').parentNode.hidden = true;
+      $('lists').hidden = true; $('showDoneBtn').hidden = true; $('waitBox').hidden = true; $('detail').hidden = false; $('createBtn').parentNode.hidden = true;
       say('Sorted by bin location. Tap a line when it is picked.', 'ok');
       render();
       window.scrollTo(0, 0);
@@ -312,15 +322,44 @@
     renderLists(); say('Tap a pick list to open it.');
   }
 
-  async function createNow() {
+  // why the open orders are not on a new pick list (the server's `waiting`), and "Pick them again" for finished ones
+  function showWaiting(w) {
+    const box = $('waitBox');
+    box.innerHTML = ''; box.hidden = false;
+    const h = document.createElement('b'); h.className = 'h';
+    h.textContent = w.length ? 'No new pick list was made. Why the open orders are not on one:' : 'No new pick list was made: no open order is waiting.';
+    box.appendChild(h);
+    [['finished', 'On a finished pick list, but not fulfilled yet', 'Finish a list only when its orders are packed. Pick them again if they still need picking.'],
+     ['open', 'Already on an open pick list', 'Open that list below.'],
+     ['held', 'Waiting: a cancel or change request is still open', 'Close the request in Customer service first.'],
+     ['unconfirmed', 'Not paid and not tagged "confirmed" in Shopify', 'Only paid orders, or orders tagged "confirmed" (without "not confirmed yet"), go on a pick list.']
+    ].forEach(function (g) {
+      const os = w.filter((x) => x.why === g[0]);
+      if (!os.length) return;
+      const d = document.createElement('div'); d.className = 'grp';
+      const t = document.createElement('div'); t.className = 't'; t.textContent = g[1] + ' (' + os.length + ')';
+      const s = document.createElement('small'); s.textContent = g[2]; t.appendChild(s); d.appendChild(t);
+      const n = document.createElement('div'); n.className = 'names';
+      os.forEach(function (x) { const b = document.createElement('span'); b.dir = 'ltr'; b.setAttribute('data-no-i18n', ''); b.textContent = x.name; n.appendChild(b); });
+      d.appendChild(n);
+      if (g[0] === 'finished') {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Pick them again (' + os.length + ')';
+        b.addEventListener('click', function () { createNow(true); });
+        d.appendChild(b);
+      }
+      box.appendChild(d);
+    });
+  }
+
+  async function createNow(again) {
     if (state.busy) return;
-    if (!await pfConfirm(T('Create a pick list now with the new orders that qualify?'), { title: 'Pick list', ok: 'Create' })) return;
-    state.busy = true; $('createBtn').disabled = true;
+    if (!await pfConfirm(T(again === true ? 'Make a new pick list with the orders that are on finished lists but not fulfilled yet?' : 'Create a pick list now with the new orders that qualify?'), { title: 'Pick list', ok: 'Create' })) return;
+    state.busy = true; $('createBtn').disabled = true; $('waitBox').hidden = true;
     say('Creating pick list...');
     let made = null;
     try {
-      const d = await api({ action: 'createPickList' });
-      if (!d.created) say('No new orders to pick: every qualifying order is already on a pick list.', '');
+      const d = await api({ action: 'createPickList', again: again === true });
+      if (!d.created) { say(''); showWaiting(d.waiting || []); }
       else { made = d.pickList; made.truncated = d.truncated; state.known = state.known || {}; state.known[made.id] = 1; }
     } catch (e) { say(e.message, 'bad'); }
     finally { state.busy = false; $('createBtn').disabled = false; }
@@ -461,8 +500,8 @@
     if (r.pickList) { await openList(r.pickList.id); say('Pick list updated: see what to pick on top or put back.', 'ok'); }
     else { closeList(); say('No order of this list is left to pick, so it was closed.', 'ok'); }
   });
-  $('refreshBtn').addEventListener('click', function () { loadLists(); });
-  $('createBtn').addEventListener('click', createNow);
+  $('refreshBtn').addEventListener('click', function () { $('waitBox').hidden = true; loadLists(); });
+  $('createBtn').addEventListener('click', function () { createNow(false); });
   $('backBtn').addEventListener('click', closeList);
   // several lists at once: "Select" (or a long press on a list), tick them, "Finish selected"
   $('selectBtn').addEventListener('click', function () { state.sel = {}; renderLists(); say('Tap the pick lists to finish, then Finish selected.', 'ok'); });

@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-30.2';
+const SERVER_VERSION = '2026-11-30.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -322,7 +322,7 @@ const ORDER_ACTIONS = {
   setItemMeta: function (r) { return setItemMeta_(r); },
   listPickLists: function () { return listPickLists_(); },
   getPickList: function (r) { return getPickList_(r.id); },
-  createPickList: function () { return createPickList_('manual'); },
+  createPickList: function (r) { return createPickList_('manual', { again: !!(r && r.again) }); },
   setPickListDone: function (r) { return setPickListDone_(r); },
   refreshPickList: function (r) { return plRefresh_(r.id); },
   dailySummary: function () { return dailySummary_(); },
@@ -1198,9 +1198,10 @@ function plSummary_(row) {
 }
 
 /** Eligible open orders that are not on an earlier pick list. */
-function newPickOrders_() {
-  const done = {};
-  plRows_().forEach(function (row) { String(row[5] || '').split(',').forEach(function (id) { if (id) done[id] = 1; }); });
+function newPickOrders_(again) {
+  const done = {}, fin = again ? plDone_() : {};
+  // again (the app's "Pick them again"): orders that are only on FINISHED lists are taken too
+  plRows_().forEach(function (row) { if (fin[String(row[0])]) return; String(row[5] || '').replace(/^'/, '').split(',').forEach(function (id) { if (id) done[id] = 1; }); });
   const held = plHeld_();
   return buildPickList_('status:open fulfillment_status:unfulfilled', 'CREATED_AT', function (id, name) { return !!done[id] || !!held[name]; });
 }
@@ -1376,13 +1377,52 @@ function plUpdateOrder_(name, orderId) {
   return { ok: true, list: false, created: !!r.created, pickList: r.pickList || null };
 }
 
-/** Makes a new pick list of the eligible orders not listed before. kind: 'auto' | 'manual'. */
-function createPickList_(kind) {
+/* Why open orders are not on a new pick list (owner, 2026-11-30: "2 open orders, and no new pick list"): for the
+ * app, when "Create pick list now" makes nothing. Each open, unfulfilled order gets a reason: 'unconfirmed' (not paid
+ * and no "confirmed" tag, or "not confirmed yet"), 'held' (open cancel / change request), 'open' (on an unfinished
+ * pick list: open it) or 'finished' (only on finished lists: "Pick them again" makes a list with them). */
+function pickWaiting_() {
+  const lists = plRows_(), done = plDone_(), onOpen = {}, onFin = {};
+  lists.forEach(function (row) {
+    const id = String(row[0]), when = new Date(row[1]).toISOString();
+    String(row[5] || '').replace(/^'/, '').split(',').filter(Boolean).forEach(function (o) {
+      if (done[id]) { if (!onFin[o] || onFin[o].at < when) onFin[o] = { id: id, at: when }; }
+      else if (!onOpen[o] || onOpen[o].at < when) onOpen[o] = { id: id, at: when };
+    });
+  });
+  const held = plHeld_(), out = [];
+  let cursor = null, pages = 0;
+  do {
+    const d = shopifyAt_(PICK_API, 'query pickWaiting($cursor: String) { orders(first: 100, after: $cursor, sortKey: CREATED_AT, query: "status:open fulfillment_status:unfulfilled") {' +
+      ' pageInfo { hasNextPage endCursor } nodes { id name tags cancelledAt displayFulfillmentStatus displayFinancialStatus } } }', { cursor: cursor }).orders;
+    d.nodes.forEach(function (o) {
+      if (o.cancelledAt || o.displayFulfillmentStatus !== 'UNFULFILLED') return;
+      const tags = (o.tags || []).map(function (t) { return String(t).trim().toLowerCase(); });
+      const x = { name: o.name };
+      if (!pickEligible_(o)) { x.why = 'unconfirmed'; x.notYet = tags.indexOf('not confirmed yet') !== -1; }
+      else if (held[o.name]) { x.why = 'held'; x.kind = held[o.name]; }
+      else if (onOpen[o.id]) { x.why = 'open'; x.list = onOpen[o.id].id; x.listAt = onOpen[o.id].at; }
+      else if (onFin[o.id]) { x.why = 'finished'; x.list = onFin[o.id].id; x.listAt = onFin[o.id].at; }
+      else x.why = 'new';
+      out.push(x);
+    });
+    cursor = d.pageInfo.hasNextPage ? d.pageInfo.endCursor : null;
+  } while (cursor && ++pages < 5);
+  return out;
+}
+
+/** Makes a new pick list of the eligible orders not listed before. kind: 'auto' | 'manual'.
+ *  opts.again: also orders that are only on finished lists (picked before, still not fulfilled). */
+function createPickList_(kind, opts) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     plPrune_();                                   // drop pick lists older than PL_KEEP_DAYS
-    const pl = newPickOrders_();
-    if (!pl.orderIds.length) return { ok: true, created: false };
+    const pl = newPickOrders_(!!(opts && opts.again));
+    if (!pl.orderIds.length) {
+      let waiting = null;                         // the app says why (the automatic run does not need it)
+      if (kind === 'manual') { try { waiting = pickWaiting_(); } catch (e) { console.warn('pickWaiting_', e.message); } }
+      return { ok: true, created: false, waiting: waiting };
+    }
     const made = plAppend_(kind, pl), id = made.id;
     logActivity_('Pick list', kind, id, pl.orderIds.length, { products: pl.products.length });
     tgNotify_('picklist', '🧾 قائمة تجميع جديدة (' + (kind === 'manual' ? 'يدوية' : 'تلقائية') + ')\n' + pl.orderIds.length + ' طلب · ' + pl.products.length + ' منتج' +
