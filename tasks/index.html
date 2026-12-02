@@ -147,7 +147,8 @@
   const state = { data: null, view: 'tasks', emp: '', busy: false };
   const WD = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg; }
+  function say(msg, kind, quiet) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg;
+    if (!quiet && msg && (kind === 'ok' || kind === 'bad' || kind === 'warn') && window.pfToast && !pfInView(b)) pfToast(msg, kind); }   // seen also when scrolled (2026-12-02)
   async function api(payload) {
     const pin = store.get('pf_tpin');
     if (!pin) { openSettings(); throw new Error('Enter the Tasks pass in Settings'); }
@@ -201,7 +202,7 @@
       const open = d.tasks.filter((t) => t.status === 'open'), late = open.filter((t) => t.late).length;
       if (d.role === 'manager' && !d.telegram) say('Telegram is not set up yet (TELEGRAM_BOT_TOKEN): tasks are saved, but not sent.', 'bad');
       else if (d.role === 'manager' && d.staff && !d.staff.length) say('Start by adding your employees (Staff).', '');
-      else say(open.length ? open.length + (open.length === 1 ? ' open task' : ' open tasks') + (late ? ', ' + late + ' late' : '') + '.' : 'No open tasks.', late ? 'bad' : 'ok');
+      else say(open.length ? open.length + (open.length === 1 ? ' open task' : ' open tasks') + (late ? ', ' + late + ' late' : '') + '.' : 'No open tasks.', late ? 'bad' : 'ok', true);
     } catch (e) { say(e.message, 'bad'); }
   }
 

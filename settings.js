@@ -341,6 +341,62 @@
   window.addEventListener('message', function (e) {
     if (e.origin === location.origin && e.data && e.data.type === 'pf-scan' && scanFn && !document.querySelector('dialog[open]')) scanFn(String(e.data.code || ''));
   });
+  /* ---------- results always come into view (owner, 2026-12-02) ----------
+   * pfReveal(el, kind): scrolls the result (a product found, the item just scanned, a saved shipment...) into view and
+   *   flashes it (kind 'ok' green, 'warn' amber, 'bad' red).
+   * pfToast(text, kind): a short message floating at the top of the screen (✓ / ! / ✗), for when the page's own
+   *   message is out of view; tap to close. pfInView(el): is the element on screen? */
+  (function () {
+    var st = document.createElement('style');
+    st.textContent =
+      '@keyframes pfFlashOk{0%,100%{box-shadow:0 0 0 0 transparent}25%{box-shadow:0 0 0 4px #16a34a,0 0 18px 2px #16a34a88}}' +
+      '@keyframes pfFlashWarn{0%,100%{box-shadow:0 0 0 0 transparent}25%{box-shadow:0 0 0 4px #d97706,0 0 18px 2px #d9770688}}' +
+      '@keyframes pfFlashBad{0%,100%{box-shadow:0 0 0 0 transparent}25%{box-shadow:0 0 0 4px #dc2626,0 0 18px 2px #dc262688}}' +
+      '.pf-flash-ok{animation:pfFlashOk 1.3s ease-out}.pf-flash-warn{animation:pfFlashWarn 1.3s ease-out}.pf-flash-bad{animation:pfFlashBad 1.3s ease-out}' +
+      '#pfToast{position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translate(-50%,-140%);z-index:2147483000;max-width:min(520px,calc(100vw - 24px));' +
+      'padding:12px 18px;border-radius:14px;font:700 16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;background:#15803d;' +
+      'box-shadow:0 10px 30px #0005;transition:transform .25s ease-out,opacity .25s;opacity:0;white-space:pre-line;text-align:center;cursor:pointer}' +
+      '#pfToast.on{transform:translate(-50%,0);opacity:1}#pfToast.warn{background:#b45309}#pfToast.bad{background:#b91c1c}' +
+      '@media (prefers-reduced-motion:reduce){.pf-flash-ok,.pf-flash-warn,.pf-flash-bad{animation:none;outline:3px solid currentColor}#pfToast{transition:none}}';
+    (document.head || document.documentElement).appendChild(st);
+  })();
+  function reduced() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
+  window.pfInView = function (el) {
+    if (!el || !el.getClientRects().length) return false;
+    var r = el.getBoundingClientRect(), h = window.innerHeight || document.documentElement.clientHeight;
+    return r.top >= 0 && r.top < h - 24 && r.bottom > 24;
+  };
+  window.pfReveal = function (el, kind, block) {
+    if (!el || !el.getClientRects().length) return;
+    var c = 'pf-flash-' + (kind === 'bad' ? 'bad' : kind === 'warn' ? 'warn' : 'ok');
+    el.classList.remove('pf-flash-ok', 'pf-flash-warn', 'pf-flash-bad'); void el.offsetWidth; el.classList.add(c);
+    setTimeout(function () { el.classList.remove(c); }, 1400);
+    // a moment later: the page may still change size (the Arabic translation, a message above), then scroll
+    setTimeout(function () {
+      if (!el.isConnected || !el.getClientRects().length) return;
+      el.style.scrollMargin = '14px';
+      try { el.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: block || 'center' }); } catch (e) { el.scrollIntoView(); }
+    }, 60);
+  };
+  var toastT = 0;
+  window.pfToast = function (text, kind) {
+    text = String(text || '').trim(); if (!text) return;
+    var t = document.getElementById('pfToast');
+    if (!t) {
+      t = document.createElement('div'); t.id = 'pfToast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite');
+      t.addEventListener('click', function () { t.classList.remove('on'); });
+      document.body.appendChild(t);
+    }
+    var first = text.split('\n').slice(0, 3).join('\n');
+    t.textContent = '';   // the icon apart, so the text is translated like the page's own message (i18n.js)
+    var ic = document.createElement('span'); ic.textContent = kind === 'bad' ? '✗ ' : kind === 'warn' ? '! ' : '✓ '; ic.setAttribute('data-no-i18n', '');
+    var tx = document.createElement('span'); tx.textContent = first;
+    t.appendChild(ic); t.appendChild(tx);
+    t.className = (kind === 'bad' || kind === 'warn' ? kind : '') + ' on';
+    clearTimeout(toastT);
+    toastT = setTimeout(function () { t.classList.remove('on'); }, kind === 'bad' ? 4500 : kind === 'warn' ? 3500 : 2600);
+  };
+
   /** A phone or tablet (touch screen, no mouse): the camera opens by itself on the scanning pages. */
   window.pfMobile = function () { try { return matchMedia('(hover: none) and (pointer: coarse)').matches; } catch (e) { return false; } };
 

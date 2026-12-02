@@ -81,14 +81,20 @@ async function api(action, data) {
   if (!j.ok) throw new Error(j.error === 'Wrong PIN' ? 'Wrong POS pass' : j.error);
   return j.data;
 }
-const say = t => $('msg').textContent = t || '';
+// kind 'bad' / 'ok': also a floating message when the message line is off screen (owner, 2026-12-02)
+const say = (t, kind) => { $('msg').textContent = t || ''; if (t && kind && window.pfToast && !pfInView($('msg'))) pfToast(t, kind); };
 const sub = () => cart.reduce((s, i) => s + i.price * i.qty, 0);
 const total = () => { const d = Math.max(0, Number($('disc').value) || 0), s = sub(); return Math.max(0, $('dtype').value === 'amount' ? s - d : s * (1 - d / 100)); };
 
 function add(v) {
   const c = cart.find(i => i.id === v.id);
   c ? c.qty++ : cart.push({ id: v.id, name: v.displayName, price: Number(v.price), list: Number(v.price), qty: 1 });
-  $('res').innerHTML = ''; $('q').value = ''; $('q').focus(); render();
+  $('res').innerHTML = ''; $('q').value = ''; if (!pfMobile()) $('q').focus(); render();
+  // the line just added (or its new quantity) comes into view and flashes (owner, 2026-12-02)
+  const k = cart.indexOf(c || cart[cart.length - 1]);
+  pfReveal($('cart').children[k], 'ok', 'nearest');
+  if (window.pfToast && !pfInView($('cart').children[k])) pfToast(v.displayName + ' × ' + cart[k].qty, 'ok');
+  if (navigator.vibrate) navigator.vibrate(40);
 }
 
 async function find(text) {
@@ -97,11 +103,12 @@ async function find(text) {
   say('Searching…');
   try {
     const list = await api('search', { q });
-    say(list.length ? '' : 'No product found for "' + q + '"');
+    say(list.length ? '' : 'No product found for "' + q + '"', list.length ? '' : 'bad');
     if (list.length === 1 && /^\d+$/.test(q)) return add(list[0]);
     $('res').innerHTML = list.map((v, k) => `<div class="i"><span><b>${esc(v.displayName)}</b><small>${esc(v.sku || '')} · stock ${v.inventoryQuantity}</small></span><button data-k="${k}">${v.price}</button></div>`).join('');
     $('res').querySelectorAll('button').forEach(b => b.onclick = () => add(list[b.dataset.k]));
-  } catch (e) { say(e.message); }
+    if (list.length) pfReveal($('res'), 'ok', 'nearest');
+  } catch (e) { say(e.message, 'bad'); }
 }
 
 function render() {
@@ -144,10 +151,10 @@ $('pay').onclick = async () => {
     if (!pendingSale || pendingSale.sig !== sig) pendingSale = { sig, id: newSaleId() };
     const o = await api('sale', { items, discountType: $('dtype').value, discountValue: disc, saleId: pendingSale.id });
     pendingSale = null;
-    receipt(o, cash); say('Sale ' + o.name + ' saved');
+    receipt(o, cash); say('Sale ' + o.name + ' saved'); if (window.pfToast) pfToast('Sale ' + o.name + ' saved', 'ok');
     cart = []; $('cash').value = $('disc').value = ''; render(); window.print();
-  } catch (e) { say(e.message); }
-  $('pay').disabled = false; $('q').focus();
+  } catch (e) { say(e.message, 'bad'); }
+  $('pay').disabled = false; if (!pfMobile()) $('q').focus();
 };
 
 function receipt(o, cash) {

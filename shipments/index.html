@@ -85,7 +85,11 @@ window.addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='p
 </script>
 <script>
 let pin='', photos=[], qr=null, busy=false, pending=[], lastTn='', lastAt=0, camMode=false, other=false, ret=false, rkind=''; try{pin=localStorage.getItem('pfs_pin')||''}catch(e){}
-const $=id=>document.getElementById(id), say=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'')};
+const $=id=>document.getElementById(id), say=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'');
+  // an error is always seen (owner, 2026-12-02): a floating message when the line at the bottom is off screen
+  if(t&&bad&&window.pfToast&&!pfInView($('msg'))) pfToast(t,'bad') };
+// a shipment saved: a floating ✓ message and the message line flashes (owner, 2026-12-02)
+function savedOk(t){ say(t); if(navigator.vibrate) navigator.vibrate(60); if(window.pfToast){ pfToast(t,'ok'); if(!camRunning()) pfReveal($('msg'),'ok','nearest') } }
 function boot(){ noPass(!pin); if(pin) google.script.run.withFailureHandler(fail).checkPin(pin) }
 // no pass yet (or a wrong one): a clear card with a button at the top, instead of a message at the bottom of the page
 function noPass(on,wrong){ $('noPass').hidden=!on; if(on) pfEmpty($('noPass'),{icon:'🔑',text:wrong?'Wrong Shipments pass. Enter it again.':'Enter the Shipments pass to save shipment photos.',button:'Enter the pass',onClick:settings,kind:wrong?'err':''}) }
@@ -135,7 +139,7 @@ async function farPhoto(){
 async function morePhoto(){ if(!lastSaved||busy) return; try{ if(qr) await qr.stop() }catch(e){} moreMode=true; $('snap').click() }
 function saveMore(list){
   const s=lastSaved; if(!s) return; busy=true; say('Saving...');
-  const ok=r=>{ busy=false; say('Added to the same shipment'+': '+(s.ref||s.tn)); $('note').value='' };
+  const ok=r=>{ busy=false; savedOk('Added to the same shipment'+': '+(s.ref||s.tn)); $('note').value='' };
   if(s.ref) google.script.run.withSuccessHandler(ok).withFailureHandler(fail).saveOther(pin,s.car,s.ref,list,$('note').value,s.ret,s.kind||'',true);
   else google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[s.ret?'saveReturn':'saveShipment'](pin,s.tn,list,$('note').value,true,s.kind||'');
 }
@@ -176,7 +180,7 @@ async function scan(target){
       if(tn!==cand){ cand=tn; hits=1; return }                           // need the same number 3 reads in a row
       if(++hits<3) return;
       done=true; const shot=frame();
-      el.value=tn;
+      el.value=tn; if(navigator.vibrate) navigator.vibrate(40);
       if((!target||target==='ref')&&shot){ held=[shot]; return askFar() }  // the label photo; camera stays open for the next ones
       try{await qr.stop();qr.clear()}catch(e){}
       if(target==='q') return find();
@@ -194,6 +198,7 @@ function saveOther(list){
   busy=true; say('Saving...');
   google.script.run.withSuccessHandler(r=>{ busy=false; $('ref').value=''; $('note').value=''; $('th').innerHTML='';
     $('msg').innerHTML=(ret?'Return saved: ':'Saved ')+r.saved+' photo(s) · '+car+'<br><b style="font-size:22px;color:var(--ink)">'+esc(r.ref)+'</b>'; $('msg').className='msg';
+    if(window.pfToast){ pfToast((ret?(rkind==='rejected'?'Rejected return saved: ':'Received return saved: '):'Saved ')+r.ref,'ok'); pfReveal($('msg'),'ok','nearest') } if(navigator.vibrate) navigator.vibrate(60);
     showMore({ref:r.ref,car:car,ret:ret,kind:ret?rkind:''});
   }).withFailureHandler(fail).saveOther(pin,car,$('ref').value,list,$('note').value,ret,ret?rkind:'')
 }
@@ -203,7 +208,7 @@ function autoSave(list,force){
   google.script.run.withSuccessHandler(r=>{ busy=false; lastTn=tn; lastAt=Date.now();
     const n=r.tn||tn;   // the number really used: the last 10 digits, or the last 9 when Bosta knows only those
     if(r.duplicate){ say((ret?'Return '+n+' is already saved (':n+' is already saved (')+r.at+'). Not duplicated.',true); $('force').classList.remove('hide') }
-    else { say((ret?(rkind==='rejected'?'Rejected return saved: ':'Received return saved: '):'Saved ')+n+(camMode?'. Scan the next one...':'')); showMore({tn:n,ret:ret,kind:ret?rkind:''}); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
+    else { savedOk((ret?(rkind==='rejected'?'Rejected return saved: ':'Received return saved: '):'Saved ')+n+(camMode?'. Scan the next one...':'')); showMore({tn:n,ret:ret,kind:ret?rkind:''}); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
   }).withFailureHandler(fail)[ret?'saveReturn':'saveShipment'](pin,tn,list,$('note').value,!!force,ret?rkind:'')
 }
 function find(){
@@ -212,6 +217,7 @@ function find(){
     if(!r.photos.length&&!r.state) return say('Nothing saved for '+tn,true);
     const b=r.bulky, h='<div class="card">'+(r.returned?'<span class="rtag">Returned</span>':'')+'<b>'+esc(r.tn)+'</b><div class="msg">'+esc(r.carrier&&r.carrier!=='Bosta'?r.carrier:(r.state||'Not synced with Bosta yet')+(r.size?' · size '+r.size:''))+'</div>'+
       (b?'<div class="tag">'+esc(b.size+' · '+b.status+' · '+(b.final||b.expected)+' EGP')+'</div><pre>'+esc(b.items)+'</pre>':'')+'</div>';
+    setTimeout(()=>pfReveal($('res').firstElementChild,'ok','start'),0);
     $('res').innerHTML=h+r.photos.map(p=>'<div class="ph card"><img src="'+(/^data:image\//.test(p.img)?esc(p.img):'')+'"><div class="msg">'+(p.ret?(p.rejected?'<span class="rtag rej">Rejected return</span>':'<span class="rtag">Return photo</span>'):'')+esc(p.time+(p.note?' · '+p.note:''))+'</div></div>').join('')
   }).withFailureHandler(fail).getShipment(pin,tn)
 }

@@ -195,7 +195,8 @@
   const savePicked = () => store.set('pf_picked2', JSON.stringify(picked));
   const doneCount = (id, n) => Object.keys(picked).filter((k) => k.indexOf(id + '|') === 0).length;
 
-  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg; }
+  function say(msg, kind, quiet) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg;
+    if (!quiet && msg && (kind === 'ok' || kind === 'bad' || kind === 'warn') && window.pfToast && !pfInView(b)) pfToast(msg, kind); }   // seen also when scrolled (2026-12-02)
 
   async function api(payload) {
     const key = store.get('appKey');
@@ -230,7 +231,7 @@
       if (fresh.length) { say('New pick list: ' + fresh[0].orders + (fresh[0].orders === 1 ? ' order' : ' orders') + ', ' + fresh[0].products + (fresh[0].products === 1 ? ' product' : ' products') + '.', 'ok'); beep(); }
       else if (!quiet) {
         const open = d.pickLists.filter((x) => !x.done).length;
-        say(open ? 'Tap a pick list to open it.' : '', open ? 'ok' : '');   // none open: the card in the list says why
+        say(open ? 'Tap a pick list to open it.' : '', open ? 'ok' : '', true);   // none open: the card in the list says why
       }
       renderLists(fresh);
     } catch (e) {

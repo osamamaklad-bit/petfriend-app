@@ -141,7 +141,8 @@
   const FUL = { UNFULFILLED: 'Not fulfilled', PARTIALLY_FULFILLED: 'Partly fulfilled', FULFILLED: 'Fulfilled', IN_PROGRESS: 'In progress', ON_HOLD: 'On hold' };
   const label = (list, k) => (list.filter((x) => x[0] === k)[0] || [k, k])[1];
 
-  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg; }
+  function say(msg, kind, quiet) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg;
+    if (!quiet && msg && (kind === 'ok' || kind === 'bad' || kind === 'warn') && window.pfToast && !pfInView(b)) pfToast(msg, kind); }   // seen also when scrolled (2026-12-02)
   async function api(payload) {
     const pin = store.get('pf_tpin');
     if (!pin) { openSettings(); throw new Error('Enter the Tasks pass in Settings'); }
@@ -176,7 +177,7 @@
       render();
       if (!quiet) {
         const waiting = state.data.items.filter((x) => x.status === 'pending').length;
-        say(waiting ? waiting + (waiting === 1 ? ' request is waiting for approval or an answer.' : ' requests are waiting for approval or an answer.') : 'Up to date.', waiting ? 'bad' : 'ok');
+        say(waiting ? waiting + (waiting === 1 ? ' request is waiting for approval or an answer.' : ' requests are waiting for approval or an answer.') : 'Up to date.', waiting ? 'bad' : 'ok', true);
       }
     } catch (e) { say(e.message, 'bad'); }
   }

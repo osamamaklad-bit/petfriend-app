@@ -409,6 +409,8 @@
     // while the camera is open, show the same message on the camera view, where staff are looking
     const c = $('camMsg');
     if (c) { c.className = kind || ''; c.textContent = (kind === 'ok' ? '✓ ' : kind === 'bad' ? '✗ ' : '') + msg; c.hidden = !state.camOn; }
+    // the result of a scan or an action is always seen (owner, 2026-12-02): a floating message when this one is off screen
+    if (msg && kind && window.pfToast && !pfInView(b) && !(state.camOn && pfInView($('camwrap')))) pfToast(msg, kind);
   }
   // Any unexpected error is shown instead of failing silently
   window.addEventListener('error', function (e) { try { say('Error: ' + (e.message || e), 'bad'); } catch (x) {} });
@@ -453,6 +455,7 @@
       state.loadedAt = Date.now();      // Fulfill checks Shopify again before sending an order opened a while ago
       $('orderInput').value = '';
       render();
+      if (!state.camOn) pfReveal($('orderTitle'), 'ok', 'start');   // the order just opened, from its top
       if (isRcv()) say(data.order.name + (data.order.supplier ? ' from ' + data.order.supplier : '') + ': scan each item that arrived.', 'ok');
       else if (data.done) say('Order ' + data.order.name + ' is already fulfilled. Scan its Bosta waybill to add the tracking number.', 'warn');
       else say(isRet()
@@ -692,7 +695,7 @@
     item.got++;
     render();
     const row = $('list').children[state.items.indexOf(item)];
-    if (row) { row.classList.add('flash'); try { row.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {} }
+    if (row) pfReveal(row, isRcv() && extraOf(item) > 0 ? 'warn' : 'ok', 'nearest');
     const left = totalNeed() - totalGot();
     if (isRcv()) {
       const x = extraOf(item);
@@ -1022,7 +1025,7 @@
         if (x.variantId && x.variantId === it.variantId) x.binVariant = data.values.binVariant;
         if (x.productId && x.productId === it.productId) { x.binProduct = data.values.binProduct; x.expProduct = data.values.expProduct; x.expPrevProduct = data.values.expPrevProduct; }
       });
-      render();
+      render(); pfReveal($('list').children[idx], 'ok', 'nearest');
       say(data.changed ? 'Saved for ' + it.title : 'No changes', 'ok');
       feedback('ok');
     } catch (e) {
@@ -1054,7 +1057,7 @@
       state.items.forEach(function (x) { if (x.variantId === it.variantId) { x.barcodes = r.barcodes; x.barcode = r.barcode || x.barcode; } });
       if (state.newCode && sameCode(state.newCode, code)) state.newCode = '';
       state.lastCode = '';   // the camera may read the same code right away: count it
-      render();
+      render(); pfReveal($('list').children[idx], 'ok', 'nearest');
       say(T('Barcode saved for') + ' ' + it.title + ': ' + code + '\n' + T('Scan it now to receive the item.'), 'ok'); feedback('ok');
     } catch (e) { say(e.message, 'bad'); feedback('bad'); }
     finally { state.busy = false; }
@@ -1089,8 +1092,12 @@
       const d = await api({ action: 'lookupProduct', code: code });
       state.check = d;
       renderCheck();
-      if (!d.items.length) { say('Not found in Shopify: ' + code, 'bad'); feedback('bad'); }
-      else { say(d.items.length === 1 ? d.items[0].title : d.items.length + ' products found for ' + code, 'ok'); feedback('ok'); }
+      if (!d.items.length) { say('Not found in Shopify: ' + code, 'bad'); feedback('bad'); pfReveal($('banner'), 'bad', 'nearest'); }
+      else {
+        say(d.items.length === 1 ? d.items[0].title : d.items.length + ' products found for ' + code, 'ok'); feedback('ok');
+        // the product found comes into view by itself (it was below the camera / the box)
+        pfReveal($('list').querySelector('.pcard'), 'ok', 'nearest');
+      }
     } catch (e) { say(e.message, 'bad'); feedback('bad'); }
     finally { state.busy = false; }
   }
@@ -1237,6 +1244,7 @@
       feedback('ok');
       state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
       say(r.already ? 'Tracking ' + tn + ' was already on order ' + name + '.' : 'Bosta tracking ' + tn + ' added to order ' + name + '.', 'ok');
+      pfReveal($('banner'), 'ok');   // the result in view, also when the page was scrolled down
       loadList();
     } catch (e) {
       say(e.message, 'bad'); feedback('bad'); $('fulfillBtn').disabled = false;
@@ -1269,6 +1277,7 @@
       say('Received ' + data.received + (data.received === 1 ? ' item' : ' items') + ' from ' + name + ' into stock.' +
         (data.extra ? '\n' + data.extra + ' extra' : '') + (data.rejected ? '\n' + data.rejected + ' rejected.' : '') + (data.canceled ? '\n' + data.canceled + ' cancelled.' : ''), 'ok');
       showReceived(name, data);
+      pfReveal($('rcvDone'), 'ok', 'start');
       loadList();
     } catch (e) {
       say(e.message, 'bad'); feedback('bad'); $('fulfillBtn').disabled = false;
@@ -1323,6 +1332,7 @@
       state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
       say('Return ' + (data.returnName || '') + ' created for ' + name + (restock ? ', items restocked' : '') +
         '. Issue the refund in Shopify admin.', 'ok');
+      pfReveal($('banner'), 'ok');
     } catch (e) {
       say(e.message, 'bad'); feedback('bad'); $('fulfillBtn').disabled = false;
     } finally { state.busy = false; }
@@ -1398,6 +1408,7 @@
       const name = state.order.name, tn = state.tracking && state.tracking.number;
       state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
       say(tn ? 'Order ' + name + ' fulfilled with Bosta tracking ' + tn + '. Scan the next order.' : 'Order ' + name + ' fulfilled. Scan the next order.', 'ok');
+      pfReveal($('banner'), 'ok');   // the result in view, also when the page was scrolled down
       loadList();
     } catch (e) {
       say(e.message, 'bad'); feedback('bad'); $('fulfillBtn').disabled = false;

@@ -67,6 +67,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   mode in Orders), Shipments (Save) and Return shipments (once Received / Rejected is chosen) open the scanner camera by
   themselves when shown (load, `pf-show`, pass just entered), never while photos of a shipment are being taken or in
   Other carrier. Fulfill, Returns and Purchase orders do not. `pf-hide` still turns it off.
+- Results come into view (owner, 2026-12-02): after a scan or an action the result is never left below the screen.
+  `pfReveal(el, kind, block)` (settings.js) flashes the element (ok / warn / bad) and scrolls it into view; `pfToast(text,
+  kind)` shows a floating ✓ / ✗ message when the page's own message line is off screen (`pfInView`). Used for the Check
+  card, scanned items, Fulfill / Returns / tracking / receive results (the received card), shipment saves, POS cart lines
+  and sales, and the other tabs' messages. Status lines of a refresh pass `quiet` (no toast).
 - Speed (owner, 2026-11-30): the camera library (`vendor/html5-qrcode`) is NOT in the pages' `<script>` tags: `await
   pfScanner()` (settings.js) loads it on the first camera use (Orders, POS, Shipments). Lists (open orders, purchase
   orders, pick lists, tasks, customer service) show the last copy saved on the phone at once (`pfCache`, settings.js,

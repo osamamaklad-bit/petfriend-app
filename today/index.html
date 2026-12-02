@@ -144,7 +144,8 @@
   const store = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
   let last = null, busy = false;
 
-  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; }
+  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg;
+    if (msg && (kind === 'ok' || kind === 'bad' || kind === 'warn') && window.pfToast && !pfInView(b)) pfToast(msg, kind); }   // seen also when scrolled (2026-12-02)
   const isAr = () => window.pfLang && window.pfLang.get() === 'ar';
   const fmtTime = (iso) => iso ? new Date(iso).toLocaleTimeString(isAr() ? 'ar-EG-u-nu-latn' : [], { hour: '2-digit', minute: '2-digit' }) : '';
   // a time today, or day + time when it was on another day (e.g. a Bosta check that stopped running)
