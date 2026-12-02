@@ -22,6 +22,10 @@ button.far{display:block;width:100%;margin:8px 0;padding:16px;font-size:18px;fon
 .lg .ims{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}.lg .ims img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;display:block}
 .retnote{background:#fff7ed;border:2px solid #c2410c;color:#9a3412;border-radius:10px;padding:10px 12px;font-weight:600;margin-bottom:8px}
 body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{background:#c2410c;border-color:#c2410c}
+.kinds{display:flex;gap:8px;margin:0 0 8px}.kinds.hide{display:none}.kinds button{flex:1;padding:14px 8px;font-size:17px;font-weight:800;border-width:2px;border-radius:12px}
+.kinds #kRec.on{background:#15803d;border-color:#15803d;color:#fff}.kinds #kRej.on{background:#b91c1c;border-color:#b91c1c;color:#fff}
+.kinds.need button{border-color:#c2410c;animation:pfPulse 1s ease-in-out 2}@keyframes pfPulse{50%{transform:scale(1.03)}}
+.rtag.rej{background:#b91c1c}
 .rtag{display:inline-block;background:#c2410c;color:#fff;border-radius:99px;padding:1px 8px;font-size:12px;font-weight:700;margin-inline-end:6px}
 @media (prefers-color-scheme:dark){.retnote{background:#2a1508;color:#fdba74;border-color:#fb923c}}
 @media (min-width:900px){
@@ -42,7 +46,8 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
 <div id="app">
 <div class="tabs"><button id="t1" class="on" onclick="tab(1)">Save</button><button id="t3" class="hide" onclick="tab(3)">Save return</button><button id="t2" onclick="tab(2)">Search</button><button id="t4" onclick="tab(4)">Log</button></div>
 <div id="v1">
-  <div id="retNote" class="retnote hide">Return shipment: scan the label of the package that came back, then photograph the whole package from a distance.</div>
+  <div id="retNote" class="retnote hide">Return shipment: choose Received or Rejected first. A rejected return needs 2 photos: the shipment, then its contents.</div>
+  <div id="kinds" class="kinds hide"><button id="kRec" type="button" onclick="setKind('received')">✅ Received return</button><button id="kRej" type="button" onclick="setKind('rejected')">⛔ Rejected return</button></div>
   <div class="row"><button id="oBtn" style="flex:1;font-size:14px;padding:8px" onclick="setOther(!other)">Other carrier / no tracking</button></div>
   <div id="oRow" class="hide">
     <div class="row"><input id="car" list="cars" placeholder="Carrier (Aramex, J&amp;T, courier...)"><datalist id="cars"><option>Aramex</option><option>J&amp;T</option><option>Mylerz</option><option>R2S</option><option>Private courier</option></datalist></div>
@@ -78,7 +83,7 @@ const google={script:{get run(){let ok=()=>{},bad=()=>{};const o=new Proxy({},{g
 window.addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='pf-hide'&&qr){try{qr.stop().then(()=>qr.clear()).catch(()=>{})}catch(err){}}});
 </script>
 <script>
-let pin='', photos=[], qr=null, busy=false, pending=[], lastTn='', lastAt=0, camMode=false, other=false, ret=false; try{pin=localStorage.getItem('pfs_pin')||''}catch(e){}
+let pin='', photos=[], qr=null, busy=false, pending=[], lastTn='', lastAt=0, camMode=false, other=false, ret=false, rkind=''; try{pin=localStorage.getItem('pfs_pin')||''}catch(e){}
 const $=id=>document.getElementById(id), say=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'')};
 function boot(){ noPass(!pin); if(pin) google.script.run.withFailureHandler(fail).checkPin(pin) }
 // no pass yet (or a wrong one): a clear card with a button at the top, instead of a message at the bottom of the page
@@ -87,7 +92,7 @@ function lock(){pin='';try{localStorage.removeItem('pfs_pin')}catch(e){}}
 async function settings(){ const v=await pfSettings({title:'Settings',fields:[{key:'pin',label:'Shipments pass',hint:'The same pass opens Shipments and Return shipments.',secret:true,numeric:true,value:pin}]}); if(!v) return;
   pin=v.pin; try{localStorage.setItem('pfs_pin',pin)}catch(e){} say(''); boot() }
 // 1 = Save (outgoing), 3 = Returns (same screen, saved as a return), 2 = Search, 4 = Log (photos of a period)
-function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggle('ret',ret); $('retNote').classList.toggle('hide',n!==3);
+function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggle('ret',ret); $('retNote').classList.toggle('hide',n!==3); $('kinds').classList.toggle('hide',n!==3);
   $('v1').classList.toggle('hide',n===2||n===4); $('v2').classList.toggle('hide',n!==2); $('v4').classList.toggle('hide',n!==4);
   [1,2,3,4].forEach(i=>$('t'+i).classList.toggle('on',i===n));
   if(n===4) loadLog();
@@ -100,34 +105,48 @@ function noMore(){ lastSaved=null; moreMode=false; $('more').classList.add('hide
 /* Two photos for a new shipment (owner, 2026-11-30): the label (taken when the barcode is read) and the whole shipment
  * from a distance. After the scan the camera stays open: the employee steps back and taps the big button, which takes
  * the second photo from the camera (or opens the phone camera when the scanner camera is not running). */
-const SHIP_MIN=2; let held=[];
+/* Photos needed (owner, 2026-12-02): the photo from a distance only for OUTGOING Bosta shipments (2). Other carriers and
+ * received returns: 1. A rejected return (any carrier): 2, the shipment, then its contents. Return shipments must be
+ * marked Received or Rejected before anything is scanned or saved (the choice stays for the next ones). */
+let held=[];
+function needMin(){ return ret ? (rkind==='rejected'?2:1) : other ? 1 : 2 }
+function setKind(k){ rkind=k; $('kRec').classList.toggle('on',k==='received'); $('kRej').classList.toggle('on',k==='rejected'); $('kinds').classList.remove('need');
+  resetFar(); $('th').innerHTML=''; $('force').classList.add('hide'); noMore();
+  say(k==='rejected'?'Rejected return: scan the label, then photograph the contents.':'Received return: scan the label (one photo is enough).') }
+function kindOk(){ if(!ret||rkind) return true; $('kinds').classList.add('need'); say('Choose first: received return or rejected return.',true); return false }
 function resetFar(){ held=[]; const b=$('farBtn'); if(b) b.classList.add('hide') }
-function askFar(){ $('th').innerHTML=held.map(p=>'<img src="'+p+'">').join(''); $('farBtn').classList.remove('hide'); say('Step 2: step back and take a photo of the whole shipment.') }
+function askFar(){ $('th').innerHTML=held.map(p=>'<img src="'+p+'">').join('');
+  const rej=ret&&rkind==='rejected';
+  $('farBtn').textContent=rej?'📷 Photo of the contents (open the shipment)':'📷 Photo of the whole shipment (from a distance)';
+  $('farBtn').classList.remove('hide');
+  say(rej?'Step 2: open the shipment and take a photo of its contents.':'Step 2: step back and take a photo of the whole shipment.') }
 async function farPhoto(){
   if(busy) return;
   const f=frame();
-  if(f){ try{ await qr.stop(); qr.clear() }catch(e){} const list=held.concat([f]); resetFar(); $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join(''); autoSave(list) }
+  if(f){ try{ await qr.stop(); qr.clear() }catch(e){} const list=held.concat([f]); resetFar(); $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join(''); if(other) saveOther(list); else autoSave(list) }
   else $('snap').click();
 }
 async function morePhoto(){ if(!lastSaved||busy) return; try{ if(qr) await qr.stop() }catch(e){} moreMode=true; $('snap').click() }
 function saveMore(list){
   const s=lastSaved; if(!s) return; busy=true; say('Saving...');
   const ok=r=>{ busy=false; say('Added to the same shipment'+': '+(s.ref||s.tn)); $('note').value='' };
-  if(s.ref) google.script.run.withSuccessHandler(ok).withFailureHandler(fail).saveOther(pin,s.car,s.ref,list,$('note').value,s.ret);
-  else google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[s.ret?'saveReturn':'saveShipment'](pin,s.tn,list,$('note').value,true);
+  if(s.ref) google.script.run.withSuccessHandler(ok).withFailureHandler(fail).saveOther(pin,s.car,s.ref,list,$('note').value,s.ret,s.kind||'',true);
+  else google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[s.ret?'saveReturn':'saveShipment'](pin,s.tn,list,$('note').value,true,s.kind||'');
 }
 function fail(e){say(e.message||String(e),true);busy=false;if(/PIN/.test(e.message||'')){lock();say('');noPass(true,true)}}
 function shrink(file){return new Promise(ok=>{const im=new Image();im.onload=()=>{const s=Math.min(1,1280/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.7))};im.src=URL.createObjectURL(file)})}
 async function addPhotos(fs){
   const list=[];
+  if(!(moreMode&&lastSaved)&&!kindOk()){ $('snap').value=''; return }
   if(moreMode&&lastSaved){ moreMode=false; for(const f of fs) list.push(await shrink(f)); $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join(''); return saveMore(list) }
   for(const f of fs){ list.push(await shrink(f));
     if(!other&&$('tn').value.length<9){ try{ await pfScanner(); const r=new Html5Qrcode('reader'); const t=await r.scanFile(f,false); $('tn').value=t.replace(/\D/g,'').slice(-10); r.clear() }catch(e){} } }
   $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join('');
-  if(other) return saveOther(list);
-  if($('tn').value.length<9) return say('Scan or type the tracking number, then take the photo',true);
+  if(!other&&$('tn').value.length<9) return say('Scan or type the tracking number, then take the photo',true);
+  if(other&&!$('car').value.trim()) return say('Choose the carrier first',true);
   const all=held.concat(list);
-  if(all.length<SHIP_MIN){ held=all; return askFar() }       // the label only: the photo from a distance is still needed
+  if(all.length<needMin()){ held=all; return askFar() }       // one photo so far: the second one (distance / contents) is still needed
+  if(other){ resetFar(); $('th').innerHTML=all.map(p=>'<img src="'+p+'">').join(''); return saveOther(all) }
   resetFar(); $('th').innerHTML=all.map(p=>'<img src="'+p+'">').join(''); autoSave(all);
 }
 function frame(){
@@ -136,6 +155,7 @@ function frame(){
   c.width=v.videoWidth*s;c.height=v.videoHeight*s;c.getContext('2d').drawImage(v,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.7)
 }
 async function scan(target){
+  if(target!=='q'&&!kindOk()) return;
   const el=$(target||'tn'); say('Point the camera at the barcode...'); camMode=!target;
   if(!target) resetFar();
   let cand='', hits=0, done=false;
@@ -151,7 +171,8 @@ async function scan(target){
       if(++hits<3) return;
       done=true; const shot=frame();
       el.value=tn;
-      if(!target&&shot){ held=[shot]; return askFar() }              // camera stays open for the photo from a distance
+      if(!target&&shot&&needMin()>1){ held=[shot]; return askFar() }  // camera stays open for the second photo (distance / contents)
+      if(!target&&shot){ try{await qr.stop();qr.clear()}catch(e){} $('th').innerHTML='<img src="'+shot+'">'; return autoSave([shot]) }   // one photo is enough: the label
       try{await qr.stop();qr.clear()}catch(e){}
       if(target==='q') return find();
       if(target==='ref') return say('Got '+tn+'. Now take the photo.');
@@ -168,17 +189,17 @@ function saveOther(list){
   busy=true; say('Saving...');
   google.script.run.withSuccessHandler(r=>{ busy=false; $('ref').value=''; $('note').value=''; $('th').innerHTML='';
     $('msg').innerHTML=(ret?'Return saved: ':'Saved ')+r.saved+' photo(s) · '+car+'<br><b style="font-size:22px;color:var(--ink)">'+esc(r.ref)+'</b>'; $('msg').className='msg';
-    showMore({ref:r.ref,car:car,ret:ret});
-  }).withFailureHandler(fail).saveOther(pin,car,$('ref').value,list,$('note').value,ret)
+    showMore({ref:r.ref,car:car,ret:ret,kind:ret?rkind:''});
+  }).withFailureHandler(fail).saveOther(pin,car,$('ref').value,list,$('note').value,ret,ret?rkind:'')
 }
 function autoSave(list,force){
-  const tn=$('tn').value.trim(); if(busy||tn.length<9) return;
+  const tn=$('tn').value.trim(); if(busy||tn.length<9||!kindOk()) return;
   busy=true; pending=list; $('force').classList.add('hide'); say('Saving '+tn+'...');
   google.script.run.withSuccessHandler(r=>{ busy=false; lastTn=tn; lastAt=Date.now();
     const n=r.tn||tn;   // the number really used: the last 10 digits, or the last 9 when Bosta knows only those
     if(r.duplicate){ say((ret?'Return '+n+' is already saved (':n+' is already saved (')+r.at+'). Not duplicated.',true); $('force').classList.remove('hide') }
-    else { say((ret?'Return saved: ':'Saved ')+n+(camMode?'. Scan the next one...':'')); showMore({tn:n,ret:ret}); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
-  }).withFailureHandler(fail)[ret?'saveReturn':'saveShipment'](pin,tn,list,$('note').value,!!force)
+    else { say((ret?(rkind==='rejected'?'Rejected return saved: ':'Received return saved: '):'Saved ')+n+(camMode?'. Scan the next one...':'')); showMore({tn:n,ret:ret,kind:ret?rkind:''}); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
+  }).withFailureHandler(fail)[ret?'saveReturn':'saveShipment'](pin,tn,list,$('note').value,!!force,ret?rkind:'')
 }
 function find(){
   const tn=$('q').value.trim(); if(!tn) return; say('Searching...'); $('res').innerHTML='';
@@ -186,7 +207,7 @@ function find(){
     if(!r.photos.length&&!r.state) return say('Nothing saved for '+tn,true);
     const b=r.bulky, h='<div class="card">'+(r.returned?'<span class="rtag">Returned</span>':'')+'<b>'+esc(r.tn)+'</b><div class="msg">'+esc(r.carrier&&r.carrier!=='Bosta'?r.carrier:(r.state||'Not synced with Bosta yet')+(r.size?' · size '+r.size:''))+'</div>'+
       (b?'<div class="tag">'+esc(b.size+' · '+b.status+' · '+(b.final||b.expected)+' EGP')+'</div><pre>'+esc(b.items)+'</pre>':'')+'</div>';
-    $('res').innerHTML=h+r.photos.map(p=>'<div class="ph card"><img src="'+(/^data:image\//.test(p.img)?esc(p.img):'')+'"><div class="msg">'+(p.ret?'<span class="rtag">Return photo</span>':'')+esc(p.time+(p.note?' · '+p.note:''))+'</div></div>').join('')
+    $('res').innerHTML=h+r.photos.map(p=>'<div class="ph card"><img src="'+(/^data:image\//.test(p.img)?esc(p.img):'')+'"><div class="msg">'+(p.ret?(p.rejected?'<span class="rtag rej">Rejected return</span>':'<span class="rtag">Return photo</span>'):'')+esc(p.time+(p.note?' · '+p.note:''))+'</div></div>').join('')
   }).withFailureHandler(fail).getShipment(pin,tn)
 }
 // ---------- Log: the shipments photographed in a period (Shipments: outgoing, Return shipments: returns) ----------
@@ -205,7 +226,7 @@ function drawLog(){
   const r=logData; if(!r) return;
   $('lSum').textContent=r.total+(r.total===1?' shipment':' shipments')+' · '+r.photos+(r.photos===1?' photo':' photos');
   if(!r.items.length){ $('lList').innerHTML='<div class="msg">'+esc(T('No photos in this period.'))+'</div>'; return }
-  $('lList').innerHTML=r.items.map((x,i)=>'<div class="lg" data-i="'+i+'"><div class="h"><b dir="ltr" data-no-i18n>'+esc(x.tn)+'</b><span class="n" data-no-i18n dir="ltr">📷 '+x.count+'</span></div>'+
+  $('lList').innerHTML=r.items.map((x,i)=>'<div class="lg" data-i="'+i+'"><div class="h"><span>'+(x.rejected?'<span class="rtag rej">Rejected return</span>':ONLY_RETURNS?'<span class="rtag">Received return</span>':'')+'<b dir="ltr" data-no-i18n>'+esc(x.tn)+'</b></span><span class="n" data-no-i18n dir="ltr">📷 '+x.count+'</span></div>'+
     '<div class="s"><span dir="ltr" data-no-i18n>'+esc(x.first===x.last?x.first:x.first+' → '+x.last.slice(11))+'</span> · <span data-no-i18n dir="auto">'+esc(x.carrier)+'</span>'+
     (x.notes.length?' · <span data-no-i18n dir="auto">'+esc(x.notes.join(' · '))+'</span>':'')+(x.by.length?' · <span data-no-i18n dir="ltr">'+esc(x.by.join(', '))+'</span>':'')+'</div><div class="ims"></div></div>').join('')
 }

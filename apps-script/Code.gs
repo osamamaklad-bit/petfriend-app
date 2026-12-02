@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-02.1';
+const SERVER_VERSION = '2026-12-02.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3069,17 +3069,25 @@ function findRow_(name, tn) {
 }
 
 /** photos: array of data URLs (jpeg) */
-/* A new Bosta shipment (outgoing or return) needs 2 photos (owner, 2026-11-30): the label (taken when the barcode is
- * read) and the whole shipment from a distance. force (more photos of a shipment already saved) may send one. */
+/* Photos needed to save (owner, 2026-12-02):
+ *  - a new OUTGOING Bosta shipment: 2, the label (taken when the barcode is read) and the whole shipment from a distance;
+ *  - other carriers and RECEIVED returns: 1 is enough;
+ *  - a REJECTED return (any carrier): 2, the shipment and its contents (opened).
+ * force (more photos of a shipment already saved) may send one. */
 const SHIP_MIN_PHOTOS = 2;
-function needShipPhotos_(photos, force) {
+function needShipPhotos_(photos, force, why) {
   if (!photos || !photos.length) throw uerr_('Add at least one photo');
-  if (!force && photos.length < SHIP_MIN_PHOTOS) throw uerr_('Take 2 photos: the label, then the whole shipment from a distance');
+  if (!force && why && photos.length < SHIP_MIN_PHOTOS) throw uerr_(why === 'rejected'
+    ? 'A rejected return needs 2 photos: the shipment, then its contents'
+    : 'Take 2 photos: the label, then the whole shipment from a distance');
 }
+/** Kind of a return shipment: 'rejected' (refused / sent back) or 'received' (the default, also for older app copies). */
+function retKind_(k) { return String(k || '').toLowerCase() === 'rejected' ? 'rejected' : 'received'; }
+const RET_LABEL = { received: ' return', rejected: ' rejected return' };   // added to the carrier in the Shipments sheet
 function saveShipment(pin, tn, photos, note, force) {
   pin_(pin);
   if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
-  needShipPhotos_(photos, force);
+  needShipPhotos_(photos, force, 'far');
   // last 10 digits, or the last 9; block misreads: the number must exist in Bosta (or already be ours)
   const b = bostaTn_(tn, { force: force, known: function (x) { return !!findRow_('Tracking', x); } });
   tn = b.tn;
@@ -3106,12 +3114,14 @@ function saveShipment(pin, tn, photos, note, force) {
   } finally { lock.releaseLock(); }
 }
 
-/** A shipment coming BACK (returned by Bosta or by the customer): photos saved to Shipments with carrier
- *  "Bosta return". Does not touch Tracking (that sheet follows outgoing shipments and their fees). */
-function saveReturn(pin, tn, photos, note, force) {
+/** A shipment coming BACK: photos saved to Shipments with carrier "Bosta return" (received) or "Bosta rejected return"
+ *  (kind 'rejected': 2 photos, the shipment and its contents). Does not touch Tracking (that sheet follows outgoing
+ *  shipments and their fees). */
+function saveReturn(pin, tn, photos, note, force, kind) {
   pin_(pin);
+  kind = retKind_(kind);
   if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
-  needShipPhotos_(photos, force);
+  needShipPhotos_(photos, force, kind === 'rejected' ? 'rejected' : '');
   const b = bostaTn_(tn, { force: force });     // last 10 digits, or the last 9; block misreads
   tn = b.tn;
   if (b.found === false) throw uerr_(tn + ' not found in Bosta. Misread, scan again.');
@@ -3125,18 +3135,19 @@ function saveReturn(pin, tn, photos, note, force) {
     photos.forEach((d, i) => {
       const file = f.createFile(Utilities.newBlob(Utilities.base64Decode(d.split(',')[1]), 'image/jpeg',
         'RETURN_' + tn + '_' + Utilities.formatDate(now, 'Africa/Cairo', 'yyyyMMdd-HHmmss') + '_' + (i + 1) + '.jpg'));
-      s.appendRow([now, "'" + tn, file.getId(), file.getUrl(), sheetText_(note), user, 'Bosta return']);
+      s.appendRow([now, "'" + tn, file.getId(), file.getUrl(), sheetText_(note), user, 'Bosta' + RET_LABEL[kind]]);
     });
-    logActivity_('Shipments', 'return photo', tn, photos.length);
-    return { saved: photos.length, tn: tn };
+    logActivity_('Shipments', 'return photo', tn, photos.length, { kind: kind });
+    return { saved: photos.length, tn: tn, kind: kind };
   } finally { lock.releaseLock(); }
 }
 
 /** Other carriers / no tracking: saved to Shipments only (never to Tracking, so Bosta sync ignores it). */
-function saveOther(pin, carrier, ref, photos, note, isReturn) {
+function saveOther(pin, carrier, ref, photos, note, isReturn, kind, force) {
   pin_(pin); carrier = String(carrier || '').trim() || 'Other';
-  if (isReturn) carrier += ' return';
-  if (!photos || !photos.length) throw uerr_('Add at least one photo');
+  kind = retKind_(kind);
+  if (isReturn) carrier += RET_LABEL[kind];
+  needShipPhotos_(photos, force, isReturn && kind === 'rejected' ? 'rejected' : '');
   const now = new Date();
   ref = String(ref || '').trim().toUpperCase().replace(/\s+/g, '') ||
     'OTH-' + Utilities.formatDate(now, 'Africa/Cairo', 'yyyyMMdd-HHmmss');
@@ -3149,7 +3160,7 @@ function saveOther(pin, carrier, ref, photos, note, isReturn) {
       s.appendRow([now, sheetText_(ref), file.getId(), file.getUrl(), sheetText_(note), user, sheetText_(carrier)]);
     });
     logActivity_('Shipments', isReturn ? 'return photo' : 'photo', ref, photos.length, { carrier: carrier });
-    return { saved: photos.length, ref: ref };
+    return { saved: photos.length, ref: ref, kind: isReturn ? kind : '' };
   } finally { lock.releaseLock(); }
 }
 
@@ -3175,7 +3186,8 @@ function getShipmentLog(pin, period, kind, text) {
     if (q && tn.toUpperCase().indexOf(q) === -1 && note.toUpperCase().replace(/\s+/g, '').indexOf(q) === -1) return;
     const k = tn + '|' + carrier;
     let g = groups[k];
-    if (!g) { g = groups[k] = { tn: tn, carrier: carrier.replace(/\s*return$/i, '') || 'Bosta', first: t, last: t, count: 0, notes: [], by: [], files: [] }; order.push(k); }
+    if (!g) { g = groups[k] = { tn: tn, carrier: carrier.replace(/\s*(rejected\s+)?return$/i, '') || 'Bosta', rejected: /rejected\s+return$/i.test(carrier),
+      first: t, last: t, count: 0, notes: [], by: [], files: [] }; order.push(k); }
     g.count++; if (t < g.first) g.first = t; if (t > g.last) g.last = t;
     if (note && g.notes.indexOf(note) === -1) g.notes.push(note);
     const who = String(r[5] || ''); if (who && who !== 'app' && g.by.indexOf(who) === -1) g.by.push(who);
@@ -3185,7 +3197,7 @@ function getShipmentLog(pin, period, kind, text) {
   const fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd HH:mm'); };
   return { from: from, to: to, total: list.length, photos: list.reduce(function (t, g) { return t + g.count; }, 0),
     items: list.slice(0, 300).map(function (g) {
-      return { tn: g.tn, carrier: g.carrier, first: fmt(g.first), last: fmt(g.last), count: g.count, notes: g.notes.slice(0, 3), by: g.by.slice(0, 2), files: g.files.slice(-12) };
+      return { tn: g.tn, carrier: g.carrier, rejected: g.rejected, first: fmt(g.first), last: fmt(g.last), count: g.count, notes: g.notes.slice(0, 3), by: g.by.slice(0, 2), files: g.files.slice(-12) };
     }) };
 }
 /** Small thumbnails of up to 12 photos of the log (Drive files are private), with their Drive links. */
@@ -3213,12 +3225,12 @@ function getShipment(pin, q) {
   const rows = rows_('Shipments').filter(r => { const s = String(r[1]).toUpperCase(); return s === q || (t10 && s === t10) || (t9 && s === t9); });
   const isRet = r => /return$/i.test(String(r[6] || ''));
   const photos = rows.slice(-8).map(r => ({
-    time: Utilities.formatDate(new Date(r[0]), 'Africa/Cairo', 'dd MMM HH:mm'), note: r[4], url: r[3], ret: isRet(r),
+    time: Utilities.formatDate(new Date(r[0]), 'Africa/Cairo', 'dd MMM HH:mm'), note: r[4], url: r[3], ret: isRet(r), rejected: /rejected\s+return$/i.test(String(r[6] || '')),
     img: (function () { try { return 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(r[2]).getBlob().getBytes()); } catch (e) { return ''; } })()
   })).filter(function (p) { return p.img; });
   const out = rows.filter(r => !isRet(r)), retRows = rows.filter(isRet);
   const carrier = out.length ? String(out[out.length - 1][6] || 'Bosta')
-    : retRows.length ? String(retRows[retRows.length - 1][6]).replace(/\s*return$/i, '') || 'Bosta' : (t10 || t9 ? 'Bosta' : '');
+    : retRows.length ? String(retRows[retRows.length - 1][6]).replace(/\s*(rejected\s+)?return$/i, '') || 'Bosta' : (t10 || t9 ? 'Bosta' : '');
   const t = t10 && carrier === 'Bosta' ? rows_('Tracking').find(r => String(r[0]) === t10) : null;
   const b = t ? rows_('Bulky').find(r => String(r[0]) === t10) : null;
   return { tn: t ? t10 : q, carrier, photos, returned: retRows.length > 0, state: t ? t[3] : '', size: t ? t[4] : '',

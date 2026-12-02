@@ -209,8 +209,8 @@ r = post({ fn: 'getShipment', args: ['2222', '9022895919'] }); check('Shipments 
 // 2 photos for a new shipment: the label and the whole shipment from a distance (owner, 2026-11-30)
 r = post({ fn: 'saveShipment', args: ['2222', '9022895920', ['data:image/jpeg;base64,AA'], '', false] });
 check('Shipments: one photo is refused (label + photo from a distance)', r, /Take 2 photos/.test(r.error) && !sheets.Tracking.rows.some(x => String(x[0]).replace(/^'/, '') === '9022895920'));
-r = post({ fn: 'saveReturn', args: ['2222', '9022895920', ['data:image/jpeg;base64,AA'], '', false] });
-check('Return shipment: one photo is refused too', r, /Take 2 photos/.test(r.error));
+r = post({ fn: 'saveReturn', args: ['2222', '9022895920', ['data:image/jpeg;base64,AA'], '', false, 'rejected'] });
+check('Rejected return: one photo is refused (the shipment + its contents)', r, /rejected return needs 2 photos/.test(r.error) && !sheets.Shipments.rows.some(x => String(x[1]) === '9022895920'));
 r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA'], '', true] });
 check('Shipments: one more photo of a shipment already saved (force) is fine', r, r.result && r.result.saved === 1);
 // the tracking number is sometimes only the LAST 9 digits of the barcode: 4123456789 is not in Bosta, 123456789 is
@@ -579,11 +579,32 @@ r = post({ fn: 'saveReturn', args: ['2222', '1111111111', ['data:image/jpeg;base
 r = post({ fn: 'saveReturn', args: ['9999', '4444444444', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false] }); check('Return shipment: wrong PIN refused', r, /PIN/.test(r.error || ''));
 r = post({ fn: 'saveOther', args: ['2222', 'Aramex', 'AR1', ['data:image/jpeg;base64,AA'], '', true] });
 check('Return shipment: other carrier marked as return', sheets.Shipments.rows.at(-1)[6], r.result && sheets.Shipments.rows.at(-1)[6] === 'Aramex return');
+// received / rejected returns (owner, 2026-12-02): the photo from a distance is only for outgoing Bosta shipments
+r = post({ fn: 'saveReturn', args: ['2222', '5555555555', ['data:image/jpeg;base64,AA'], '', false, 'received'] });
+check('Received return: one photo is enough, saved as "Bosta return"', r.result, r.result && r.result.saved === 1 && r.result.kind === 'received' && sheets.Shipments.rows.at(-1)[6] === 'Bosta return');
+r = post({ fn: 'saveReturn', args: ['2222', '6666666666', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', false, 'rejected'] });
+check('Rejected return: 2 photos saved as "Bosta rejected return"', sheets.Shipments.rows.slice(-2).map(x => x[6]), r.result && r.result.kind === 'rejected' && sheets.Shipments.rows.slice(-2).every(x => x[6] === 'Bosta rejected return'));
+r = post({ fn: 'saveReturn', args: ['2222', '6666666666', ['data:image/jpeg;base64,AA'], '', true, 'rejected'] });
+check('Rejected return: one more photo of it (force) is fine', r.result, r.result && r.result.saved === 1);
+r = post({ fn: 'saveOther', args: ['2222', 'Aramex', 'AR2', ['data:image/jpeg;base64,AA'], '', true, 'rejected'] });
+check('Rejected return, other carrier: one photo refused', r, /rejected return needs 2 photos/.test(r.error || ''));
+r = post({ fn: 'saveOther', args: ['2222', 'Aramex', 'AR2', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], '', true, 'rejected'] });
+check('Rejected return, other carrier: 2 photos saved as "Aramex rejected return"', sheets.Shipments.rows.at(-1)[6], r.result && sheets.Shipments.rows.at(-1)[6] === 'Aramex rejected return');
+r = post({ fn: 'saveOther', args: ['2222', 'Aramex', 'AR2', ['data:image/jpeg;base64,AA'], '', true, 'rejected', true] });
+check('Rejected return, other carrier: another photo (force) is fine', r.result, r.result && r.result.saved === 1);
+r = post({ fn: 'saveOther', args: ['2222', 'J&T', 'JT1', ['data:image/jpeg;base64,AA'], '', false] });
+check('Other carrier outgoing: one photo is enough', r.result, r.result && r.result.saved === 1);
+r = post({ fn: 'getShipmentLog', args: ['2222', 'today', 'ret', '6666666666'] });
+check('Log: a rejected return is flagged, carrier Bosta', r.result && r.result.items, r.result.items.length === 1 && r.result.items[0].rejected === true && r.result.items[0].carrier === 'Bosta' && r.result.items[0].count === 3);
+r = post({ fn: 'getShipmentLog', args: ['2222', 'today', 'out', '6666666666'] });
+check('Log: a rejected return is not an outgoing shipment', r.result.items, r.result.items.length === 0);
+r = post({ fn: 'getShipment', args: ['2222', '6666666666'] });
+check('Search: rejected return photos flagged', r.result, r.result.returned === true && r.result.carrier === 'Bosta' && r.result.photos.every(p => p.ret && p.rejected));
 post({ fn: 'saveShipment', args: ['2222', '4444444444', ['data:image/jpeg;base64,AA'], 'out', true] });
 r = post({ fn: 'getShipment', args: ['2222', '4444444444'] });
 check('Search: return photos flagged, carrier stays Bosta', r.result, r.result.returned === true && r.result.carrier === 'Bosta' && r.result.photos.filter(p => p.ret).length === 3 && r.result.photos.filter(p => !p.ret).length === 1);
 r = post({ action: 'dailySummary', key: 'kkk' });
-check('Today: return photos counted apart (incl. the Returns above, one with 2 photos, + the 9-digit one)', r.returnPhotos, r.ok && r.returnPhotos.count === 7 && r.returnPhotos.qty === 10);
+check('Today: return photos counted apart (incl. the Returns above, received + rejected, + the 9-digit one)', r.returnPhotos, r.ok && r.returnPhotos.count === 12 && r.returnPhotos.qty === 17);
 
 // ---- Fulfill with a Bosta waybill
 r = post({ action: 'checkWaybill', key: 'kkk', code: '2222222222', orderName: '#1007' });
