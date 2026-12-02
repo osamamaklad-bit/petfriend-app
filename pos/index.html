@@ -178,8 +178,14 @@ function onCode(code) {
   if (code === lastScan && now - lastAt < 1500) { lastAt = now; return; }
   lastScan = code; lastAt = now; if (navigator.vibrate) navigator.vibrate(60); return find(code);
 }
+let camStarting = false;
 $('cam').onclick = async () => {
   if (stream || qr) return stopCam();
+  if (camStarting) return;
+  camStarting = true;
+  try { await startCam(); } finally { camStarting = false; }
+};
+async function startCam() {
   try {
     if ('BarcodeDetector' in window) {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
@@ -198,7 +204,11 @@ $('cam').onclick = async () => {
         function (text) { onCode(String(text).trim()); }, function () {});
     } else say('Camera scanning is not available here. Type the code or use a scanner.');
   } catch (e) { stopCam(); say('Camera blocked: ' + (e.message || e)); }
-};
+}
+// On a phone the camera opens by itself when the POS is shown and its pass is set (owner, 2026-12-02)
+function autoCam() { if (pfMobile() && pin && !stream && !qr && !camStarting && !document.hidden) $('cam').onclick(); }
+// A barcode scanner gun works without clicking the search box first (settings.js; owner, 2026-12-02)
+pfOnScan(code => { $('q').value = code; find(code); });
 // ---------- settings (PIN) ----------
 async function openSettings() {
   const v = await pfSettings({ title: 'Settings', fields: [{ key: 'pin', label: 'POS pass', secret: true, numeric: true, value: pin }] });
@@ -206,11 +216,13 @@ async function openSettings() {
   pin = v.pin;
   try { localStorage.setItem('pin', pin); } catch (e) {}
   say(pin ? '' : 'Open Settings and enter the POS pass.');
+  autoCam();
 }
 $('setBtn').onclick = openSettings;
 
 render();
 if (!pin) say('Open Settings and enter the POS pass.');
 // Inside the PetFriend app: stop the camera when the user switches to another tab
-window.addEventListener('message', e => { if (e.origin === location.origin && e.data === 'pf-hide') stopCam(); });
+window.addEventListener('message', e => { if (e.origin === location.origin && e.data === 'pf-hide') stopCam(); if (e.origin === location.origin && e.data === 'pf-show') autoCam(); });
+autoCam();
 </script></body></html>

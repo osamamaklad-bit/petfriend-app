@@ -313,6 +313,37 @@
     }
   };
 
+  /* ---------- barcode scanner gun (USB / Bluetooth) without clicking the box first (owner, 2026-12-02) ----------
+   * A scanner types the code very fast and presses Enter. When no text box has the focus (after a click on a button,
+   * on the page, or on the main page's tab bar: the main page forwards it as {type: 'pf-scan'}), those keys are caught
+   * here and handed to the page: pfOnScan(function (code) { ... }). Typing in a text box works as before (the boxes
+   * read the scanner themselves), and nothing is caught while a window is open. Keys must come less than 80 ms apart,
+   * so a person typing on the page is never taken for a scan. */
+  var scanFn = null;
+  window.pfOnScan = function (fn) { scanFn = fn; };
+  window.pfWedge = function (onCode) {   // also used by the main page
+    var buf = '', last = 0;
+    document.addEventListener('keydown', function (e) {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      var t = e.target;
+      if ((t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) || document.querySelector('dialog[open]')) { buf = ''; return; }
+      var now = Date.now();
+      if (now - last > 80) buf = '';   // a pause: a new code starts
+      last = now;
+      if (e.key === 'Enter') {
+        if (buf.length >= 3) { e.preventDefault(); e.stopPropagation(); var c = buf; buf = ''; onCode(c); }
+        buf = ''; return;
+      }
+      if (e.key && e.key.length === 1) { buf += e.key; if (buf.length > 1) e.preventDefault(); }   // e.g. a space must not press a button
+    }, true);
+  };
+  window.pfWedge(function (c) { if (scanFn) scanFn(c); });
+  window.addEventListener('message', function (e) {
+    if (e.origin === location.origin && e.data && e.data.type === 'pf-scan' && scanFn && !document.querySelector('dialog[open]')) scanFn(String(e.data.code || ''));
+  });
+  /** A phone or tablet (touch screen, no mouse): the camera opens by itself on the scanning pages. */
+  window.pfMobile = function () { try { return matchMedia('(hover: none) and (pointer: coarse)').matches; } catch (e) { return false; } };
+
   window.pfSettings = pfSettings;
   window.pfEmpty = pfEmpty;
   window.pfConfirm = pfConfirm;

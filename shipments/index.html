@@ -80,7 +80,8 @@ const API_URL=window.PF_API_URL;
 function api(fn,args){return fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({fn,args})}).then(r=>r.json()).then(j=>{if(j.error)throw new Error(j.error);return j.result})}
 const google={script:{get run(){let ok=()=>{},bad=()=>{};const o=new Proxy({},{get:(_,k)=>k==='withSuccessHandler'?f=>(ok=f,o):k==='withFailureHandler'?f=>(bad=f,o):(...a)=>{api(k,a).then(ok).catch(bad)}});return o}}};
 // Inside the PetFriend app: stop the camera when the user switches to another tab
-window.addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='pf-hide'&&qr){try{qr.stop().then(()=>qr.clear()).catch(()=>{})}catch(err){}}});
+window.addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='pf-hide'&&qr){try{qr.stop().then(()=>qr.clear()).catch(()=>{})}catch(err){}}
+  if(e.origin===location.origin&&e.data==='pf-show'&&window.autoCam) autoCam()});
 </script>
 <script>
 let pin='', photos=[], qr=null, busy=false, pending=[], lastTn='', lastAt=0, camMode=false, other=false, ret=false, rkind=''; try{pin=localStorage.getItem('pfs_pin')||''}catch(e){}
@@ -90,13 +91,14 @@ function boot(){ noPass(!pin); if(pin) google.script.run.withFailureHandler(fail
 function noPass(on,wrong){ $('noPass').hidden=!on; if(on) pfEmpty($('noPass'),{icon:'🔑',text:wrong?'Wrong Shipments pass. Enter it again.':'Enter the Shipments pass to save shipment photos.',button:'Enter the pass',onClick:settings,kind:wrong?'err':''}) }
 function lock(){pin='';try{localStorage.removeItem('pfs_pin')}catch(e){}}
 async function settings(){ const v=await pfSettings({title:'Settings',fields:[{key:'pin',label:'Shipments pass',hint:'The same pass opens Shipments and Return shipments.',secret:true,numeric:true,value:pin}]}); if(!v) return;
-  pin=v.pin; try{localStorage.setItem('pfs_pin',pin)}catch(e){} say(''); boot() }
+  pin=v.pin; try{localStorage.setItem('pfs_pin',pin)}catch(e){} say(''); boot(); autoCam() }
 // 1 = Save (outgoing), 3 = Returns (same screen, saved as a return), 2 = Search, 4 = Log (photos of a period)
 function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggle('ret',ret); $('retNote').classList.toggle('hide',n!==3); $('kinds').classList.toggle('hide',n!==3);
   $('v1').classList.toggle('hide',n===2||n===4); $('v2').classList.toggle('hide',n!==2); $('v4').classList.toggle('hide',n!==4);
   [1,2,3,4].forEach(i=>$('t'+i).classList.toggle('on',i===n));
   if(n===4) loadLog();
-  $('force').classList.add('hide'); noMore(); $('th').innerHTML=''; lastTn=''; say('') }
+  $('force').classList.add('hide'); noMore(); $('th').innerHTML=''; lastTn=''; say('');
+  if(n===1||n===3) autoCam() }
 /* More photos of the shipment just saved (owner, 2026-11-29): the button adds them to the same number, without the
  * "already saved" warning (that one stays for the same label scanned again later). */
 let lastSaved=null, moreMode=false;
@@ -112,7 +114,7 @@ let held=[];
 function needMin(){ return ret&&rkind==='rejected' ? 3 : 2 }
 function setKind(k){ rkind=k; $('kRec').classList.toggle('on',k==='received'); $('kRej').classList.toggle('on',k==='rejected'); $('kinds').classList.remove('need');
   resetFar(); $('th').innerHTML=''; $('force').classList.add('hide'); noMore();
-  say(k==='rejected'?'Rejected return: scan the label, then photograph the whole shipment and its contents.':'Received return: scan the label, then photograph the whole shipment.') }
+  say(k==='rejected'?'Rejected return: scan the label, then photograph the whole shipment and its contents.':'Received return: scan the label, then photograph the whole shipment.'); autoCam() }
 function kindOk(){ if(!ret||rkind) return true; $('kinds').classList.add('need'); say('Choose first: received return or rejected return.',true); return false }
 function resetFar(){ held=[]; const b=$('farBtn'); if(b) b.classList.add('hide') }
 // the next photo: 2nd = the whole shipment from a distance, 3rd (rejected returns) = the contents
@@ -243,9 +245,35 @@ $('lList').addEventListener('click',e=>{
 });
 document.addEventListener('pf-lang',drawLog);
 
+/* Phones: the scanner camera opens by itself on Save / Save return (owner, 2026-12-02): when the page is shown, the
+ * pass is set and (Return shipments) Received / Rejected has been chosen. Not while photos of a shipment are being
+ * taken, and not in "Other carrier" (no label to scan). */
+let camStarting=false;
+function camRunning(){ try{ return !!qr&&qr.getState()===2 }catch(e){ return false } }   // 2 = scanning
+function autoCam(){
+  if(!pfMobile()||!pin||document.hidden||busy||other||camStarting||camRunning()) return;
+  if($('v1').classList.contains('hide')||held.length||(ret&&!rkind)) return;
+  camStarting=true; Promise.resolve(scan()).finally(()=>{ camStarting=false });
+}
+window.autoCam=autoCam;
+/* A barcode scanner gun works without clicking a box first (settings.js; owner, 2026-12-02): the code goes to the
+ * box of the open screen (Save: the tracking number, or the reference for another carrier; Search; Log). */
+pfOnScan(code=>{
+  code=String(code).trim(); if(!code) return;
+  if(!$('v2').classList.contains('hide')){ $('q').value=code.toUpperCase().replace(/\s+/g,''); return find() }
+  if(!$('v4').classList.contains('hide')){ $('lq').value=code.toUpperCase().replace(/\s+/g,''); return loadLog() }
+  if(!kindOk()) return;
+  if(other){ $('ref').value=code.toUpperCase().replace(/\s+/g,''); return say('Got '+$('ref').value+'. Now take the photo.') }
+  const d=code.replace(/\D/g,'');
+  if(d.length<9) return say('Need at least 9 digits of the barcode',true);
+  noMore(); $('tn').value=d.slice(-10); $('th').innerHTML='';
+  say('Got '+$('tn').value+'. Now take the photos: the label, then the whole shipment from a distance.');
+});
+
 // The main page has two tabs on this page: Shipments (outgoing: Save + Search) and Return shipments
 // (shipments/index.html?only=returns: Return + Search). Each keeps to its own kind.
 const ONLY_RETURNS=/[?&]only=returns\b/.test(location.search);
 if(ONLY_RETURNS){ $('t1').classList.add('hide'); $('t3').classList.remove('hide'); $('pageTitle').textContent='Return shipments'; document.title='Pet Friend Return Shipments'; tab(3) }
 boot();
+autoCam();
 </script></body></html>

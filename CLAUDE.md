@@ -57,6 +57,16 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   saved copy (`vendor/` and `fonts/` from the phone only, never re-checked: they never change within a release) at once and refreshed in the background; a release (new `CACHE`) saves the whole new version, takes over,
   and the main page shows "A new version of the app is ready. Tap to update." (`#pfNew`, index.html; the SW is checked
   again whenever the app comes back to the foreground). Without a `CACHE` bump phones only get changed files a open later.
+- Barcode scanner gun (owner, 2026-12-02): it works without clicking the box first. `pfWedge` / `pfOnScan(fn)`
+  (settings.js) catch fast keys (< 80 ms apart, 3+ characters, ended by Enter) typed while NO text box has the focus and
+  no window is open, and hand the code to the page (Orders / Check / Purchase orders: the order box; POS: search;
+  Shipments: the tracking number (Save), the reference (Other carrier), Search or Log). The main page catches the same
+  when its tab bar has the focus and forwards `{type: 'pf-scan', code}` to the open page; on a computer it also gives
+  the focus to the page it shows. Typing in a box works as before.
+- Camera by default on phones (owner, 2026-12-02; `pfMobile()` = touch screen without hover): POS, Check (also Check
+  mode in Orders), Shipments (Save) and Return shipments (once Received / Rejected is chosen) open the scanner camera by
+  themselves when shown (load, `pf-show`, pass just entered), never while photos of a shipment are being taken or in
+  Other carrier. Fulfill, Returns and Purchase orders do not. `pf-hide` still turns it off.
 - Speed (owner, 2026-11-30): the camera library (`vendor/html5-qrcode`) is NOT in the pages' `<script>` tags: `await
   pfScanner()` (settings.js) loads it on the first camera use (Orders, POS, Shipments). Lists (open orders, purchase
   orders, pick lists, tasks, customer service) show the last copy saved on the phone at once (`pfCache`, settings.js,

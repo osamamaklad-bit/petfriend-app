@@ -892,6 +892,7 @@
     // Shipments
     [/^(.+) just handled\. Move to the next label\.$/, 'تم التعامل مع $1 للتو. انتقل إلى الملصق التالي.'],
     [/^Got (.+)\. Now take the photo\.$/, 'تمت قراءة $1. الآن التقط الصورة.'],
+    [/^Got (.+)\. Now take the photos: the label, then the whole shipment from a distance\.$/, 'تمت قراءة $1. الآن التقط الصور: الملصق، ثم الشحنة كاملة من بعيد.'],
     [/^Saved (\d+) photo\(s\) · (.+)$/, 'تم حفظ $1 صورة · $2'],
     [/^(.+) is already saved \((.*)\)\. Not duplicated\.$/, '$1 محفوظ بالفعل ($2). لم يتم التكرار.'],
     [/^Saved (.+)\. Scan the next one\.\.\.$/, 'تم حفظ $1. امسح التالي...'],

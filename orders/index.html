@@ -1371,7 +1371,7 @@
   });
   // back on this page (another tab, or the app reopened): check the open order again
   async function syncQuiet() { if (state.busy || !state.order) return; state.busy = true; try { await syncOrder('auto'); } finally { state.busy = false; } }
-  window.addEventListener('message', function (e) { if (e.origin === location.origin && e.data === 'pf-show') syncQuiet(); });
+  window.addEventListener('message', function (e) { if (e.origin === location.origin && e.data === 'pf-show') { syncQuiet(); autoCam(); } });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) syncQuiet(); });
 
   async function submitFulfill() {
@@ -1436,7 +1436,7 @@
   }
   $('modes').addEventListener('click', function (e) {
     const b = e.target.closest('button[data-m]');
-    if (b) setMode(b.dataset.m);
+    if (b) Promise.resolve(setMode(b.dataset.m)).then(autoCam);   // Check chosen in the Orders tab: camera on a phone
   });
   // The box loads an order when none is open; once one is open it counts items by barcode or SKU,
   // so a USB / Bluetooth barcode scanner (which types the code and presses Enter) works too.
@@ -1448,6 +1448,15 @@
     else loadOrder(v);
   }
   $('loadBtn').addEventListener('click', submitBox);
+  // a barcode scanner gun works without clicking the box first (settings.js catches it; owner, 2026-12-02)
+  pfOnScan(function (code) { $('orderInput').value = code; submitBox(); });
+  // Check on a phone: the camera opens by itself (owner, 2026-12-02), when the tab is shown and the pass is set
+  let autoCamBusy = false;
+  function autoCam() {
+    if (!pfMobile() || !isChk() || !ready() || state.camOn || autoCamBusy || document.hidden) return;
+    autoCamBusy = true;
+    toggleCamera().finally(function () { autoCamBusy = false; });
+  }
   $('orderInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitBox(); });
   $('camBtn').addEventListener('click', toggleCamera);
 
@@ -1462,7 +1471,7 @@
     if (!v) return;
     Object.keys(v).forEach(function (k) { store.set(k, v[k]); });
     if (!ready()) { say(isRet() || isChk() || !API_URL ? (API_URL ? 'Open Settings and enter the Orders pass.' : 'Open Settings and enter the API URL and Orders pass.') : '', 'warn'); emptyList(); }
-    else { say(idleMsg()); if (!state.order && !isRet()) loadList(); }
+    else { say(idleMsg()); if (!state.order && !isRet()) loadList(); autoCam(); }
   }
   $('settingsBtn').addEventListener('click', openSettings);
 
@@ -1486,6 +1495,7 @@
   if (!ready()) { say(isRet() || isChk() || !API_URL ? (API_URL ? 'Open Settings and enter the Orders pass.' : 'Open Settings and enter the API URL and Orders pass.') : '', 'warn'); emptyList(); }
   else if (isRet() || isChk()) say(idleMsg());
   else loadList();
+  autoCam();
 })();
 </script>
 </body>
