@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-02.2';
+const SERVER_VERSION = '2026-12-02.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3069,17 +3069,17 @@ function findRow_(name, tn) {
 }
 
 /** photos: array of data URLs (jpeg) */
-/* Photos needed to save (owner, 2026-12-02):
- *  - a new OUTGOING Bosta shipment: 2, the label (taken when the barcode is read) and the whole shipment from a distance;
- *  - other carriers and RECEIVED returns: 1 is enough;
- *  - a REJECTED return (any carrier): 2, the shipment and its contents (opened).
+/* Photos needed to save a new shipment (owner, 2026-12-02), every carrier, outgoing and returns:
+ *  - 2: the label (taken when the barcode is read) and the whole shipment from a distance;
+ *  - a REJECTED return: 3, the label, the whole shipment from a distance, then its contents (opened).
  * force (more photos of a shipment already saved) may send one. */
-const SHIP_MIN_PHOTOS = 2;
+const SHIP_MIN_PHOTOS = 2, REJECTED_MIN_PHOTOS = 3;
 function needShipPhotos_(photos, force, why) {
   if (!photos || !photos.length) throw uerr_('Add at least one photo');
-  if (!force && why && photos.length < SHIP_MIN_PHOTOS) throw uerr_(why === 'rejected'
-    ? 'A rejected return needs 2 photos: the shipment, then its contents'
-    : 'Take 2 photos: the label, then the whole shipment from a distance');
+  if (force) return;
+  if (why === 'rejected' && photos.length < REJECTED_MIN_PHOTOS)
+    throw uerr_('A rejected return needs 3 photos: the label, the whole shipment from a distance, then its contents');
+  if (photos.length < SHIP_MIN_PHOTOS) throw uerr_('Take 2 photos: the label, then the whole shipment from a distance');
 }
 /** Kind of a return shipment: 'rejected' (refused / sent back) or 'received' (the default, also for older app copies). */
 function retKind_(k) { return String(k || '').toLowerCase() === 'rejected' ? 'rejected' : 'received'; }
@@ -3121,7 +3121,7 @@ function saveReturn(pin, tn, photos, note, force, kind) {
   pin_(pin);
   kind = retKind_(kind);
   if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
-  needShipPhotos_(photos, force, kind === 'rejected' ? 'rejected' : '');
+  needShipPhotos_(photos, force, kind === 'rejected' ? 'rejected' : 'far');
   const b = bostaTn_(tn, { force: force });     // last 10 digits, or the last 9; block misreads
   tn = b.tn;
   if (b.found === false) throw uerr_(tn + ' not found in Bosta. Misread, scan again.');
@@ -3147,7 +3147,7 @@ function saveOther(pin, carrier, ref, photos, note, isReturn, kind, force) {
   pin_(pin); carrier = String(carrier || '').trim() || 'Other';
   kind = retKind_(kind);
   if (isReturn) carrier += RET_LABEL[kind];
-  needShipPhotos_(photos, force, isReturn && kind === 'rejected' ? 'rejected' : '');
+  needShipPhotos_(photos, force, isReturn && kind === 'rejected' ? 'rejected' : 'far');
   const now = new Date();
   ref = String(ref || '').trim().toUpperCase().replace(/\s+/g, '') ||
     'OTH-' + Utilities.formatDate(now, 'Africa/Cairo', 'yyyyMMdd-HHmmss');

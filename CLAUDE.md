@@ -217,7 +217,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   new number is typed or Other carrier is switched. Orders page (Fulfill, Returns, Save tracking): the photo step holds up
   to 5 photos (`state.photo` is a list; "＋ Photo", ✕ clears); the server takes `photo` as one data URL or a list of up
   to `ORDER_PHOTOS_MAX` (5) (`orderPhotos_`), one `Shipments` row each, `Tracking` counts them all.
-- Two photos per new OUTGOING Bosta shipment (owner, 2026-11-30; returns changed 2026-12-02, see below): the label (the camera frame
+- Two photos per new Bosta shipment (owner, 2026-11-30; since 2026-12-02 every carrier and returns, see below): the label (the camera frame
   when the barcode is read) and the whole shipment FROM A DISTANCE. After the scan the scanner camera stays open and a big
   "📷 Photo of the whole shipment (from a distance)" button (`#farBtn`, `farPhoto`) takes the second photo from it (or
   opens the phone camera); a typed number + one photo also asks for it (`held`, `askFar`). The server refuses fewer than
@@ -225,15 +225,15 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   Other carriers (`saveOther`) are unchanged.
 - Return shipments (own tab): `saveReturn` saves photos with carrier `Bosta return` (other carriers: `<carrier> return`),
   never touches `Tracking`; logged as `return photo`.
-- Received / rejected returns (owner, 2026-12-02): the photo from a distance is required ONLY for outgoing Bosta
-  shipments (`saveShipment`). Return shipments has two big buttons, "✅ Received return" / "⛔ Rejected return"; nothing
-  is scanned or saved until one is chosen (`kindOk`, the choice stays for the next returns, not saved on the phone).
-  Received: one photo is enough (the camera frame of the label is saved at once). Rejected (any carrier): 2 photos, the
-  shipment, then its CONTENTS ("📷 Photo of the contents", same `#farBtn`), refused by the server otherwise
-  (`needShipPhotos_(…, 'rejected')`). `saveReturn(pin, tn, photos, note, force, kind)` / `saveOther(…, isReturn, kind,
-  force)`; carrier `Bosta return` / `Bosta rejected return` (`RET_LABEL`; still ends in "return", so older code keeps
-  treating it as a return); no kind = received (older app copies). Log and Search tag them "Rejected return" (red) /
-  "Received return".
+- Photos of a new shipment (owner, 2026-12-02), Shipments and Return shipments, EVERY carrier: the label (the camera
+  frame when the barcode / reference is read) + the whole shipment FROM A DISTANCE (`SHIP_MIN_PHOTOS` 2; "📷 Photo of the
+  whole shipment", `#farBtn`). Return shipments has two big buttons, "✅ Received return" / "⛔ Rejected return"; nothing is
+  scanned or saved until one is chosen (`kindOk`; the choice stays for the next returns, not saved on the phone). A
+  rejected return also needs its CONTENTS (3 photos, `REJECTED_MIN_PHOTOS`; step 3 "📷 Photo of the contents"). The
+  server refuses fewer (`needShipPhotos_(photos, force, 'far' | 'rejected')`) unless `force` (more photos of a shipment
+  already saved). `saveReturn(pin, tn, photos, note, force, kind)` / `saveOther(…, isReturn, kind, force)`; carrier
+  `Bosta return` / `Bosta rejected return` (`RET_LABEL`; still ends in "return", so older code keeps treating it as a
+  return); no kind = received. Log and Search tag them "Rejected return" (red) / "Received return".
 - Photo log ("Log" in Shipments and Return shipments): `getShipmentLog(pin, period, kind, text)` reads the `Shipments`
   sheet: one entry per tracking number in the period (today / yesterday / 7 / 30 days; outgoing or returns), newest
   first, with first / last photo time (Cairo), carrier, notes ("Order #…"), photo count; search by number or note.
