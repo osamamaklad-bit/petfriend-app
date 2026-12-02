@@ -216,6 +216,13 @@
   body.rcv #fulfillBtn { background: var(--rcv); color: var(--on); }
   body.rcv #fulfillBtn:disabled { background: var(--muted); }
   body.rcv #notifyLbl, body.rcv #chips button[data-f] { display: none; }
+  .rcvdone { background: var(--ok-bg); border: 2px solid var(--ok); color: var(--ink); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; }
+  .rcvdone .hd { display: flex; align-items: center; gap: 8px; color: var(--ok); }
+  .rcvdone .hd strong { flex: 1; }
+  .rcvdone .hd button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 18px; cursor: pointer; padding: 2px 6px; }
+  .rcvdone .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 6px; font-size: 16px; align-items: baseline; }
+  .rcvdone .kv b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .rcvdone .note { margin-top: 6px; font-size: 13px; color: var(--muted); }
   /* Check a product */
   :root { --chk: #4338ca; }
   @media (prefers-color-scheme: dark) { :root { --chk: #a5b4fc; } }
@@ -284,6 +291,12 @@
 
   <div id="camwrap"><div id="reader"></div><div id="camMsg" hidden></div></div>
   <div id="banner">Pick an order, scan its barcode, or type the number.</div>
+
+  <div id="rcvDone" class="rcvdone" hidden>
+    <div class="hd"><strong>Received from <span id="rcvDoneName" dir="ltr" data-no-i18n></span></strong><button id="rcvDoneX" type="button" aria-label="Close">✕</button></div>
+    <div class="kv" id="rcvDoneRows"></div>
+    <div class="note" id="rcvDoneNote" hidden></div>
+  </div>
 
   <div id="openOrders">
     <div class="ordertitle"><strong id="listTitle">Open orders</strong><span id="ordersCount"></span><span id="syncNote" class="sync" hidden></span></div>
@@ -432,7 +445,8 @@
         feedback('bad');
         return;
       }
-      state.order = data.order; state.tracking = null; state.photo = null; state.pendingRef = '';
+      state.order = data.order; state.tracking = null; state.photo = null; state.pendingRef = ''; state.newCode = '';
+      $('rcvDone').hidden = true;
       if (data.done) { state.order.done = true; state.order.status = data.status; state.order.existing = data.tracking || []; }
       state.items = data.items.map((i) => Object.assign({ got: 0, rej: 0, can: 0, verified: false }, i)); // verified = its code was scanned; rej / can = rejected / cancelled (Receive)
       state.requestId = newRequestId(); // same id if Receive is tapped twice, so stock is never added twice
@@ -657,8 +671,10 @@
       // show what was read AND what Shopify has for this order, so a mismatch is easy to see
       const expected = state.items.filter((i) => (codesOf(i).length || i.sku) && !i.verified).map((i) => codesOf(i).concat(i.sku ? [i.sku] : []).join(' / '))
         .filter((b, k, a) => a.indexOf(b) === k);
+      if (isRcv()) state.newCode = code;   // maybe a new barcode of an item: "＋ Barcode" on that item offers it
       say((isRcv() ? 'Not on this purchase order: ' : isRet() ? 'Not returnable on this order: ' : 'Not in this order: ') + code +
-        (expected.length ? '\nShopify barcode / SKU: ' + expected.slice(0, 4).join(', ') + (expected.length > 4 ? ' (+' + (expected.length - 4) + ')' : '') : ''), 'bad');
+        (expected.length ? '\nShopify barcode / SKU: ' + expected.slice(0, 4).join(', ') + (expected.length > 4 ? ' (+' + (expected.length - 4) + ')' : '') : '') +
+        (isRcv() ? '\n' + T('A new barcode of an item? Tap ＋ Barcode on that item to save it.') : ''), 'bad');
       feedback('bad'); return;
     }
     // The same product can be on more than one line (e.g. shipped in two parcels): fill the first line with room left
@@ -860,6 +876,9 @@
         const e = document.createElement('button');
         e.className = 'edit'; e.dataset.edit = idx; e.textContent = 'Edit bin / expiry';
         binBox.appendChild(e);
+        const nb = document.createElement('button');   // a new barcode for this item (owner, 2026-12-02)
+        nb.className = 'edit'; nb.dataset.bc = idx; nb.textContent = '＋ Barcode';
+        binBox.appendChild(nb);
       }
       if (!binBox.childNodes.length) binBox.remove();
       list.appendChild(el);
@@ -1011,9 +1030,41 @@
     } finally { state.busy = false; }
   }
 
+  // ---------- a new barcode for an item of the purchase order (Receive only; owner, 2026-12-02) ----------
+  // The product arrived with a barcode the store does not know: it is ADDED to the item's barcodes in Shopify (the ones
+  // it has stay), then the item is received by scanning it. The server refuses a code any product already uses.
+  async function addBarcode(idx) {
+    const it = state.items[idx];
+    if (!it || state.busy || !isRcv() || !state.order) return;
+    const v = await pfSettings({ title: it.title, fields: [{ key: 'code', label: 'New barcode', value: state.newCode || '',
+      hint: 'Scan it with the barcode scanner or type it. It is added to the barcodes the item already has. A barcode another product uses is not accepted.' }] });
+    const code = v && String(v.code || '').trim();
+    if (!code) return;
+    // already one of this purchase order's codes: say so at once (the server checks the whole store)
+    const mine = state.items.filter((i) => codesOf(i).some((b) => sameCode(code, b)) || (i.sku && sameCode(code, i.sku)))[0];
+    if (mine) {
+      say(mine === it || mine.variantId === it.variantId ? T('This barcode is already on') + ' ' + it.title + '. ' + T('Scan it to receive.')
+        : T('Barcode') + ' ' + code + ' ' + T('is already used by') + ' ' + mine.title + '. ' + T('Not saved: a barcode can belong to one product only.'), 'bad');
+      feedback('bad'); return;
+    }
+    state.busy = true;
+    say('Saving barcode ' + code + '...');
+    try {
+      const r = await api({ action: 'addPOBarcode', po: state.order.name, variantId: it.variantId, code: code });
+      state.items.forEach(function (x) { if (x.variantId === it.variantId) { x.barcodes = r.barcodes; x.barcode = r.barcode || x.barcode; } });
+      if (state.newCode && sameCode(state.newCode, code)) state.newCode = '';
+      state.lastCode = '';   // the camera may read the same code right away: count it
+      render();
+      say(T('Barcode saved for') + ' ' + it.title + ': ' + code + '\n' + T('Scan it now to receive the item.'), 'ok'); feedback('ok');
+    } catch (e) { say(e.message, 'bad'); feedback('bad'); }
+    finally { state.busy = false; }
+  }
+
   $('list').addEventListener('click', function (e) {
     const ed = e.target.closest('button[data-edit]');
     if (ed) { editMeta(+ed.dataset.edit); return; }
+    const bc = e.target.closest('button[data-bc]');
+    if (bc) { addBarcode(+bc.dataset.bc); return; }
     const b = e.target.closest('button[data-i]');
     if (!b) return;
     const it = state.items[+b.dataset.i], d = +b.dataset.d, k = b.dataset.k;
@@ -1142,8 +1193,8 @@
   });
 
   // Labels: "Save PDF to Drive" uploads the PDF to the Google Drive folder "PetFriend Labels" (to print from the computer)
-  async function openLabels(items, name, where, fixedCopies) {
-    const r = await pfLabels.open(items, { name: name, fixedCopies: fixedCopies, save: function (pdf, fileName, count) {
+  async function openLabels(items, name, where, fixedCopies, pick) {
+    const r = await pfLabels.open(items, { name: name, fixedCopies: fixedCopies, pick: !!pick, save: function (pdf, fileName, count) {
       return api({ action: 'saveLabels', pdf: pdf, name: fileName, count: count, where: where });
     } });
     if (r && r.url) {
@@ -1154,11 +1205,12 @@
     }
   }
 
-  // ---------- barcode labels (Receive): one per unit received, else per unit expected ----------
+  // ---------- barcode labels (Receive) ----------
+  // Only the items ticked in the window are printed / sent to Drive, with the number of labels typed for each
+  // (owner, 2026-12-02). Each starts at its purchase order quantity (several lines of the same variant added up);
+  // an item without a barcode or both bins cannot be ticked (labels.js says what is missing).
   $('labelsBtn').addEventListener('click', function () {
     if (!state.order) return;
-    // one label per unit in the purchase order: exactly the PO quantity of each product variant (several lines of
-    // the same variant are added up); every item must have a barcode and both bins (labels.js lists what is missing)
     const byVariant = {}, items = [];
     state.items.forEach(function (it) {
       const k = it.variantId || it.inventoryItemId || it.sku || it.title;
@@ -1166,7 +1218,7 @@
         binProduct: it.binProduct || '', expiry: it.expProduct || '', copies: 0 }; items.push(byVariant[k]); }
       byVariant[k].copies += Math.max(0, Number(it.need) || 0);
     });
-    openLabels(items, state.order.name, 'receive', 'Labels = the quantity of each product in the purchase order.');
+    openLabels(items, state.order.name, 'receive', '', true);
   });
 
   // ---------- fulfill ----------
@@ -1216,11 +1268,38 @@
       state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
       say('Received ' + data.received + (data.received === 1 ? ' item' : ' items') + ' from ' + name + ' into stock.' +
         (data.extra ? '\n' + data.extra + ' extra' : '') + (data.rejected ? '\n' + data.rejected + ' rejected.' : '') + (data.canceled ? '\n' + data.canceled + ' cancelled.' : ''), 'ok');
+      showReceived(name, data);
       loadList();
     } catch (e) {
       say(e.message, 'bad'); feedback('bad'); $('fulfillBtn').disabled = false;
     } finally { state.busy = false; }
   }
+
+  // After each receive (owner, 2026-12-02): what came into stock from the purchase order this time, only the received
+  // units (accepted + extra; rejected / cancelled not counted): number of items and their total weight from Shopify.
+  function fmtKg(kg) {
+    if (kg < 1) return Math.round(kg * 1000) + ' g';
+    return (Math.round(kg * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' kg';
+  }
+  function showReceived(name, d) {
+    const box = $('rcvDone'), rows = $('rcvDoneRows');
+    $('rcvDoneName').textContent = name;
+    rows.innerHTML = '';
+    const row = function (label, value, cls) {
+      const k = document.createElement('span'); k.textContent = label;
+      const v = document.createElement('b'); v.textContent = value; v.dir = 'ltr'; v.setAttribute('data-no-i18n', ''); if (cls) v.className = cls;
+      rows.appendChild(k); rows.appendChild(v);
+    };
+    row('Items received:', String(d.received || 0));
+    if (d.products) row('Products:', String(d.products));
+    row('Total weight:', d.weightKg == null ? '–' : fmtKg(d.weightKg));
+    const note = $('rcvDoneNote');
+    note.textContent = d.weightKg == null ? 'The weights could not be read from Shopify.'
+      : d.noWeight ? d.noWeight + (d.noWeight === 1 ? ' item has no weight in Shopify (not counted in the weight).' : ' items have no weight in Shopify (not counted in the weight).') : '';
+    note.hidden = !note.textContent;
+    box.hidden = false;
+  }
+  $('rcvDoneX').addEventListener('click', function () { $('rcvDone').hidden = true; });
 
   async function submitReturn() {
     if (state.busy) return;

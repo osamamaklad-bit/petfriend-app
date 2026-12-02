@@ -33,8 +33,8 @@ function shopifyAnswer(url, body, headers) {
     ? { id: 'PO1', name: 'PO-1003', origin: { supplierName: 'Royal Canin' }, destination: { name: 'Main store', location: { id: 'LOC1' } }, transfers: { nodes: [{ id: 'T1', status: 'IN_PROGRESS', shipments: { nodes: [{ id: 'S1', status: (ctx.__s1draft ? 'DRAFT' : 'IN_TRANSIT') }, { id: 'S0', status: 'RECEIVED' }] } }] } }
     : { id: 'PO5', name: 'PO-1005', origin: { supplierName: 'Whiskas' }, destination: { name: 'Main store' }, transfers: { nodes: [{ id: 'T5', status: 'READY_TO_SHIP', shipments: { nodes: [] } }] } } } };
   if (/inventoryShipment\(id/.test(q)) return { data: { inventoryShipment: { lineItems: { nodes: [
-    { id: 'SL1', unreceivedQuantity: 4, inventoryItem: { id: 'I1', sku: 'RC2', variants: { nodes: [{ displayName: 'Royal Canin Kitten 2kg', barcode: '111', sku: 'RC2', vBin: { value: 'A-12' }, media: { nodes: [] }, product: { pBin: { value: 'A-10' }, featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/p.jpg' } } } } }] } } },
-    { id: 'SL2', unreceivedQuantity: 2, inventoryItem: { id: 'I2', sku: 'RC4', variants: { nodes: [{ displayName: 'Royal Canin Adult 4kg', barcode: '222', sku: 'RC4', vBin: null, product: { pBin: { value: '["B-3","B-4"]' } } }] } } },
+    { id: 'SL1', unreceivedQuantity: 4, inventoryItem: { id: 'I1', sku: 'RC2', measurement: { weight: { unit: 'GRAMS', value: 2000 } }, variants: { nodes: [{ id: 'VR1', displayName: 'Royal Canin Kitten 2kg', barcode: '111', sku: 'RC2', vBin: { value: 'A-12' }, media: { nodes: [] }, product: { pBin: { value: 'A-10' }, featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/p.jpg' } } } } }] } } },
+    { id: 'SL2', unreceivedQuantity: 2, inventoryItem: { id: 'I2', sku: 'RC4', variants: { nodes: [{ id: 'VR2', displayName: 'Royal Canin Adult 4kg', barcode: '222', sku: 'RC4', vBin: null, product: { pBin: { value: '["B-3","B-4"]' } } }] } } },
     { id: 'SL3', unreceivedQuantity: 0, inventoryItem: { id: 'I3', sku: 'X', variants: { nodes: [] } } } ] } } } };
   if (/inventoryTransfer\(id/.test(q)) return { data: { inventoryTransfer: { lineItems: { nodes: [
     { shippableQuantity: 5, inventoryItem: { id: 'I9', sku: 'WK1', variants: { nodes: [{ displayName: 'Whiskas Tuna', barcode: '999', sku: 'WK1' }] } } } ] } } } };
@@ -50,6 +50,8 @@ function shopifyAnswer(url, body, headers) {
     return { data: { fulfillmentTrackingInfoUpdate: { fulfillment: { id: body.variables.id }, userErrors: [] } } }; }
   if (/nodes\(ids: \$ids\) \{ \.\.\. on ProductVariant \{ id barcode barcodes/.test(q)) {
     if (ctx.__bcFail) return { errors: [{ message: 'boom' }] };
+    if (body.variables.ids.some(id => /^VR/.test(id))) return { data: { nodes: body.variables.ids.map(id => ({ id, barcode: id === 'VR1' ? '111' : '222',
+      barcodes: { nodes: id === 'VR1' ? [{ value: '111' }].concat((ctx.__vr1Extra || []).map(value => ({ value }))) : [{ value: '222' }] } })) } };
     return { data: { nodes: body.variables.ids.map(id => ({ id, barcode: id === 'VL3' ? '3' : 'x', barcodes: { nodes: id === 'VL3' ? [{ value: '3' }, { value: '6221234567890' }, { value: '3' }] : [] } })) } }; }
   if (/fulfillmentOrders\(first: 10\)/.test(q)) {
     const li = (id, title, bc, vb, pb) => ({ node: { id, remainingQuantity: 1, lineItem: { title, variantTitle: null, sku: id, image: null,
@@ -64,6 +66,16 @@ function shopifyAnswer(url, body, headers) {
     if (S && S.__fail) return { errors: [{ message: 'Throttled' }] };
     return { data: { nodes: body.variables.ids.map((id, i) => S ? (S[id] ? { id, name: '#' + id, cancelledAt: S[id] === 'CANCELLED' ? '2026-11-29' : null, displayFulfillmentStatus: S[id] === 'CANCELLED' ? 'UNFULFILLED' : S[id] } : null)
       : ({ id, name: '#100' + (i + 1), cancelledAt: null, displayFulfillmentStatus: i === 0 ? 'FULFILLED' : 'UNFULFILLED' })) } }; }
+  if (/\.\.\. on InventoryItem \{ id measurement/.test(q)) { if (ctx.__wFail) return { errors: [{ message: 'boom' }] };
+    return { data: { nodes: body.variables.ids.map(id => ({ id, measurement: { weight: id === 'I1' ? { unit: 'GRAMS', value: 2000 } : id === 'I9' ? { unit: 'POUNDS', value: 1 } : null } })) } }; }
+  if (/productVariants\(first: 20, query: \$q\)/.test(q)) { ctx.__bcSearch = body.variables.q;
+    return { data: { productVariants: { nodes: /"6221111111111"|"ALT-9"/i.test(body.variables.q) ? [{ id: 'VX', displayName: 'Other food 1kg', sku: 'ALT-9', barcode: '6221111111111', barcodes: { nodes: [{ value: '6221111111111' }] } }] : [] } } }; }
+  if (/productVariant\(id: \$id\) \{ id barcode barcodes/.test(q)) return { data: { productVariant: { id: body.variables.id, barcode: '111',
+    barcodes: { nodes: [{ value: '111', type: 'EAN_8' }].concat((ctx.__vr1Extra || []).map(value => ({ value, type: null }))) }, product: { id: 'PR1' } } } };
+  if (/productVariantsBulkUpdate/.test(q)) { ctx.__bulk = body.variables; const v = body.variables.v[0];
+    if (ctx.__bulkErr) return { data: { productVariantsBulkUpdate: { productVariants: null, userErrors: [{ field: ['barcodes'], message: 'Barcode is invalid' }] } } };
+    ctx.__vr1Extra = v.barcodes.slice(1).map(b => b.value);
+    return { data: { productVariantsBulkUpdate: { productVariants: [{ id: v.id, barcode: v.barcodes[0].value, barcodes: { nodes: v.barcodes.map(b => ({ value: b.value })) } }], userErrors: [] } } }; }
   if (/inventoryShipmentMarkInTransit/.test(q)) { ctx.__marked = (ctx.__marked || []).concat([body.variables.id]); return { data: { inventoryShipmentMarkInTransit: { inventoryShipment: { id: body.variables.id, status: 'IN_TRANSIT' }, userErrors: [] } } }; }
   if (/draftOrderCreate/.test(q)) { ctx.__posOrders = (ctx.__posOrders || 0) + 1; return { data: { draftOrderCreate: { draftOrder: { id: 'D' + ctx.__posOrders }, userErrors: [] } } }; }
   if (/draftOrderComplete/.test(q)) return { data: { draftOrderComplete: { draftOrder: { order: { id: 'O', name: '#P' + ctx.__posOrders, totalPriceSet: { shopMoney: { amount: '100.0' } }, fulfillmentOrders: { nodes: [{ id: 'FO' }] } } }, userErrors: [] } } };
@@ -315,6 +327,65 @@ check('Receive: cancel only (nothing arrived) works', ctx.__received[0], r.ok &&
 ctx.__received = [];
 r = post({ action: 'receivePO', key: 'kkk', requestId: 'r5', locationId: 'LOC1', items: [{ transferId: 'T5', inventoryItemId: 'I9', need: 5, qty: 2, rejected: 1 }] });
 check('Receive: no-shipment transfer -> shipment for 3, receive 2 accepted + 1 rejected', ctx.__received[0], r.ok && ctx.__received[0].li.length === 2 && ctx.__received[0].li[1].reason === 'REJECTED');
+
+// ---- after a receive: total weight + number of items received (owner, 2026-12-02)
+r = post({ action: 'getPO', key: 'kkk', query: '1003' });
+check('Weight: grams -> kg per unit, none -> null', r.items.map(i => i.weightKg), r.items[0].weightKg === 2 && r.items[1].weightKg === null);
+ctx.__received = []; ctx.__adjust = null;
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'w1', locationId: 'LOC1', poName: 'PO-1003', items: [
+  { shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 5, rejected: 1 },
+  { shipmentId: 'S1', sliId: 'SL2', inventoryItemId: 'I2', need: 2, qty: 1 } ] });
+check('Weight: received items (accepted + extra, not rejected) and their total weight', r, r.ok && r.received === 6 && r.products === 2 && r.weightKg === 10 && r.noWeight === 1);
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'w2', items: [{ transferId: 'T5', inventoryItemId: 'I9', qty: 2, need: 5 }] });
+check('Weight: pounds converted', r, r.ok && Math.abs(r.weightKg - 0.907) < 0.001 && r.noWeight === 0);
+ctx.__wFail = true;
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'w3', items: [{ transferId: 'T5', inventoryItemId: 'I9', qty: 1, need: 5 }] });
+check('Weight: Shopify failing to give weights never fails the receive', r, r.ok && r.received === 1 && r.weightKg === null);
+ctx.__wFail = false;
+
+// ---- a new barcode for a purchase order item (owner, 2026-12-02)
+const bcEdits = (sheets.Edits ? sheets.Edits.rows.length : 0);
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR1', code: ' 6229999999991 ' });
+check('Barcode: added to the variant, its old barcodes kept (with their type)', { r, bulk: ctx.__bulk }, r.ok && r.code === '6229999999991'
+  && JSON.stringify(ctx.__bulk.v[0].barcodes) === JSON.stringify([{ value: '111', type: 'EAN_8' }, { value: '6229999999991' }]) && ctx.__bulk.p === 'PR1'
+  && JSON.stringify(r.barcodes) === JSON.stringify(['111', '6229999999991']));
+check('Barcode: the whole store is searched (barcode or SKU, zero-padded forms too)', ctx.__bcSearch, /barcode:"6229999999991" OR sku:"6229999999991"/.test(ctx.__bcSearch));
+check('Barcode: written to the Edits log', sheets.Edits.rows.at(-1), sheets.Edits.rows.length === bcEdits + 1 && sheets.Edits.rows.at(-1)[4] === 'Barcode (added)'
+  && sheets.Edits.rows.at(-1)[6] === '6229999999991' && /PO-1003/.test(sheets.Edits.rows.at(-1)[1]));
+r = post({ action: 'getPO', key: 'kkk', query: '1003' });
+check('Barcode: the PO now lists the new code for the item (scan it to receive)', r.items[0].barcodes, r.items[0].barcodes.indexOf('6229999999991') !== -1);
+ctx.__bulk = null;
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR1', code: '6229999999991' });
+check('Barcode: the same code again on the same item -> refused, nothing written', r, r.ok === false && /already on/.test(r.error) && ctx.__bulk === null);
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR2', code: '06229999999991' });
+check('Barcode: a code another PO item has (leading zero ignored) -> refused', r, r.ok === false && /already used by Royal Canin Kitten 2kg/.test(r.error) && ctx.__bulk === null);
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR2', code: '6221111111111' });
+check('Barcode: a code of another product in the store -> refused', r, r.ok === false && /already used by Other food 1kg/.test(r.error) && ctx.__bulk === null);
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR2', code: 'alt-9' });
+check('Barcode: a code that is another product\'s SKU -> refused', r, r.ok === false && /already used/.test(r.error));
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR2', code: 'rc-4' });
+check('Barcode: the item\'s own SKU -> refused (already scans)', r, r.ok === false && /already on/.test(r.error));
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VZZ', code: '6228888888881' });
+check('Barcode: only for an item still waiting on that purchase order', r, r.ok === false && /not waiting/.test(r.error) && ctx.__bulk === null);
+r = post({ action: 'addPOBarcode', key: 'kkk', po: '7777', variantId: 'VR2', code: '6228888888881' });
+check('Barcode: unknown purchase order refused', r, r.ok === false && /not found/.test(r.error));
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR2', code: '12' });
+check('Barcode: too short / odd characters refused', r, r.ok === false && /Not a valid barcode/.test(r.error));
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR2', code: '=HYPERLINK(1)' });
+check('Barcode: formula-like text refused', r, r.ok === false && /Not a valid barcode/.test(r.error));
+r = post({ action: 'addPOBarcode', key: 'bad', po: 'PO-1003', variantId: 'VR2', code: '6228888888881' });
+check('Barcode: wrong Orders pass refused', r, r.ok === false && r.error === 'Wrong app key');
+ctx.__bulkErr = true;
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR2', code: '6228888888881' });
+check('Barcode: Shopify refusing it -> its message shown', r, r.ok === false && /Barcode is invalid/.test(r.error));
+ctx.__bulkErr = false;
+const bcErrs = sheets.Errors ? sheets.Errors.getLastRow() : 0;
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR2', code: '6221111111111' });
+check('Barcode: a duplicate is a typing mistake, not logged to Errors', r, r.ok === false && (sheets.Errors ? sheets.Errors.getLastRow() : 0) === bcErrs);
+ctx.__vr1Extra = Array.from({ length: 19 }, (_, i) => 'Z' + (1000 + i));
+r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR1', code: '6227777777771' });
+check('Barcode: at most 20 per variant', r, r.ok === false && /20 barcodes/.test(r.error));
+ctx.__vr1Extra = [];
 
 
 // ---- pick list (in the app, no email)

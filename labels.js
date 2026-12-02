@@ -94,6 +94,11 @@
     '.pflab .r .t small{color:#6b5f62;font-size:12px;display:block}' +
     '.pflab .r input{width:64px;font:inherit;font-size:17px;text-align:center;padding:8px 4px;border:2px solid #b9ecf1;border-radius:10px;background:#fff;color:inherit}' +
     '.pflab .sum{color:#6b5f62;font-size:13px;margin-top:8px}' +
+    '.pflab .r input[type=checkbox]{width:24px;height:24px;flex:none;margin:0;accent-color:#e3031b}' +
+    '.pflab .r.off .t b{color:#6b5f62}.pflab .r .miss{color:#c4001a;font-size:12px;font-weight:700;display:block}' +
+    '.pflab .r input:disabled{opacity:.45}' +
+    '.pflab .all{display:flex;gap:8px;align-items:center;margin:0 0 8px}.pflab .all button{font:inherit;font-size:14px;font-weight:600;padding:6px 12px;border-radius:999px;border:2px solid #b9ecf1;background:#fff;color:inherit;cursor:pointer}' +
+    '.pflab .all span{color:#6b5f62;font-size:12px}' +
     '.pflab .fixed{color:#6b5f62;font-size:12px;margin:-4px 0 8px}' +
     '.pflab .b{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}' +
     '.pflab .b button{font:inherit;font-weight:600;padding:11px 14px;border-radius:10px;cursor:pointer}' +
@@ -101,7 +106,7 @@
     '.pflab .pr{background:#fff;color:inherit;border:2px solid #b9ecf1}' +
     '.pflab button:disabled{opacity:.5}' +
     '@media (prefers-color-scheme:dark){.pflab{background:#17282b;color:#eaf7f8}.pflab .r .t small,.pflab .sum,.pflab .size{color:#8fb0b3}' +
-    '.pflab .r input,.pflab .c,.pflab .pr{background:#0f1c1e;border-color:#27403f}.pflab .rows,.pflab .r{border-color:#27403f}' +
+    '.pflab .r input,.pflab .c,.pflab .pr,.pflab .all button{background:#0f1c1e;border-color:#27403f}.pflab .r .miss{color:#ff6b7a}.pflab .all span{color:#8fb0b3}.pflab .rows,.pflab .r{border-color:#27403f}' +
     '.pflab .ok{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}}' +
     '#pflabPrint{display:none}' +
     '@media print{body>*:not(#pflabPrint){display:none!important}#pflabPrint{display:block}' +
@@ -236,17 +241,23 @@
   }
 
   /** items: [{ title, barcode, sku, binVariant, binProduct, expiry, copies }]
-   *  opts: { name: 'PO-1003' (used in the file name), save: function (base64Pdf, fileName, labelCount) -> Promise({ url }) }
-   *  Every item must have a barcode: otherwise nothing is printed and the items without one are listed. */
+   *  opts: { name: 'PO-1003' (used in the file name), save: function (base64Pdf, fileName, labelCount) -> Promise({ url }),
+   *          pick: true = choose the items (tick boxes, none ticked at first) and type how many labels of each }
+   *  Every item must have a barcode and both bins: otherwise nothing is printed and the items without one are listed.
+   *  With pick, only the items chosen must have them (an item missing one cannot be ticked and says what is missing). */
+  function lacks(it) {
+    var why = [];
+    if (!codeOf(it) || !code128(codeOf(it))) why.push(T('barcode'));
+    if (!String(it.binVariant || '').trim()) why.push(T('variant bin'));
+    if (!String(it.binProduct || '').trim()) why.push(T('product bin'));
+    return why;
+  }
   function open(items, opts) {
     opts = opts || {};
     addStyle();
     // every item must have a barcode AND both bin locations (variant and product)
-    var missing = items.map(function (it) {
-      var why = [];
-      if (!codeOf(it) || !code128(codeOf(it))) why.push(T('barcode'));
-      if (!String(it.binVariant || '').trim()) why.push(T('variant bin'));
-      if (!String(it.binProduct || '').trim()) why.push(T('product bin'));
+    var missing = opts.pick ? [] : items.map(function (it) {
+      var why = lacks(it);
       return why.length ? '• ' + (it.title || it.sku || '?') + ' (' + T('missing') + ': ' + why.join(', ') + ')' : '';
     }).filter(Boolean);
     if (missing.length) {
@@ -260,19 +271,40 @@
       var h = document.createElement('h2'); h.textContent = 'Print labels'; f.appendChild(h);
       var sz = document.createElement('div'); sz.className = 'size'; sz.textContent = 'Label 50 × 25 mm · name, SKU, expiry date, barcode and bins'; f.appendChild(sz);
       if (opts.fixedCopies) { var fx = document.createElement('div'); fx.className = 'fixed'; fx.textContent = opts.fixedCopies; f.appendChild(fx); }
-      var rows = document.createElement('div'); rows.className = 'rows'; f.appendChild(rows);
       var inputs = [];
+      if (opts.pick) {   // "Select all" / "Clear" for the tick boxes
+        var al = document.createElement('div'); al.className = 'all';
+        var ba = document.createElement('button'); ba.type = 'button'; ba.textContent = 'Select all';
+        var bn = document.createElement('button'); bn.type = 'button'; bn.textContent = 'Clear';
+        var hi = document.createElement('span'); hi.textContent = 'Tick the items to print and set how many labels of each.';
+        ba.addEventListener('click', function () { inputs.forEach(function (x) { if (!x.c.disabled) { x.c.checked = true; if (!(x.n.value | 0)) x.n.value = 1; } }); upd(); });
+        bn.addEventListener('click', function () { inputs.forEach(function (x) { x.c.checked = false; }); upd(); });
+        al.appendChild(ba); al.appendChild(bn); al.appendChild(hi); f.appendChild(al);
+      }
+      var rows = document.createElement('div'); rows.className = 'rows'; f.appendChild(rows);
       items.forEach(function (it) {
         var r = document.createElement('div'); r.className = 'r';
-        var t = document.createElement('div'); t.className = 't';
+        var why = opts.pick ? lacks(it) : [];
+        var c = null;
+        if (opts.pick) {
+          c = document.createElement('input'); c.type = 'checkbox'; c.setAttribute('aria-label', 'Print labels of this item');
+          c.disabled = !!why.length; r.appendChild(c);
+        }
+        var t = document.createElement('label'); t.className = 't';
         var b = document.createElement('b'); b.textContent = it.title || it.sku; b.setAttribute('data-no-i18n', ''); t.appendChild(b);
         var sm = document.createElement('small'); sm.dir = 'ltr'; sm.setAttribute('data-no-i18n', '');
         sm.textContent = codeOf(it) + (it.sku ? '  ·  SKU ' + it.sku : ''); t.appendChild(sm);
+        if (why.length) { var ms = document.createElement('span'); ms.className = 'miss'; ms.textContent = T('missing') + ': ' + why.join(', '); t.appendChild(ms); r.classList.add('off'); }
+        if (c) t.addEventListener('click', function (e) { if (!c.disabled) { e.preventDefault(); c.checked = !c.checked; if (c.checked && !(n.value | 0)) n.value = 1; upd(); } });
         r.appendChild(t);
         var n = document.createElement('input'); n.type = 'number'; n.min = 0; n.max = 500; n.inputMode = 'numeric';
         n.value = Math.max(0, Math.min(500, it.copies | 0)); n.setAttribute('aria-label', 'Copies');
         if (opts.fixedCopies) { n.readOnly = true; n.tabIndex = -1; n.style.opacity = '.75'; }
-        r.appendChild(n); rows.appendChild(r); inputs.push({ it: it, n: n });
+        if (c) {
+          n.disabled = c.disabled;
+          n.addEventListener('input', function () { if ((n.value | 0) > 0) c.checked = true; });   // a number typed = chosen
+        }
+        r.appendChild(n); rows.appendChild(r); inputs.push({ it: it, n: n, c: c });
       });
       var sum = document.createElement('div'); sum.className = 'sum'; f.appendChild(sum);
       var bb = document.createElement('div'); bb.className = 'b';
@@ -280,10 +312,10 @@
       var pr = document.createElement('button'); pr.type = 'button'; pr.className = 'pr'; pr.textContent = 'Print here';
       var sv = document.createElement('button'); sv.type = 'submit'; sv.className = 'ok'; sv.textContent = 'Save PDF to Drive';
       bb.appendChild(c); bb.appendChild(pr); if (opts.save) bb.appendChild(sv); f.appendChild(bb);
-      function list() { return inputs.filter(function (x) { return (x.n.value | 0) > 0; }).map(function (x) { return Object.assign({}, x.it, { copies: Math.min(500, x.n.value | 0) }); }); }
+      function list() { return inputs.filter(function (x) { return (x.n.value | 0) > 0 && (!x.c || x.c.checked); }).map(function (x) { return Object.assign({}, x.it, { copies: Math.min(500, x.n.value | 0) }); }); }
       function count() { return list().reduce(function (t, x) { return t + x.copies; }, 0); }
       function upd() { var n = count(); sum.textContent = n + (n === 1 ? ' label' : ' labels'); pr.disabled = sv.disabled = !n; }
-      rows.addEventListener('input', upd); upd();
+      rows.addEventListener('input', upd); rows.addEventListener('change', upd); upd();
       var result = false;
       function done() { d.close(); d.remove(); resolve(result); }
       c.addEventListener('click', done);

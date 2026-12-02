@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-11-30.4';
+const SERVER_VERSION = '2026-12-02.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -319,6 +319,7 @@ const ORDER_ACTIONS = {
   setPOHidden: function (r) { return setPOHidden_(r); },
   getPO: function (r) { return getPO_(r); },
   receivePO: function (r) { return receivePO_(r); },
+  addPOBarcode: function (r) { return addPOBarcode_(r); },
   setItemMeta: function (r) { return setItemMeta_(r); },
   listPickLists: function () { return listPickLists_(); },
   getPickList: function (r) { return getPickList_(r.id); },
@@ -762,7 +763,7 @@ function metaQuery_(owner) {   // "vBin: metafield(...) { value type } vExp: ...
 function poItemFields_() {
   // image: the variant's own picture, else the product's main picture
   const img = 'preview { image { url(transform: { maxWidth: 160, maxHeight: 160 }) } }';
-  return 'inventoryItem { id sku variants(first: 1) { nodes { id displayName barcode sku ' + metaQuery_('variant') +
+  return 'inventoryItem { id sku measurement { weight { unit value } } variants(first: 1) { nodes { id displayName barcode sku ' + metaQuery_('variant') +
     ' media(first: 1) { nodes { ' + img + ' } }' +
     ' product { id ' + metaQuery_('product') + ' featuredMedia { ' + img + ' } } } } }';
 }
@@ -779,8 +780,16 @@ function poItem_(inv, extra) {
   const v = (inv && inv.variants && inv.variants.nodes[0]) || {};
   return Object.assign({
     title: v.displayName || 'Item', sku: v.sku || (inv && inv.sku) || '', barcode: v.barcode || '', image: mediaUrl_(v),
-    variantId: v.id || '', productId: (v.product && v.product.id) || '', inventoryItemId: (inv && inv.id) || ''
+    variantId: v.id || '', productId: (v.product && v.product.id) || '', inventoryItemId: (inv && inv.id) || '',
+    weightKg: weightKg_(inv && inv.measurement)
   }, metaValues_(v), extra);
+}
+/** Weight of one unit in kg (Shopify: inventoryItem.measurement.weight), or null when it is not set (or 0). */
+function weightKg_(m) {
+  const w = m && m.weight, v = w ? Number(w.value) : 0;
+  if (!w || !(v > 0)) return null;
+  const k = { GRAMS: 0.001, KILOGRAMS: 1, OUNCES: 0.028349523125, POUNDS: 0.45359237 }[w.unit];
+  return k ? Math.round(v * k * 100000) / 100000 : null;
 }
 function mediaUrl_(v) {
   const pick = function (m) { return m && m.preview && m.preview.image && m.preview.image.url || ''; };
@@ -1087,8 +1096,100 @@ function receivePO_(body) {
     if (got) throw new Error(got + ' items were recorded, then it stopped: ' + e.message + '. Load the purchase order again to see what is left.');
     throw e;
   }
-  logActivity_('Orders', 'receive', body.poName || '', done.accepted + done.extra, { extra: done.extra, rejected: done.rejected, canceled: done.canceled });
-  return { ok: true, received: done.accepted + done.extra, accepted: done.accepted, extra: done.extra, rejected: done.rejected, canceled: done.canceled };
+  const sum = receivedSummary_(items);
+  logActivity_('Orders', 'receive', body.poName || '', done.accepted + done.extra, { extra: done.extra, rejected: done.rejected, canceled: done.canceled,
+    products: sum.products, weightKg: sum.weightKg });
+  return { ok: true, received: done.accepted + done.extra, accepted: done.accepted, extra: done.extra, rejected: done.rejected, canceled: done.canceled,
+    products: sum.products, weightKg: sum.weightKg, noWeight: sum.noWeight };
+}
+/* After each receive (owner, 2026-12-02): the total weight and the number of items received into stock from the
+ * purchase order this time (accepted + extra; rejected / cancelled not counted). Weights are read fresh from Shopify
+ * (inventoryItem.measurement.weight, per unit); units of items without a weight are counted in noWeight. A failure
+ * never fails the receive: weightKg is null then. */
+function receivedSummary_(items) {
+  const units = {};
+  items.forEach(function (x) {
+    const n = x.acc + x.extra, id = String(x.i.inventoryItemId || '');
+    if (n > 0) units[id || ('?' + Object.keys(units).length)] = (units[id] || 0) + n;
+  });
+  const ids = Object.keys(units).filter(function (id) { return id.charAt(0) !== '?'; });
+  const kg = {};
+  let failed = false;
+  try {
+    for (let k = 0; k < ids.length; k += 100) {
+      shopifyAt_(RECEIVE_API, 'query($ids: [ID!]!) { nodes(ids: $ids) { ... on InventoryItem { id measurement { weight { unit value } } } } }',
+        { ids: ids.slice(k, k + 100) }).nodes.forEach(function (n) { if (n && n.id) kg[n.id] = weightKg_(n.measurement); });
+    }
+  } catch (e) { failed = true; console.warn('receivedSummary_', e.message); }
+  let total = 0, noWeight = 0;
+  Object.keys(units).forEach(function (id) { if (kg[id] != null) total += kg[id] * units[id]; else noWeight += units[id]; });
+  return { products: Object.keys(units).length, weightKg: failed ? null : Math.round(total * 1000) / 1000, noWeight: failed ? 0 : noWeight };
+}
+
+/** The forms a code may be stored in: as typed, and for numbers also without / with leading zeros (UPC-A 12 digits =
+ *  EAN-13 with a leading 0, 14-digit cartons). */
+function codeForms_(text) {
+  const codes = [text];
+  if (/^\d+$/.test(text)) {
+    const bare = text.replace(/^0+/, '');
+    [bare, ('0000000000000' + bare).slice(-12), ('0000000000000' + bare).slice(-13), ('00000000000000' + bare).slice(-14)].forEach(function (c) {
+      if (bare.length >= 6 && c.length >= bare.length && codes.indexOf(c) === -1) codes.push(c);
+    });
+  }
+  return codes;
+}
+/** Same matching as the app's scanner: spaces, dashes, case and leading zeros ignored. */
+function codeNorm_(c) { return String(c || '').replace(/[\s-]/g, '').toUpperCase().replace(/^0+(?=.)/, ''); }
+
+/* A new barcode for an item of a purchase order that is still to be received (owner, 2026-12-02): products often
+ * arrive with a barcode the store does not know yet (new packaging, another supplier). Receive ("＋ Barcode" on the
+ * item) adds it to the variant's barcodes (Shopify 2026: up to 20 per variant; the ones it had are kept), then the
+ * item is received by scanning that code. Only for items still open on the purchase order (checked here again), and a
+ * code already used anywhere in the store (barcode or SKU of any variant, this one included) is refused: no duplicates.
+ * Every addition is written to the Edits log. */
+const BARCODES_MAX = 20;
+function addPOBarcode_(r) {
+  const code = String((r && r.code) || '').trim();
+  if (!code) throw uerr_('Scan or type the new barcode');
+  if (!/^[A-Za-z0-9][A-Za-z0-9\-.]{3,47}$/.test(code)) throw uerr_('Not a valid barcode: ' + code.slice(0, 50) + ' (4 to 48 letters or digits)');
+  const vid = String(r.variantId || '');
+  if (!vid) throw new Error('Missing item');
+  if (!r.po) throw new Error('Missing purchase order');
+  // only an item still waiting on this purchase order
+  const po = getPO_({ query: r.po });
+  const line = po.items.filter(function (i) { return i.variantId === vid; })[0];
+  if (!line) throw uerr_('This item is not waiting to be received on ' + po.order.name);
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const n = codeNorm_(code);
+    // 1. anywhere in the store (Shopify search: barcode or SKU, also in the other zero-padded forms)
+    const q = function (v) { return '"' + String(v).replace(/["\\]/g, '') + '"'; };
+    const hits = shopifyAt_(RECEIVE_API, 'query($q: String!) { productVariants(first: 20, query: $q) { nodes { id displayName sku barcode barcodes(first: 20) { nodes { value } } } } }',
+      { q: codeForms_(code).map(function (c) { return 'barcode:' + q(c) + ' OR sku:' + q(c); }).join(' OR ') }).productVariants.nodes;
+    // 2. the purchase order's own items (their barcode lists were read in full by getPO_)
+    const all = hits.map(function (v) { return { id: v.id, name: v.displayName, codes: barcodes_(v), sku: v.sku }; })
+      .concat(po.items.map(function (i) { return { id: i.variantId, name: i.title, codes: i.barcodes || [i.barcode], sku: i.sku }; }));
+    const dup = all.filter(function (v) { return v.codes.concat([v.sku]).some(function (c) { return c && codeNorm_(c) === n; }); })[0];
+    if (dup) throw uerr_(dup.id === vid ? 'This barcode is already on ' + line.title + ': scan it to receive.'
+      : 'Barcode ' + code + ' is already used by ' + (dup.name || 'another product') + '. Not saved: a barcode can belong to one product only.');
+    // 3. add it to the variant's barcodes (the whole list is sent: Shopify replaces it)
+    const cur = shopifyAt_(RECEIVE_API, 'query($id: ID!) { productVariant(id: $id) { id barcode barcodes(first: 20) { nodes { value type } } product { id } } }', { id: vid }).productVariant;
+    if (!cur) throw new Error('Item not found in Shopify');
+    let list = ((cur.barcodes && cur.barcodes.nodes) || []).map(function (b) { return b.type ? { value: b.value, type: b.type } : { value: b.value }; });
+    if (!list.length && cur.barcode) list = [{ value: cur.barcode }];
+    if (list.length >= BARCODES_MAX) throw uerr_(line.title + ' already has ' + BARCODES_MAX + ' barcodes (the most Shopify allows)');
+    const before = list.map(function (b) { return b.value; });
+    list.push({ value: code });
+    const m = shopifyAt_(RECEIVE_API, 'mutation($p: ID!, $v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: $p, variants: $v) {' +
+      ' productVariants { id barcode barcodes(first: 20) { nodes { value } } } userErrors { field message } } }',
+      { p: cur.product.id, v: [{ id: vid, barcodes: list }] }).productVariantsBulkUpdate;
+    userErrors_(m.userErrors);
+    const saved = (m.productVariants || []).filter(function (v) { return v.id === vid; })[0];
+    const now = saved ? barcodes_(saved) : before.concat([code]);
+    logEdits_({ where: 'receive', po: po.order.name, title: line.title, sku: line.sku || '' }, [{ field: 'Barcode (added)', from: before.join(', '), to: code }]);
+    logActivity_('Orders', 'add barcode', po.order.name, 1, { code: code, item: line.title });
+    return { ok: true, code: code, barcodes: now, barcode: (saved && saved.barcode) || now[0] || '' };
+  } finally { lock.releaseLock(); }
 }
 
 /* =====================================================================================
@@ -1725,13 +1826,7 @@ function lookupProduct_(r) {
   if (!text) throw new Error('Scan or type a barcode, SKU or name');
   const q = function (v) { return '"' + String(v).replace(/["\\]/g, '') + '"'; };
   // the same code may be stored with or without leading zeros (UPC-A 12 digits = EAN-13 with a leading 0)
-  const codes = [text];
-  if (/^\d+$/.test(text)) {
-    const bare = text.replace(/^0+/, '');
-    [bare, ('0000000000000' + bare).slice(-12), ('0000000000000' + bare).slice(-13), ('00000000000000' + bare).slice(-14)].forEach(function (c) {
-      if (bare.length >= 6 && c.length >= bare.length && codes.indexOf(c) === -1) codes.push(c);
-    });
-  }
+  const codes = codeForms_(text);
   const byCode = codes.map(function (c) { return 'barcode:' + q(c) + ' OR sku:' + q(c); }).join(' OR ');
   const img = 'preview { image { url(transform: { maxWidth: 600, maxHeight: 600 }) } }';
   const query = 'query($q: String!) { shop { currencyCode } productVariants(first: 10, query: $q) { nodes {' +

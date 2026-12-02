@@ -18,9 +18,13 @@
     :root { --bar: #17282b; --line: #27403f; --ink: #eaf7f8; --muted: #8fb0b3; --acc: #ff4a5c; --bg: #0f1c1e; }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; }
+  /* The app shell is pinned to the visible screen and the outer page never scrolls (owner, 2026-12-02): on Android,
+     after a refresh Chrome could restore a scrolled page or size it with the address bar, and the tab bar sat below the
+     screen until scrolled up. position: fixed + inset 0 follows the address bar showing / hiding. */
+  html, body { margin: 0; height: 100%; overflow: hidden; }
   body {
-    display: flex; flex-direction: column; height: 100dvh; background: var(--bg);
+    position: fixed; inset: 0; height: auto;
+    display: flex; flex-direction: column; background: var(--bg);
     font: 16px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     padding-top: env(safe-area-inset-top, 0px);
   }
@@ -92,6 +96,12 @@
   </button>
 </nav>
 <script>
+// never start scrolled (a refresh restored the old scroll position and hid the tab bar under the screen)
+try { history.scrollRestoration = 'manual'; } catch (e) {}
+(function () {
+  function top() { if (window.scrollY || window.scrollX || document.documentElement.scrollTop) window.scrollTo(0, 0); }
+  top(); window.addEventListener('load', top); window.addEventListener('pageshow', top);
+})();
 (function () {
   // Each tool is its own page with its own login (PIN / key); loaded on first use and kept alive after that,
   // so e.g. a POS cart survives while you check a shipment.

@@ -32,7 +32,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   only while `navigator.userActivation.isActive`, else `ensureStep` adds it at the next tap: pages send `pf-act` on
   pointerup, see settings.js; settings.js also sets `html{touch-action:pan-y pinch-zoom}` so a sideways swipe is not a
   browser scroll and counts as a real touch), and a tab's header logo, the desktop side-bar logo or tapping the open tab again go
-  home. Tab bar: POS · Check · Orders · Purchase orders · Pick list · Shipments · Return shipments (7, a bit larger;
+  home. The main page's body is `position: fixed; inset: 0` with `overflow: hidden` and `history.scrollRestoration =
+  'manual'` (owner, 2026-12-02: after a refresh on Android the tab bar hid below the screen until scrolled up). Tab bar: POS · Check · Orders · Purchase orders · Pick list · Shipments · Return shipments (7, a bit larger;
   Customers and Tasks moved to big home buttons at the owner's request; all fit from 320px). Swipe left / right on any page moves to the next / previous page (mirrored in Arabic): `settings.js` sends
   `pf-swipe` (quick, mostly sideways, not from text boxes / sideways-scrolling lists / the camera / open windows), the main
   page follows `ORDER` = home, then the tab bar's own order (read from `#tabs`: pos, check, orders, receive, picklist,
@@ -45,8 +46,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   "variant bin | product bin". Every item must have a barcode AND both bins, otherwise nothing is printed and what is
   missing is listed. Arabic text (names, bins) is drawn by the browser with the Cairo font shipped in `fonts/Cairo-Bold.ttf` (OFL)
   and put in the PDF as a ~400 dpi picture (jsPDF's own Arabic shaping breaks words and mixed text); Latin text stays real
-  PDF text. Purchase orders: one label per unit, exactly the PO quantity of each variant (lines of the same
-  variant added up), not editable. "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
+  PDF text. Purchase orders (owner, 2026-12-02): the window lists every variant (lines of the same variant added up)
+  with a tick box (none ticked at first; "Select all" / "Clear") and an editable number that starts at the PO quantity;
+  ONLY the ticked items are printed / saved, with the numbers typed (typing a number ticks the item). An item without a
+  barcode or both bins cannot be ticked and says what is missing (`pick` option of `pfLabels.open`; Check keeps the old
+  all-or-nothing rule). "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
   one 50x25 mm page per label) and `saveLabels` stores it in the Drive folder "PetFriend Labels" (`LABELS_FOLDER_ID`);
   "Print here" uses the browser. Tests decode the printed barcodes with html5-qrcode.
 - `sw.js`: offline cache. **Bump `CACHE` on every release.** Fast open (owner, 2026-11-30): our files are served from the
@@ -91,6 +95,17 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     Cancel. "Remove" only hides a PO in the app (`setPOHidden`, sheet `HiddenPOs`): Shopify's API
     cannot delete or cancel a purchase order. "Show removed purchase orders" brings it back.
   - Over-receiving is allowed: the extra is added with `inventoryAdjustQuantities`, reason `received`.
+  - New barcode on arrival (owner, 2026-12-02): "＋ Barcode" on each item of an open PO (`addPOBarcode`: `po`,
+    `variantId`, `code`) ADDS the code to the variant's barcodes (`productVariantsBulkUpdate` with the whole `barcodes`
+    list, old ones kept with their type, max 20), then the item is received by scanning it (+ / − stay locked until
+    then). A code scanned that is on no item fills the box. Refused (`uerr_`): an item not still open on that PO
+    (`getPO_` again), a code (4-48 letters / digits / `-` `.`) already used as barcode OR SKU by any variant in the
+    store (Shopify search in the zero-padded forms + the PO's own barcode lists, compared like the scanner), this item
+    included. Logged in `Edits` ("Barcode (added)") and Activity (`add barcode`).
+  - After each receive (owner, 2026-12-02): a green card "Received from PO-…" with the items received (accepted +
+    extra, not rejected / cancelled), the number of products and their total weight (`receivedSummary_`: weights read
+    fresh from `inventoryItem.measurement.weight`, converted to kg; `noWeight` = units without a weight; `weightKg`
+    null if Shopify fails, never failing the receive). `getPO` items also carry `weightKg` per unit.
   - Rejected and Cancelled counts per item; Rejected needs the item scanned.
   - Draft shipments are marked in transit, then received.
   - Every inventory mutation sends an `@idempotent` key.
