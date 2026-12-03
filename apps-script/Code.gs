@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-03.1';
+const SERVER_VERSION = '2026-12-03.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -2572,6 +2572,7 @@ function tgHandle_(u) {
   const msg = u.message;
   if (!msg || !msg.chat) return;
   if (msg.chat.type === 'group' || msg.chat.type === 'supergroup') {   // for telegramFindChat: the bot reads its messages here now
+    if (msg.reply_to_message) { try { noteTgReply_(msg, staff); } catch (e) { console.error('note reply', e.message); } }   // a reply to a note
     try { const g = JSON.parse(P.getProperty('TG_SEEN_GROUPS') || '{}'); g[msg.chat.id] = msg.chat.title || ''; P.setProperty('TG_SEEN_GROUPS', JSON.stringify(g)); } catch (e) {}
     return;
   }
@@ -2633,7 +2634,7 @@ function installTasksTriggers() {
  * Sheet "Requests" (one row per entry).
  * ===================================================================================== */
 TASK_SHEETS.Requests = ['Id', 'Kind', 'Order', 'Customer', 'Phone', 'Channel', 'Category', 'Details', 'Status', 'CreatedAt', 'CreatedBy',
-  'UpdatedAt', 'UpdatedBy', 'Note', 'OrderInfo', 'Photos'];
+  'UpdatedAt', 'UpdatedBy', 'Note', 'OrderInfo', 'Photos', 'Replies', 'Files', 'TgMsg'];
 const REQ_KINDS = { cancel: 'إلغاء طلب', edit: 'تعديل طلب', ret: 'إرجاع', exchange: 'استبدال', inspect: 'معاينة', complaint: 'شكوى' };
 const REQ_PHOTO_KINDS = { complaint: 1, ret: 1, exchange: 1 };   // the kinds that can carry photos
 const REQ_STATUS = {   // the statuses each kind can have; the first is the starting one
@@ -2658,7 +2659,10 @@ Object.assign(TASK_ACTIONS, {
   reqSave: function (r, who) { return reqSave_(r, who); },
   reqStatus: function (r, who) { return reqStatus_(r, who); },
   reqAddPhotos: function (r, who) { return reqAddPhotos_(r, who); },
-  reqPhotos: function (r, who) { return reqPhotos_(r, who); }
+  reqPhotos: function (r, who) { return reqPhotos_(r, who); },
+  reqReply: function (r, who) { return noteReply_(r, who); },
+  reqFiles: function (r, who) { return noteFiles_(r, who); },
+  reqFile: function (r, who) { return noteFile_(r, who); }
 });
 
 function reqOut_(x) {
@@ -2666,7 +2670,9 @@ function reqOut_(x) {
   return { id: x.Id, kind: x.Kind, order: x.Order, customer: x.Customer, phone: x.Phone, channel: x.Channel, category: x.Category,
     details: x.Details, status: x.Status, createdAt: x.CreatedAt ? new Date(x.CreatedAt).toISOString() : '', createdBy: x.CreatedBy,
     updatedAt: x.UpdatedAt ? new Date(x.UpdatedAt).toISOString() : '', updatedBy: x.UpdatedBy || '', note: x.Note || '', info: info,
-    photos: reqPhotoIds_(x).length };
+    photos: reqPhotoIds_(x).length, topic: x.Kind === 'note' ? x.Category : undefined,
+    replies: x.Kind === 'note' ? noteJson_(x.Replies).map(function (y) { return { at: y.at, by: y.by, text: y.text, via: y.via, files: (y.files || []).length }; }) : undefined,
+    files: x.Kind === 'note' ? noteAllFiles_(x).length : undefined };
 }
 
 /* ---- Complaint photos: saved in the Drive folder "Complaint Photos" (COMPLAINT_FOLDER_ID), their ids in the row's
@@ -2757,7 +2763,7 @@ function reqInit_(r, who) {
   const since = Date.now() - 30 * 864e5, sinceC = Date.now() - 90 * 864e5;
   const list = tRows_('Requests').filter(function (x) {
     const first = (REQ_STATUS[x.Kind] || [])[0], t = new Date(x.UpdatedAt || x.CreatedAt).getTime();
-    return x.Status === first || REQ_OPEN[x.Status] || t >= (x.Kind === 'complaint' ? sinceC : since);
+    return x.Status === first || REQ_OPEN[x.Status] || t >= (x.Kind === 'complaint' || x.Kind === 'note' ? sinceC : since);
   }).sort(function (a, b) { return (new Date(b.CreatedAt) - new Date(a.CreatedAt)) || (b._row - a._row); })   // same time: the lower row is newer
     .map(reqOut_);
   return { ok: true, role: who.manager ? 'manager' : 'employee', me: who.name, items: list };
@@ -2792,6 +2798,7 @@ function reqText_(x, head) {
 }
 function reqSave_(r, who) {
   const x = r.req || {}, kind = x.kind;
+  if (kind === 'note') return noteSave_(x, who);
   if (!REQ_KINDS[kind]) throw uerr_('Choose the type');
   const details = String(x.details || '').trim().slice(0, 1500);
   if ((kind === 'edit' || kind === 'exchange' || kind === 'complaint') && !details) throw uerr_('Write the details');
@@ -2840,7 +2847,7 @@ function reqStatus_(r, who) {
   });
   const x = res.x;
   logActivity_('Customers', x.Kind + ' ' + x.Status, x.Order || x.Customer, 0, { by: who.name });
-  if (res.changed) tgNotify_('requests', (x.Status === 'rejected' || x.Status === 'denied' ? '❌ ' : x.Status === 'working' ? '⏳ ' : '✅ ') +
+  if (res.changed && x.Kind !== 'note') tgNotify_('requests', (x.Status === 'rejected' || x.Status === 'denied' ? '❌ ' : x.Status === 'working' ? '⏳ ' : '✅ ') +
     REQ_KINDS[x.Kind] + (x.Order ? ' ' + x.Order : '') + ': ' + REQ_STATUS_AR[x.Status] + '\n✍️ ' + who.name + (x.Note ? '\n📝 ' + x.Note : '') +
     (PL_HOLD_KINDS[x.Kind] && x.Order && !r.updatePick && (x.Status === 'rejected' || (x.Kind === 'edit' && x.Status === 'done')) ? '\n🧾 سيُضاف الطلب إلى قائمة التجميع التالية' : ''));
   let pick = null;   // a change carried out: update the pick list now, if asked (owner, 2026-11-30)
@@ -2876,6 +2883,205 @@ function tgGroup_(text, markup) {
   const p = { chat_id: chat, text: String(text).slice(0, 4000), disable_web_page_preview: true };
   if (markup) p.reply_markup = markup;
   return tgApi_('sendMessage', p);
+}
+
+/* ---- Notes to the group (owner, 2026-12-03): customer service writes a note (address change, rush a shipment, change
+ * the delivery date, a discount asked for, a question it is not sure about, a product photo asked for, other), with
+ * optional photos / documents. It goes to the Telegram group and is kept in `Requests` (kind `note`, topic in
+ * Category) as a log. We answer it from the app ("Reply") or by replying to the bot's message in the group (`tgPoll`):
+ * every reply (text, photos, documents) is kept in the row (`Replies`, JSON), files in Drive (`Files` / reply files).
+ * open (waiting for a reply) → answered (someone else replied) → closed (by hand). `TgMsg`: the group message ids of the
+ * note and its replies, so a reply to any of them is matched. */
+REQ_KINDS.note = 'ملاحظة';
+REQ_STATUS.note = ['open', 'answered', 'closed'];
+REQ_STATUS_AR.answered = 'تم الرد'; REQ_STATUS_AR.closed = 'مغلقة';
+REQ_OPEN.answered = 1;
+const NOTE_TOPICS = { address: 'تغيير العنوان', rush: 'استعجال الشحنة', reschedule: 'تغيير موعد الشحن', discount: 'طلب خصم',
+  question: 'استفسار من عميل', photo: 'طلب صورة توضيحية لمنتج', other: 'أخرى' };
+const NOTE_ORDER_TOPICS = { address: 1, rush: 1, reschedule: 1 };   // these need the order number
+const NOTE_DOCS = { 'application/pdf': 'pdf', 'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx', 'text/plain': 'txt', 'text/csv': 'csv' };
+const NOTE_MAX_FILES = 20, NOTE_MAX_REPLIES = 40;
+function noteJson_(v) { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function noteAllFiles_(x) {
+  let all = noteJson_(x.Files).map(function (f) { return Object.assign({ by: x.CreatedBy, at: x.CreatedAt ? new Date(x.CreatedAt).toISOString() : '' }, f); });
+  noteJson_(x.Replies).forEach(function (y) { all = all.concat((y.files || []).map(function (f) { return Object.assign({ by: y.by, at: y.at }, f); })); });
+  return all;
+}
+/** Files sent from the app: [{name, data}] (data URL), at most 5 at a time: photos (jpeg / png / webp, ≤ 8 MB) or
+ *  documents (PDF, Word, Excel, text, ≤ 10 MB). */
+function noteCheckFiles_(files) {
+  files = (Array.isArray(files) ? files : []).filter(function (f) { return f && f.data; });
+  if (files.length > 5) throw uerr_('At most 5 files at a time');
+  return files.map(function (f) {
+    const m = /^data:([\w.+\/-]+);base64,/.exec(String(f.data)), mime = m ? m[1] : '';
+    const img = /^image\/(jpeg|png|webp)$/.test(mime);
+    if (!img && !NOTE_DOCS[mime]) throw uerr_('Only photos, PDF, Word, Excel or text files can be attached');
+    if (String(f.data).length > (img ? 8 : 14) * 1024 * 1024) throw uerr_('The file is too large (10 MB at most)');
+    let name = String(f.name || '').replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, '_').trim().slice(0, 80);
+    const ext = img ? mime.split('/')[1].replace('jpeg', 'jpg') : NOTE_DOCS[mime];
+    if (!name) name = img ? 'photo' : 'file';
+    if (!new RegExp('\\.' + ext + '$', 'i').test(name)) name += '.' + ext;
+    return { name: name, mime: mime, data: String(f.data) };
+  });
+}
+/** Saves the files in Drive; returns [{id, name, mime, blob}]. */
+function noteSaveFiles_(files) {
+  if (!files.length) return [];
+  const folder = reqPhotoFolder_(), stamp = Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyyMMdd-HHmmss');
+  return files.map(function (f) {
+    const blob = f.blob || Utilities.newBlob(Utilities.base64Decode(f.data.split(',')[1]), f.mime, 'Note_' + stamp + '_' + f.name);
+    if (f.blob && blob.setName) blob.setName('Note_' + stamp + '_' + f.name);
+    const file = folder.createFile(blob);
+    return { id: file.getId(), name: f.name, mime: f.mime, blob: blob };
+  });
+}
+function noteOff_() { return String(P.getProperty('TELEGRAM_OFF') || '').toLowerCase().split(/[\s,]+/).indexOf('requests') !== -1; }
+/** Text + files to the group, as a reply to `replyTo` when given. Returns the message ids sent. Never fails the action. */
+function noteSendGroup_(text, files, replyTo) {
+  const token = P.getProperty('TELEGRAM_BOT_TOKEN'), chat = P.getProperty('TELEGRAM_CHAT_ID'), ids = [];
+  if (!token || !chat || noteOff_()) return ids;
+  const rp = replyTo ? JSON.stringify({ message_id: Number(replyTo), allow_sending_without_reply: true }) : '';
+  const add = function (res) { (Array.isArray(res) ? res : [res]).forEach(function (m) { if (m && m.message_id) ids.push(m.message_id); }); };
+  try {
+    const p = { chat_id: chat, text: String(text).slice(0, 4000), disable_web_page_preview: true };
+    if (rp) p.reply_parameters = JSON.parse(rp);
+    add(tgApi_('sendMessage', p));
+    const reply2 = ids[0] ? JSON.stringify({ message_id: ids[0], allow_sending_without_reply: true }) : rp;   // the files under the text
+    const photos = files.filter(function (f) { return /^image\//.test(f.mime); }), docs = files.filter(function (f) { return !/^image\//.test(f.mime); });
+    const up = function (method, payload) {
+      if (reply2) payload.reply_parameters = reply2;
+      const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, { method: 'post', muteHttpExceptions: true, payload: payload });
+      let j = null; try { j = JSON.parse(res.getContentText()); } catch (e) {}
+      if (j && j.ok) add(j.result); else console.error('Telegram ' + method + ' ' + res.getResponseCode());
+    };
+    if (photos.length === 1) up('sendPhoto', { chat_id: chat, photo: photos[0].blob });
+    else if (photos.length > 1) {
+      const pl = { chat_id: chat, media: JSON.stringify(photos.slice(0, 10).map(function (f, i) { return { type: 'photo', media: 'attach://p' + i }; })) };
+      photos.slice(0, 10).forEach(function (f, i) { pl['p' + i] = f.blob; });
+      up('sendMediaGroup', pl);
+    }
+    docs.forEach(function (f) { up('sendDocument', { chat_id: chat, document: f.blob }); });
+  } catch (e) { console.error('note to group', e.message); }
+  return ids;
+}
+function noteKeepIds_(x, ids) { if (ids.length) x.TgMsg = JSON.stringify(noteJson_(x.TgMsg).concat(ids).slice(-80)); }
+function noteHead_(x) {
+  return (NOTE_TOPICS[x.Category] || 'ملاحظة') + (x.Order ? ' — ' + x.Order : x.Customer ? ' — ' + x.Customer : '');
+}
+function noteSave_(x, who) {
+  const topic = NOTE_TOPICS[x.topic] ? x.topic : 'other';
+  const details = String(x.details || '').trim().slice(0, 1500);
+  if (!details) throw uerr_('Write the note');
+  let info = null, order = String(x.order || '').trim();
+  if (NOTE_ORDER_TOPICS[topic] && !order) throw uerr_('Write the order number');
+  if (order) { info = reqOrder_(order); order = info.name; }
+  const files = noteCheckFiles_(x.files);
+  const row = { Id: tId_('N'), Kind: 'note', Order: order, Customer: String(x.customer || (info && info.customer) || '').trim().slice(0, 80),
+    Phone: String(x.phone || '').replace(/[^\d+]/g, '').slice(0, 20), Channel: '', Category: topic, Details: details, Status: 'open',
+    CreatedAt: new Date(), CreatedBy: who.name, UpdatedAt: '', UpdatedBy: '', Note: '', OrderInfo: info ? JSON.stringify(info) : '', Photos: '', Replies: '[]', Files: '[]', TgMsg: '[]' };
+  const saved = noteSaveFiles_(files);
+  row.Files = JSON.stringify(saved.map(function (f) { return { id: f.id, name: f.name, mime: f.mime }; }));
+  const text = reqText_(row, '🗒️ ملاحظة جديدة: ' + NOTE_TOPICS[topic]) + (saved.length ? '\n📎 ' + saved.length + ' مرفق' : '') +
+    '\n\n↩️ للرد: اضغط «رد» على هذه الرسالة، أو ردّ من التطبيق.';
+  const ids = noteSendGroup_(text, saved, null);
+  noteKeepIds_(row, ids);
+  withTaskLock_(function () { tPut_('Requests', row); });
+  logActivity_('Customers', 'note', order || row.Customer || NOTE_TOPICS[topic], saved.length, { by: who.name, topic: topic });
+  return { ok: true, item: reqOut_(row), sent: ids.length > 0 };
+}
+/** A reply written in the app (text and / or files). Someone other than the writer → "answered"; the writer's own
+ *  follow-up → waiting again ("open"). */
+function noteReply_(r, who) {
+  const text = String(r.text || '').trim().slice(0, 1000), files = noteCheckFiles_(r.files);
+  if (!text && !files.length) throw uerr_('Write the reply or attach a file');
+  const x0 = tRows_('Requests').filter(function (y) { return y.Id === r.id && y.Kind === 'note'; })[0];
+  if (!x0) throw uerr_('Not found');
+  if (noteJson_(x0.Replies).length >= NOTE_MAX_REPLIES) throw uerr_('Too many replies on this note: write a new note');
+  if (noteAllFiles_(x0).length + files.length > NOTE_MAX_FILES) throw uerr_('At most 20 files per note');
+  const saved = noteSaveFiles_(files);
+  const reply = { at: new Date().toISOString(), by: who.name, text: text, via: 'app', files: saved.map(function (f) { return { id: f.id, name: f.name, mime: f.mime }; }) };
+  const first = noteJson_(x0.TgMsg)[0];
+  const ids = noteSendGroup_('💬 ' + who.name + ' — ' + noteHead_(x0) + (text ? '\n' + text : '') + (saved.length ? '\n📎 ' + saved.length + ' مرفق' : ''), saved, first);
+  const x = withTaskLock_(function () {
+    const cur = tRows_('Requests').filter(function (y) { return y.Id === r.id; })[0];
+    cur.Replies = JSON.stringify(noteJson_(cur.Replies).concat([reply]));
+    cur.Status = who.name === cur.CreatedBy ? 'open' : 'answered';
+    cur.UpdatedAt = new Date(); cur.UpdatedBy = who.name;
+    noteKeepIds_(cur, ids);
+    tPut_('Requests', cur);
+    return cur;
+  });
+  logActivity_('Customers', 'note reply', x.Order || x.Customer || NOTE_TOPICS[x.Category], saved.length, { by: who.name });
+  return { ok: true, item: reqOut_(x), sent: ids.length > 0 };
+}
+/** A reply in the store's group to the bot's message of a note (or of one of its replies): kept with the note. */
+function noteTgReply_(msg, staff) {
+  if (String(msg.chat.id) !== String(P.getProperty('TELEGRAM_CHAT_ID'))) return false;
+  const to = msg.reply_to_message.message_id;
+  const x0 = tRows_('Requests').filter(function (y) { return y.Kind === 'note' && noteJson_(y.TgMsg).indexOf(to) !== -1; })[0];
+  if (!x0) return false;
+  const emp = (staff || []).filter(function (e) { return msg.from && String(e.ChatId) === String(msg.from.id); })[0];
+  const name = emp ? emp.Name : [msg.from && msg.from.first_name, msg.from && msg.from.last_name].filter(Boolean).join(' ') || 'تيليجرام';
+  const text = String(msg.text || msg.caption || '').trim().slice(0, 1000);
+  // a photo (the largest size) or a document: downloaded from Telegram and kept in Drive
+  let files = [];
+  const tf = msg.photo && msg.photo.length ? { id: msg.photo[msg.photo.length - 1].file_id, name: 'photo.jpg', mime: 'image/jpeg' }
+    : msg.document ? { id: msg.document.file_id, name: msg.document.file_name || 'file', mime: msg.document.mime_type || 'application/octet-stream' } : null;
+  if (tf) {
+    try {
+      const info = tgApi_('getFile', { file_id: tf.id });
+      if (info && info.file_path) {
+        const res = UrlFetchApp.fetch('https://api.telegram.org/file/bot' + P.getProperty('TELEGRAM_BOT_TOKEN') + '/' + info.file_path, { muteHttpExceptions: true });
+        if (res.getResponseCode() === 200) files = noteSaveFiles_([{ name: String(tf.name).replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 80), mime: tf.mime, blob: res.getBlob() }]);
+      }
+    } catch (e) { console.error('note file from Telegram', e.message); }
+  }
+  if (!text && !files.length && !tf) return false;
+  const x = withTaskLock_(function () {
+    const cur = tRows_('Requests').filter(function (y) { return y.Id === x0.Id; })[0];
+    const list = noteJson_(cur.Replies), last = list[list.length - 1];
+    const fl = files.map(function (f) { return { id: f.id, name: f.name, mime: f.mime }; });
+    // the photos of one album come as separate messages: kept as one reply
+    if (msg.media_group_id && last && last.mg === msg.media_group_id) { last.files = (last.files || []).concat(fl); if (text) last.text = (last.text ? last.text + '\n' : '') + text; }
+    else if (list.length < NOTE_MAX_REPLIES) list.push({ at: new Date((msg.date || Date.now() / 1000) * 1000).toISOString(), by: name, text: text || (tf && !files.length ? '(مرفق لم يُحفظ)' : ''),
+      via: 'telegram', files: fl, mg: msg.media_group_id || undefined });
+    cur.Replies = JSON.stringify(list);
+    cur.Status = name === cur.CreatedBy ? 'open' : 'answered';
+    cur.UpdatedAt = new Date(); cur.UpdatedBy = name + ' (تيليجرام)';
+    noteKeepIds_(cur, [msg.message_id]);
+    tPut_('Requests', cur);
+    return cur;
+  });
+  logActivity_('Customers', 'note reply', x.Order || x.Customer || NOTE_TOPICS[x.Category], files.length, { by: name, via: 'telegram' });
+  tgApi_('setMessageReaction', { chat_id: msg.chat.id, message_id: msg.message_id, reaction: [{ type: 'emoji', emoji: '👍' }] });   // "saved"
+  return true;
+}
+/** Every file of a note (its own and its replies'): small thumbnails for photos, names for documents. */
+function noteFiles_(r, who) {
+  const x = tRows_('Requests').filter(function (y) { return y.Id === r.id && y.Kind === 'note'; })[0];
+  if (!x) throw uerr_('Not found');
+  return { ok: true, files: noteAllFiles_(x).map(function (f) {
+    const o = { id: f.id, name: f.name, mime: f.mime, by: f.by, at: f.at, url: '', thumb: '' };
+    try {
+      const d = DriveApp.getFileById(f.id); o.url = d.getUrl();
+      if (/^image\//.test(f.mime)) { let b = null; try { b = d.getThumbnail(); } catch (e) {} if (!b) b = d.getBlob();
+        o.thumb = 'data:' + (b.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(b.getBytes()); }
+    } catch (e) { o.missing = true; }
+    return o;
+  }) };
+}
+/** One file of a note, to open or save on the phone (Drive files are private). Only ids kept in that note. */
+function noteFile_(r, who) {
+  const x = tRows_('Requests').filter(function (y) { return y.Id === r.id && y.Kind === 'note'; })[0];
+  if (!x) throw uerr_('Not found');
+  const f = noteAllFiles_(x).filter(function (y) { return y.id === r.file; })[0];
+  if (!f) throw uerr_('Not found');
+  let b;
+  try { b = DriveApp.getFileById(f.id).getBlob(); } catch (e) { throw uerr_('The file is no longer in Drive'); }
+  const bytes = b.getBytes();
+  if (bytes.length > 15 * 1024 * 1024) throw uerr_('The file is too large to open here: open it in Drive');
+  return { ok: true, name: f.name, mime: f.mime, data: 'data:' + f.mime + ';base64,' + Utilities.base64Encode(bytes) };
 }
 
 /* =====================================================================================

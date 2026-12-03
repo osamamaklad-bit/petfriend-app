@@ -297,6 +297,18 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   gallery, ≤5 per save, ≤10 per request, shrunk to 1600 px) for complaints, returns and exchanges: Drive folder
   "Customer Service Photos" (`COMPLAINT_FOLDER_ID`), ids in the `Photos` column, thumbnails read through the server
   (`reqPhotos`), more added later (`reqAddPhotos`), sent to the group as an album (`tgGroupPhotos_`).
+- Customer service NOTES (owner, 2026-12-03; 4th section "Notes", kind `note` in `Requests`, topic in `Category`):
+  customer service sends the Telegram group a note: address change, rush the shipment, change the delivery date (these 3
+  need the order number), discount request, customer question, product photo request, other; optional order / customer /
+  phone, + up to 5 photos or documents (PDF, Word, Excel, text; ≤10 MB; `noteCheckFiles_`) saved in the Customer Service
+  Drive folder (`Files`). Answered by us from the app ("💬 Reply", `reqReply`: text and / or files, sent to the group as a
+  reply to the note) or by REPLYING to the bot's message in the store group (`tgPoll` → `noteTgReply_`: text, photo or
+  document downloaded from Telegram into Drive; name = linked employee or Telegram name; 👍 reaction = saved; other
+  groups ignored; album photos kept as one reply). `TgMsg` = the note's group message ids (note + replies), so a reply
+  to any of them counts. Every reply is kept in `Replies` (JSON: at, by, text, via app / telegram, files) = the log,
+  + Activity (`note`, `note reply`). Status: open ("Waiting for a reply") → answered (someone else replied; the
+  writer's own follow-up sets it back to open) → closed (by hand, no group message). Files: `reqFiles` (thumbnails,
+  names) and `reqFile` (one file as data, only ids kept in that note). Closed notes stay in the list 90 days.
 - Monthly evaluation (Tasks tab, "Evaluation"; actions `evalInit`, `evalSave`, `evalConfig`; sheet `Evaluations`, one
   row per month; settings in Script Property `EVAL_CONFIG`): the owner's social media sheet: conversations started
   (target 70), posts (8, sanction below 3), stories (8, below 3), response rate % (96.4, below 95), response time in

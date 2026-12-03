@@ -94,6 +94,17 @@
   .phs .ph { position: relative; } .phs .ph .x { position: absolute; top: -6px; inset-inline-end: -6px; width: 24px; height: 24px; border-radius: 50%;
     border: 0; background: var(--bad); color: #fff; font-size: 12px; line-height: 24px; padding: 0; cursor: pointer; }
   .phpick { margin-top: 4px; } .phpick > button { border: 2px dashed var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  .thread { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .thread .rp { background: var(--soft); border-radius: 10px; padding: 6px 9px; font-size: 14px; border-inline-start: 4px solid var(--line); }
+  .thread .rp.them { border-inline-start-color: var(--ok); }
+  .thread .rp .h { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 8px; }
+  .thread .rp .h b { color: var(--ink); }
+  .thread .rp .x { white-space: pre-line; overflow-wrap: anywhere; margin-top: 2px; }
+  .docs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .docs button, .fchip { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 13px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .phs .docs { margin-top: 0; align-self: center; }
+  @media (max-width: 430px) { .seg button { font-size: 14px; padding: 8px 2px; } }
+  .phs .fchip { display: inline-flex; align-items: center; height: 72px; position: relative; padding-inline-end: 22px; max-width: 180px; }
   .seg button[data-n]:not([data-n="0"])::after { content: attr(data-n); display: inline-block; min-width: 18px; margin-inline-start: 5px; padding: 0 5px; border-radius: 99px; background: var(--bad); color: #fff; font-size: 11px; line-height: 18px; }
 </style>
 </head>
@@ -110,6 +121,7 @@
     <button data-v="change" class="on">Order requests</button>
     <button data-v="inspect">Inspection</button>
     <button data-v="complaint">Complaints</button>
+    <button data-v="note">Notes</button>
   </div>
   <div class="bar">
     <button class="primary" id="newBtn">＋ New</button>
@@ -128,13 +140,19 @@
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   };
   const state = { data: null, view: 'change', closed: false, busy: false };
-  const KINDS = { change: ['cancel', 'edit', 'ret', 'exchange'], inspect: ['inspect'], complaint: ['complaint'] };
+  const KINDS = { change: ['cancel', 'edit', 'ret', 'exchange'], inspect: ['inspect'], complaint: ['complaint'], note: ['note'] };
   const STATUS = { open: 'Not handled yet', done: 'Carried out', rejected: 'Rejected', pending: 'Waiting for an answer', allowed: 'Inspection allowed',
-    denied: 'Inspection not allowed', working: 'Following up', resolved: 'Resolved', free: 'Approved: free', paid: 'Approved: customer pays' };
-  const KIND = { cancel: 'Cancel order', edit: 'Change order', ret: 'Return request', exchange: 'Exchange request', inspect: 'Inspection', complaint: 'Complaint' };
-  const OPEN = { open: 1, pending: 1, working: 1, free: 1, paid: 1 };        // still to handle
+    denied: 'Inspection not allowed', working: 'Following up', resolved: 'Resolved', free: 'Approved: free', paid: 'Approved: customer pays',
+    answered: 'Answered', closed: 'Closed' };
+  const KIND = { cancel: 'Cancel order', edit: 'Change order', ret: 'Return request', exchange: 'Exchange request', inspect: 'Inspection', complaint: 'Complaint', note: 'Note' };
+  const OPEN = { open: 1, pending: 1, working: 1, free: 1, paid: 1, answered: 1 };        // still to handle
   const RX = { ret: 1, exchange: 1 }, PHOTO_KINDS = { complaint: 1, ret: 1, exchange: 1 };
-  const statusText = (x) => x.status === 'pending' && RX[x.kind] ? 'Waiting for approval' : STATUS[x.status];
+  const statusText = (x) => x.status === 'pending' && RX[x.kind] ? 'Waiting for approval' : x.kind === 'note' && x.status === 'open' ? 'Waiting for a reply' : STATUS[x.status];
+  // notes to the Telegram group (owner, 2026-12-03): answered from the app or by replying in the group
+  const TOPICS = [['address', 'Address change'], ['rush', 'Rush the shipment'], ['reschedule', 'Change the delivery date'], ['discount', 'Discount request'],
+    ['question', 'Customer question'], ['photo', 'Product photo request'], ['other', 'Other']];
+  const ORDER_TOPICS = { address: 1, rush: 1, reschedule: 1 };
+  const waitOf = (x) => x.kind === 'note' ? x.status === 'open' : x.status === 'pending';
   const CATS = [['quality', 'Product quality'], ['late', 'Late delivery'], ['wrong', 'Wrong or missing item'], ['damaged', 'Damaged item'],
     ['staff', 'Staff behaviour'], ['price', 'Price'], ['delivery', 'Shipping company'], ['other', 'Other']];
   const CHANNELS = [['phone', 'Phone call'], ['whatsapp', 'WhatsApp'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['store', 'In the store'], ['other', 'Other']];
@@ -199,14 +217,14 @@
       b.classList.toggle('on', b.dataset.v === state.view);
       b.dataset.n = n;
     });
-    $('newBtn').textContent = T({ change: '＋ New order request', inspect: '＋ New inspection request', complaint: '＋ New complaint' }[state.view]);
+    $('newBtn').textContent = T({ change: '＋ New order request', inspect: '＋ New inspection request', complaint: '＋ New complaint', note: '＋ New note' }[state.view]);
     if (!d) return;
     const mine = d.items.filter((x) => KINDS[state.view].indexOf(x.kind) !== -1);
-    const open = mine.filter(isOpen), closed = mine.filter((x) => !isOpen(x)), wait = mine.filter((x) => x.status === 'pending');
+    const open = mine.filter(isOpen), closed = mine.filter((x) => !isOpen(x)), wait = mine.filter(waitOf);
     const chips = $('chips'); chips.innerHTML = '';
     // filters: open, waiting for approval (or an answer), closed
     const F = [['open', T('Open items') + ' · ' + open.length]];
-    if (state.view !== 'complaint') F.push(['wait', T('Waiting for approval') + ' · ' + wait.length]);
+    if (state.view !== 'complaint') F.push(['wait', T(state.view === 'note' ? 'Waiting for a reply' : 'Waiting for approval') + ' · ' + wait.length]);
     F.push(['closed', T('Closed items') + ' · ' + closed.length]);
     if (state.closed === true) state.closed = 'closed'; if (!state.closed) state.closed = 'open';
     F.forEach(function (c) {
@@ -214,7 +232,8 @@
     });
     const list = $('list'); list.innerHTML = '';
     const show = state.closed === 'closed' ? closed : state.closed === 'wait' ? wait : open;
-    if (!show.length) list.appendChild(el('div', 'empty', state.closed === 'closed' ? 'Nothing closed in the last 30 days.' : state.closed === 'wait' ? 'Nothing is waiting for approval.' : 'Nothing open.'));
+    if (!show.length) list.appendChild(el('div', 'empty', state.closed === 'closed' ? (state.view === 'note' || state.view === 'complaint' ? 'Nothing closed in the last 90 days.' : 'Nothing closed in the last 30 days.')
+      : state.closed === 'wait' ? (state.view === 'note' ? 'No note is waiting for a reply.' : 'Nothing is waiting for approval.') : 'Nothing open.'));
     show.forEach((x) => list.appendChild(card(x)));
   }
 
@@ -222,8 +241,10 @@
     const c = el('div', 'card' + (x.status === 'pending' ? ' late' : isOpen(x) ? '' : ' done'));
     const top = el('div', 'who');
     top.appendChild(el('span', 'tag k', KIND[x.kind]));
-    top.appendChild(el('span', 'tag ' + (x.status === 'rejected' || x.status === 'denied' ? 'late' : x.status === 'free' || x.status === 'paid' ? 'ok' : isOpen(x) ? 'warn' : 'ok'), statusText(x)));
+    if (x.kind === 'note') top.appendChild(el('span', 'tag', label(TOPICS, x.topic)));
+    top.appendChild(el('span', 'tag ' + (x.status === 'rejected' || x.status === 'denied' ? 'late' : x.status === 'free' || x.status === 'paid' || x.status === 'answered' ? 'ok' : isOpen(x) ? 'warn' : 'ok'), statusText(x)));
     if (x.photos) top.appendChild(el('span', 'tag', '📷 ' + x.photos));
+    if (x.files) top.appendChild(el('span', 'tag', '📎 ' + x.files));
     c.appendChild(top);
     const title = x.order ? x.order + (x.customer ? ' — ' + x.customer : '') : x.customer || '—';
     const t = el('div', 't', title, true); t.style.marginTop = '6px'; c.appendChild(t);
@@ -237,6 +258,7 @@
       if (isOpen(x) && x.info.cancelled) c.appendChild(el('div', 'warn', 'This order is already cancelled'));
       if (isOpen(x) && RX[x.kind] && x.info.fulfillment === 'UNFULFILLED') c.appendChild(el('div', 'warn', 'This order has not been fulfilled yet'));
     }
+    if (x.kind === 'note' && x.phone) { const o = el('div', 'ord'), a2 = el('a', 'tel', x.phone, true); a2.href = 'tel:' + x.phone; o.appendChild(a2); c.appendChild(o); }
     if (x.kind === 'complaint') {
       const o = el('div', 'ord');
       o.appendChild(el('span', '', label(CATS, x.category)));
@@ -250,6 +272,19 @@
     m.appendChild(el('span', '', T('Written by') + ' ')); m.appendChild(el('span', '', x.createdBy, true)); m.appendChild(el('span', '', ' · ' + when(x.createdAt), true));
     if (x.updatedBy) { m.appendChild(el('span', '', ' · ' + T('Last change by') + ' ')); m.appendChild(el('span', '', x.updatedBy, true)); }
     c.appendChild(m);
+    if (x.kind === 'note' && x.replies && x.replies.length) {   // the replies, oldest first
+      const th = el('div', 'thread');
+      x.replies.forEach(function (y) {
+        const r = el('div', 'rp' + (y.by !== x.createdBy ? ' them' : '')), h = el('div', 'h');
+        h.appendChild(el('b', '', y.by, true)); h.appendChild(el('span', '', when(y.at), true));
+        if (y.via === 'telegram') h.appendChild(el('span', '', 'via Telegram'));
+        if (y.files) h.appendChild(el('span', '', '📎 ' + y.files));
+        r.appendChild(h);
+        if (y.text) r.appendChild(el('div', 'x', y.text, true));
+        th.appendChild(r);
+      });
+      c.appendChild(th);
+    }
     const ph = el('div', 'phs'); c.appendChild(ph);
     const a = el('div', 'acts'), mgr = state.data.role === 'manager';
     if (RX[x.kind]) {
@@ -267,6 +302,11 @@
     } else if (x.kind === 'inspect') {
       if (mgr && x.status === 'pending') { a.appendChild(btn('✓ Allow', 'done', () => setStatus(x, 'allowed'))); a.appendChild(btn('Do not allow', 'no', () => setStatus(x, 'denied'))); }
       else if (x.status === 'pending') a.appendChild(el('span', 'meta', 'Waiting for the answer in the Telegram group.'));
+    } else if (x.kind === 'note') {
+      a.appendChild(btn('💬 Reply', isOpen(x) ? 'done' : '', () => reply(x)));
+      if (x.files) a.appendChild(btn('📎 Files', '', () => showFiles(x, ph)));
+      if (isOpen(x)) a.appendChild(btn('✓ Close', '', () => setStatus(x, 'closed')));
+      else a.appendChild(btn('Open again', '', () => setStatus(x, 'open')));
     } else {
       if (x.status === 'open') a.appendChild(btn('Following up', '', () => setStatus(x, 'working', true)));
       if (isOpen(x)) a.appendChild(btn('✓ Resolved', 'done', () => setStatus(x, 'resolved', true, true)));
@@ -305,6 +345,80 @@
       i.click();
     });
   }
+  // ---------- notes: photos and documents (PDF, Word, Excel, text) ----------
+  const DOC_TYPES = { pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain', csv: 'text/csv' };
+  function readFile(f) {
+    return new Promise(function (ok, bad) {
+      const ext = (f.name.split('.').pop() || '').toLowerCase(), mime = DOC_TYPES[ext] || f.type;
+      if (!Object.values(DOC_TYPES).includes(mime)) { bad(new Error(T('Only photos, PDF, Word, Excel or text files can be attached') + ': ' + f.name)); return; }
+      if (f.size > 10 * 1024 * 1024) { bad(new Error(T('The file is too large (10 MB at most)') + ': ' + f.name)); return; }
+      const r = new FileReader();
+      r.onload = () => ok({ name: f.name, data: String(r.result).replace(/^data:[^;]*;/, 'data:' + mime + ';') });
+      r.onerror = () => bad(new Error('Could not read the file.'));
+      r.readAsDataURL(f);
+    });
+  }
+  function pickFiles(max) {
+    return new Promise(function (resolve) {
+      const i = document.createElement('input'); i.type = 'file'; i.multiple = true;
+      i.accept = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv';
+      i.addEventListener('change', async function () {
+        const out = [];
+        for (const f of [].slice.call(i.files || [], 0, max)) {
+          try { out.push(/^image\//.test(f.type) ? { name: f.name.replace(/\.\w+$/, '') + '.jpg', data: await shrinkPhoto(f) } : await readFile(f)); }
+          catch (e) { say(e.message, 'bad'); }
+        }
+        resolve(out);
+      });
+      i.click();
+    });
+  }
+  async function showFiles(x, box) {
+    if (box.childElementCount) { box.innerHTML = ''; return; }
+    box.appendChild(el('div', 'meta', 'Loading...'));
+    try {
+      const r = await api({ action: 'reqFiles', id: x.id });
+      box.innerHTML = '';
+      const docs = el('div', 'docs');
+      r.files.forEach(function (f) {
+        if (f.thumb && /^data:image\//.test(f.thumb)) {
+          const b = el('a'); b.href = '#'; b.title = f.name;
+          const im = el('img'); im.src = f.thumb; im.alt = ''; b.appendChild(im);
+          b.addEventListener('click', function (e) { e.preventDefault(); openFile(x, f); });
+          box.appendChild(b);
+        } else docs.appendChild(btn('📄 ' + f.name, '', () => openFile(x, f)));
+        if (f.missing) docs.lastChild && docs.lastChild.setAttribute('disabled', '');
+      });
+      docs.querySelectorAll('button').forEach((b) => { b.setAttribute('data-no-i18n', ''); b.dir = 'auto'; });
+      if (docs.childElementCount) box.appendChild(docs);
+      if (!r.files.length) box.appendChild(el('div', 'meta', 'No files.'));
+    } catch (e) { box.innerHTML = ''; box.appendChild(el('div', 'meta', e.message)); }
+  }
+  async function openFile(x, f) {   // the file itself, through the server (Drive files are private): saved / opened on the phone
+    await run('Opening ' + f.name + '...', async function () {
+      const r = await api({ action: 'reqFile', id: x.id, file: f.id });
+      const bin = atob(r.data.split(',')[1]), u8 = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+      const url = URL.createObjectURL(new Blob([u8], { type: /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(r.mime) ? r.mime : 'application/octet-stream' }));
+      const a = document.createElement('a'); a.href = url; a.download = r.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      say('');
+    });
+  }
+  async function reply(x) {
+    const v = await form(T('Reply') + (x.order ? ' — ' + x.order : ''), [
+      { key: 'text', label: 'Reply', type: 'textarea', data: true },
+      { key: 'files', label: 'Attach photos or documents (optional)', type: 'files' }]);
+    if (!v) return;
+    if (!v.text && !v.files.length) { say('Write the reply or attach a file', 'bad'); return; }
+    await run('Sending...', async function () {
+      const r = await api({ action: 'reqReply', id: x.id, text: v.text, files: v.files });
+      await load(true);
+      say(r.sent ? 'Reply saved and sent to the Telegram group.' : 'Saved. (Not sent: check the Telegram group settings.)', r.sent ? 'ok' : '');
+    });
+  }
+
   async function showPhotos(x, box) {
     if (box.childElementCount) { box.innerHTML = ''; return; }
     box.appendChild(el('div', 'meta', 'Loading...'));
@@ -337,7 +451,24 @@
       fields.forEach(function (x) {
         const lab = el('label'); lab.appendChild(document.createTextNode(T(x.label)));
         let i;
-        if (x.type === 'photos') {   // a button that adds photos (camera or gallery) + small previews, each removable
+        if (x.type === 'files') {    // photos and documents (notes): up to 5, each removable
+          i = el('div', 'phpick'); i._photos = [];
+          const add = btn('📎 Add photos or files', '', async function () {
+            const more = await pickFiles(5 - i._photos.length); i._photos = i._photos.concat(more).slice(0, 5); draw();
+          });
+          const prev = el('div', 'phs');
+          const draw = function () {
+            prev.innerHTML = '';
+            i._photos.forEach(function (p, k) {
+              const img = /^data:image\//.test(p.data), w = el('span', img ? 'ph' : 'ph fchip', img ? null : '📄 ' + p.name, !img);
+              if (img) { const im = el('img'); im.src = p.data; im.alt = ''; w.appendChild(im); }
+              w.appendChild(btn('✕', 'x', function () { i._photos.splice(k, 1); draw(); }));
+              prev.appendChild(w);
+            });
+            add.disabled = i._photos.length >= 5;
+          };
+          i.appendChild(add); i.appendChild(prev);
+        } else if (x.type === 'photos') {   // a button that adds photos (camera or gallery) + small previews, each removable
           i = el('div', 'phpick'); i._photos = [];
           const add = btn('📷 Add photos', '', async function () {
             const more = await pickPhotos(5 - i._photos.length); i._photos = i._photos.concat(more).slice(0, 5); draw();
@@ -358,7 +489,7 @@
         else { i = el('input'); i.type = x.type || 'text'; if (x.mode) i.inputMode = x.mode; }
         if (x.value != null) i.value = x.value;
         if (x.data) { i.setAttribute('data-no-i18n', ''); i.dir = 'auto'; }
-        if (x.type !== 'photos') i.name = x.key;
+        if (x.type !== 'photos' && x.type !== 'files') i.name = x.key;
         lab.appendChild(i);
         if (x.hint) lab.appendChild(el('small', 'hint', x.hint));
         inputs[x.key] = i; lab.dataset.k = x.key; f.appendChild(lab);
@@ -403,6 +534,14 @@
     else if (state.view === 'inspect') { kind = 'inspect'; fields = [
       { key: 'order', label: 'Order number', mode: 'numeric', required: true, data: true },
       { key: 'details', label: 'Notes (optional)', type: 'textarea', data: true }]; }
+    else if (state.view === 'note') { kind = 'note'; fields = [
+      { key: 'topic', label: 'About', type: 'select', options: TOPICS },
+      { key: 'order', label: 'Order number', mode: 'numeric', data: true, required: (v) => !!ORDER_TOPICS[v.topic], hint: 'Needed for an address change, a rush or a new delivery date.' },
+      { key: 'customer', label: 'Customer name (optional)', data: true },
+      { key: 'phone', label: 'Phone (optional)', type: 'tel', data: true },
+      { key: 'details', label: 'Note', type: 'textarea', required: true, data: true, hint: 'What the customer wants, or what you need to know.' },
+      { key: 'files', label: 'Attach photos or documents (optional)', type: 'files' }];
+      onInput = function (inputs, f) { f.querySelector('label[data-k="order"]').firstChild.textContent = T(ORDER_TOPICS[inputs.topic.value] ? 'Order number' : 'Order number (optional)'); }; }
     else { kind = 'complaint'; fields = [
       { key: 'customer', label: 'Customer name', required: true, data: true },
       { key: 'phone', label: 'Phone (optional)', type: 'tel', data: true },
@@ -411,7 +550,7 @@
       { key: 'category', label: 'Complaint about', type: 'select', options: CATS },
       { key: 'details', label: 'Details', type: 'textarea', required: true, data: true },
       { key: 'photos', label: 'Photos (optional)', type: 'photos' }]; }
-    const title = { change: 'New order request', inspect: 'New inspection request', complaint: 'New complaint' }[state.view];
+    const title = { change: 'New order request', inspect: 'New inspection request', complaint: 'New complaint', note: 'New note' }[state.view];
     const v = await form(T(title), fields, onInput);
     if (!v) return;
     await run('Saving...', async function () {

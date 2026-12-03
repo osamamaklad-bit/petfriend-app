@@ -149,7 +149,9 @@ const ctx = {
     if (url.includes('api.telegram.org') && url.endsWith('/getMe')) ans = { ok: true, result: { username: 'PetFriend002bot' } };
     else if (url.includes('api.telegram.org') && url.endsWith('/getUpdates') && ctx.__tgUpdates) { ctx.__tgOffsets = (ctx.__tgOffsets || []).concat([body.offset]); ans = { ok: true, result: ctx.__tgUpdates }; ctx.__tgUpdates = []; }
     else if (url.includes('api.telegram.org')) { if (url.endsWith('/getUpdates')) ans = { ok: true, result: [{ message: { chat: { id: -100777, type: 'supergroup', title: 'PetFriend staff' } } }, { message: { chat: { id: 5, type: 'private' } } }] };
-      else { ctx.__tg = (ctx.__tg || []).concat([{ url, body }]); ans = { ok: true, result: { message_id: 1 } }; } }
+      else if (url.endsWith('/getFile')) ans = { ok: true, result: { file_path: 'documents/' + body.file_id + '.pdf' } };
+      else if (url.includes('api.telegram.org/file/')) { ctx.__tgDownloads = (ctx.__tgDownloads || []).concat([url]); return { getResponseCode: () => 200, getBlob: () => ({ type: 'tgfile', name: url.split('/').pop(), setName(n) { this.name = n; return this; } }) }; }
+      else { ctx.__tg = (ctx.__tg || []).concat([{ url, body }]); ctx.__tgMid = (ctx.__tgMid || 0) + 1; ans = { ok: true, result: url.endsWith('/sendMediaGroup') ? [{ message_id: ctx.__tgMid }, { message_id: ctx.__tgMid + 500 }] : { message_id: ctx.__tgMid } }; } }
     else if (url.includes('bosta') && ctx.__bostaKey401 && (url.includes('deliveries/business') || url.includes('wallet'))) { code = 401; ans = {}; }
     else if (url.includes('deliveries/search')) { const pg = body.pageNumber; ans = { data: { deliveries: pg === 1 ? [{ trackingNumber: '4440000001', createdAt: new Date(Date.now() - 2 * 864e5).toISOString() },
       { trackingNumber: '4440000002', createdAt: new Date(Date.now() - 5 * 864e5).toISOString() }] : [{ trackingNumber: '4440000009', createdAt: new Date(Date.now() - 40 * 864e5).toISOString() }] } }; }
@@ -1451,6 +1453,64 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', shipment: '2222222222', photo: PH, items: [], damaged: [{ qty: 1, title: 'X' }] });
   check('Returns: TELEGRAM_OFF=returns silences the damaged notice (the action still works)', ctx.__tg.length, r.ok && ctx.__tg.length === 0);
   delete props.TELEGRAM_OFF; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
+}
+
+// ---- Customer service notes to the group, answered from the app or in Telegram (owner 2026-12-03)
+{
+  props.TELEGRAM_BOT_TOKEN = '123:abc'; props.TELEGRAM_CHAT_ID = '-100777'; ctx.__tg = []; ctx.__files = [];
+  const PDF = 'data:application/pdf;base64,JVBERi0=';
+  let r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'note', topic: 'address', order: '', details: 'New address: Maadi' } });
+  check('Notes: an address change needs the order number', r, r.ok === false && /order number/.test(r.error));
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'note', topic: 'question', details: '' } });
+  check('Notes: the note text is needed', r, r.ok === false && /Write the note/.test(r.error));
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'note', topic: 'question', details: 'x', files: [{ name: 'a.html', data: 'data:text/html;base64,AA' }] } });
+  check('Notes: only photos and documents can be attached', r, r.ok === false && /Only photos/.test(r.error));
+  ctx.__tg = []; ctx.__tgMid = 0;
+  r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'note', topic: 'address', order: '1001', details: 'New address: 5 Nile St, Maadi', files: [{ name: 'map', data: PH }, { name: 'invoice.pdf', data: PDF }] } });
+  const nid = r.item && r.item.id;
+  check('Notes: saved (open, written by the employee, 2 files in Drive) and sent to the group with the photo and the document', [r, ctx.__tg.map(x => x.url.split('/').pop())],
+    r.ok && r.sent && r.item.kind === 'note' && r.item.topic === 'address' && r.item.status === 'open' && r.item.createdBy === 'Mona' && r.item.files === 2
+    && ctx.__tg[0].url.endsWith('/sendMessage') && /ملاحظة جديدة: تغيير العنوان[\s\S]*#1001[\s\S]*New address[\s\S]*للرد/.test(ctx.__tg[0].body.text)
+    && ctx.__tg.some(x => x.url.endsWith('/sendPhoto')) && ctx.__tg.some(x => x.url.endsWith('/sendDocument') && /"message_id":1\b/.test(x.body.reply_parameters)));
+  const firstMid = ctx.__tg[0] && 1;
+  check('Notes: logged in Requests and Activity', sheets.Requests.rows.find(x => x[0] === nid), !!sheets.Requests.rows.find(x => x[0] === nid && x[1] === 'note') && sheets.Activity.rows.some(x => x[1] === 'Customers' && x[2] === 'note'));
+  // the manager answers from the app with a photo
+  ctx.__tg = [];
+  r = post({ action: 'reqReply', tpin: props.MANAGER_PIN, id: nid, text: 'Done, address changed in Bosta', files: [{ name: 'proof.jpg', data: PH }] });
+  check('Notes: a reply from the app (another person) -> answered, sent to the group as a reply to the note', [r.item, ctx.__tg.map(x => x.url.split('/').pop() + ':' + JSON.stringify(x.body.reply_parameters || ''))],
+    r.ok && r.item.status === 'answered' && r.item.replies.length === 1 && r.item.replies[0].text === 'Done, address changed in Bosta' && r.item.replies[0].files === 1 && r.item.files === 3
+    && ctx.__tg[0].url.endsWith('/sendMessage') && ctx.__tg[0].body.reply_parameters.message_id === firstMid && /Done, address changed/.test(ctx.__tg[0].body.text));
+  r = post({ action: 'reqReply', tpin: '1234', id: nid, text: '' });
+  check('Notes: an empty reply is refused', r, r.ok === false && /Write the reply/.test(r.error));
+  r = post({ action: 'reqReply', tpin: '1234', id: nid, text: 'The customer asks: today?' });
+  check('Notes: the writer\'s own follow-up -> waiting again', r.item && r.item.status, r.ok && r.item.status === 'open');
+  // a reply in the Telegram group to the bot's note message, with a document
+  const tgIds = JSON.parse(sheets.Requests.rows.find(x => x[0] === nid)[18].replace(/^'/, ''));
+  ctx.__tg = []; ctx.__tgUpdates = [{ update_id: 900, message: { message_id: 777, date: Math.floor(Date.now() / 1000), chat: { id: -100777, type: 'supergroup' }, from: { id: 42, first_name: 'Ahmed' },
+    reply_to_message: { message_id: tgIds[tgIds.length - 1], from: { is_bot: true } }, caption: 'Yes, today by 6 pm', document: { file_id: 'DOC1', file_name: 'route.pdf', mime_type: 'application/pdf' } } }];
+  ctx.tgPoll();
+  r = post({ action: 'reqInit', tpin: '1234' });
+  const it = r.items.find(x => x.id === nid);
+  check('Notes: a reply in the Telegram group is kept with the note (name, text, file from Telegram) -> answered, 👍 on the message', [it, ctx.__tg.map(x => x.url.split('/').pop())],
+    it && it.status === 'answered' && it.replies.length === 3 && it.replies[2].by === 'Ahmed' && it.replies[2].via === 'telegram' && it.replies[2].text === 'Yes, today by 6 pm' && it.replies[2].files === 1
+    && (ctx.__tgDownloads || []).some(u => /file\/bot123:abc\/documents\/DOC1\.pdf/.test(u)) && ctx.__tg.some(x => /setMessageReaction/.test(x.url) && x.body.message_id === 777));
+  ctx.__tgUpdates = [{ update_id: 901, message: { message_id: 778, chat: { id: -100999, type: 'supergroup' }, from: { id: 43, first_name: 'X' }, reply_to_message: { message_id: tgIds[0] }, text: 'spam' } }];
+  ctx.tgPoll(); r = post({ action: 'reqInit', tpin: '1234' });
+  check('Notes: replies from another group are ignored', r.items.find(x => x.id === nid).replies.length, r.items.find(x => x.id === nid).replies.length === 3);
+  ctx.__tgUpdates = [{ update_id: 902, message: { message_id: 779, chat: { id: -100777, type: 'supergroup' }, from: { id: 43, first_name: 'Y' }, reply_to_message: { message_id: 777 }, text: 'reply to Ahmed' } }];
+  ctx.tgPoll(); r = post({ action: 'reqInit', tpin: '1234' });
+  check('Notes: a reply to a reply in the group is matched too', r.items.find(x => x.id === nid).replies.length, r.items.find(x => x.id === nid).replies.length === 4);
+  // files: listed (thumbs for photos), one downloaded; ids not in the note are refused
+  r = post({ action: 'reqFiles', tpin: '1234', id: nid });
+  check('Notes: every file of the note is listed (its own + replies)', r.files && r.files.map(f => f.name + ':' + !!f.thumb), r.ok && r.files.length === 4 && r.files[0].thumb && !r.files[1].thumb && r.files[1].name === 'invoice.pdf');
+  r = post({ action: 'reqFile', tpin: '1234', id: nid, file: 'file1' });
+  check('Notes: a file of the note can be opened', r, r.ok && /^data:/.test(r.data));
+  r = post({ action: 'reqFile', tpin: '1234', id: nid, file: 'someone-elses-file' });
+  check('Notes: a file id not in the note is refused', r, r.ok === false);
+  ctx.__tg = [];
+  r = post({ action: 'reqStatus', tpin: '1234', id: nid, status: 'closed' });
+  check('Notes: closed without a group message', [r.item && r.item.status, ctx.__tg.length], r.ok && r.item.status === 'closed' && ctx.__tg.length === 0);
+  delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));
