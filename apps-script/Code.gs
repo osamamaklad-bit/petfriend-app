@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-02.3';
+const SERVER_VERSION = '2026-12-03.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -644,11 +644,18 @@ function getReturnable_(body) {
   return { ok: true, order: { id: order.id, name: order.name }, items: items };
 }
 
-/** Returns: creates the return in Shopify and (optionally) restocks the items. No refund is made here. */
+/** Returns: creates the return in Shopify and ALWAYS restocks the items returned (owner, 2026-12-03). No refund is
+ *  made here. A partial return is fine (only the items scanned). Damaged pieces (`damaged`) are NOT returned at all:
+ *  left on the order as if they never came back, never restocked; the group is told (kind `returns`) with the
+ *  optional photos (`damagedPhotos`, never required). */
 function processReturn_(body) {
   const items = (body.items || []).filter(function (i) { return i.fliId && i.qty > 0; });
-  if (!body.orderId || !items.length) throw new Error('Nothing to return');
+  const damaged = (Array.isArray(body.damaged) ? body.damaged : []).map(function (i) {
+    return i && { title: String(i.title || ''), sku: String(i.sku || ''), qty: Math.min(999, Math.floor(Number(i.qty) || 0)) };
+  }).filter(function (i) { return i && i.qty > 0; }).slice(0, 100);
+  if (!body.orderId || (!items.length && !damaged.length)) throw new Error('Nothing to return');
   needShipmentPhoto_(body.shipment, body.photo);
+  const dmgPhotos = orderPhotos_(body.damagedPhotos || []);
   // the return shipment: a Bosta number must exist in Bosta (a misread is caught); another carrier is kept as typed
   const carrier = String(body.carrier || '').trim().slice(0, 40);
   let shipTn = String(body.shipment).trim().slice(0, 60);
@@ -659,6 +666,13 @@ function processReturn_(body) {
     if (b.found === false) throw uerr_(shipTn + ' not found in Bosta. Scan again, or choose Other carrier.');
   }
   const reason = body.reason || 'UNKNOWN';
+  const orderName = String(body.orderName || '').slice(0, 40);
+  if (!items.length) {                          // only damaged pieces came back: no return in Shopify
+    const dmgSent = returnDamaged_(orderName, shipTn, damaged, dmgPhotos, '');
+    logActivity_('Orders', 'damaged', orderName, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { shipment: shipTn, photos: dmgPhotos.length });
+    const saved0 = saveOrderPhoto_({ tn: shipTn, photo: body.photo, order: orderName, carrier: carrier || 'Bosta', isReturn: true });
+    return { ok: true, returnName: '', damaged: damaged.length, told: dmgSent, photo: saved0 };
+  }
 
   const created = shopify_(
     'mutation($input: ReturnInput!) {' +
@@ -683,7 +697,7 @@ function processReturn_(body) {
   userErrors_(created.returnCreate.userErrors);
   const ret = created.returnCreate.return;
 
-  if (body.restock) {
+  {                                             // always restocked (owner, 2026-12-03: not a choice any more)
     const locByFli = {};
     items.forEach(function (i) { locByFli[i.fliId] = i.locationId; });
     let fallbackLoc = null;
@@ -713,9 +727,38 @@ function processReturn_(body) {
     }
   }
 
-  logActivity_('Orders', 'return', ret.name, items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), { restock: !!body.restock, reason: reason, shipment: shipTn });
+  logActivity_('Orders', 'return', ret.name, items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), { restock: true, reason: reason, shipment: shipTn, damaged: damaged.length || undefined });
+  let told = false;
+  if (damaged.length) {
+    told = returnDamaged_(orderName || ret.name, shipTn, damaged, dmgPhotos, ret.name);
+    logActivity_('Orders', 'damaged', orderName || ret.name, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { shipment: shipTn, photos: dmgPhotos.length });
+  }
   const saved = saveOrderPhoto_({ tn: shipTn, photo: body.photo, order: body.orderName || ret.name, carrier: carrier || 'Bosta', isReturn: true });
-  return { ok: true, returnName: ret.name, photo: saved };
+  return { ok: true, returnName: ret.name, damaged: damaged.length, told: told, photo: saved };
+}
+
+/** Damaged pieces in a return shipment: told in the group (kind `returns`), with the photos when taken. Never fails
+ *  the return. */
+function returnDamaged_(orderName, shipTn, damaged, photos, returnName) {
+  try {
+    const off = String(P.getProperty('TELEGRAM_OFF') || '').toLowerCase().split(/[\s,]+/);
+    if (off.indexOf('returns') !== -1) return false;
+    const lines = damaged.map(function (i) {
+      const sku = String(i.sku || '').slice(0, 60);
+      return '• ' + Number(i.qty) + ' × ' + String(i.title || 'منتج').slice(0, 120) + (sku ? ' (SKU ' + sku + ')' : '');
+    });
+    const text = '⚠️ قطع تالفة في مرتجع الطلب ' + (orderName || '') + '\n' + lines.join('\n') +
+      '\nلم تُرتجع ولم تُضف إلى المخزون، وتبقى على الطلب.' +
+      (returnName ? '\nالمرتجع: ' + returnName + ' (القطع السليمة فقط)' : '\nلا مرتجع في Shopify: كل القطع العائدة تالفة.') +
+      '\nشحنة المرتجع: ' + shipTn + (photos.length ? '' : '\n(بدون صور)');
+    if (!photos.length) return tgSend_(text);
+    const blobs = photos.map(function (d, k) {
+      const mime = (/^data:(image\/\w+);/.exec(d) || [])[1] || 'image/jpeg';
+      return Utilities.newBlob(Utilities.base64Decode(String(d).split(',')[1]), mime, 'damaged_' + (k + 1) + '.jpg');
+    });
+    if (text.length > 1000) { tgSend_(text); return tgGroupPhotos_(blobs, '📷 القطع التالفة — ' + (orderName || '')); }
+    return tgGroupPhotos_(blobs, text);
+  } catch (e) { console.error('damaged notice', e.message); return false; }
 }
 
 function defaultLocation_() {
@@ -1965,9 +2008,9 @@ function watchSecrets_(why) {
  * Telegram notifications to the store's group
  * Script Properties: TELEGRAM_BOT_TOKEN (from @BotFather, secret: never in the code), TELEGRAM_CHAT_ID (the group,
  * found with telegramFindChat), TELEGRAM_OFF (optional, comma list of kinds to silence: picklist, bulky, errors,
- * daily, tasks, requests, expiry). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
+ * daily, tasks, requests, expiry, returns). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
  * ===================================================================================== */
-const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests', 'expiry'];
+const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests', 'expiry', 'returns'];
 function tgNotify_(kind, text) {
   const off = String(P.getProperty('TELEGRAM_OFF') || '').toLowerCase().split(/[\s,]+/);
   if (off.indexOf(kind) !== -1) return false;

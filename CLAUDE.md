@@ -256,7 +256,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
 - Telegram group notifications (server only): `tgNotify_` sends to `TELEGRAM_CHAT_ID` with `TELEGRAM_BOT_TOKEN` (Script
   Properties, never in code): new pick list, new bulky shipment, errors (once per part/action per 30 min; wrong passes
   excluded) and the 21:00 daily report (`dailyTelegramReport`, trigger from `installTelegramTrigger`). Setup helpers:
-  `telegramFindChat`, `testTelegram`. `TELEGRAM_OFF` silences kinds (picklist, bulky, errors, daily, tasks, requests, expiry). A failed send
+  `telegramFindChat`, `testTelegram`. `TELEGRAM_OFF` silences kinds (picklist, bulky, errors, daily, tasks, requests, expiry, returns). A failed send
   never breaks an action and is never logged to Errors (it would notify again).
 - Secrets: the Apps Script Project Settings page saves ALL Script Properties at once, so a stale page / second tab puts
   old secrets back (seen with CLIENT_SECRET, also in the owner's other projects; the live project only has Code.js and
@@ -308,6 +308,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
 - Every employee notice also goes to the group: each new task (also before the employee links Telegram), linking,
   finished tasks, and one morning list of everyone's open tasks.
 - Returns don't refund money; refunds are done in Shopify admin.
+- Returns (owner, 2026-12-03): a PARTIAL return is fine (only the items scanned are returned; the rest stay on the
+  order). Returned items are ALWAYS restocked (no Restock choice; the server ignores `restock`). A DAMAGED piece is not
+  returned at all: it stays on the order as if it never came back, never restocked. On each item, "Damaged" + / −
+  (the item must be scanned first) moves a scanned piece from "to return" to "damaged" and back. `processReturn` takes
+  `damaged` ([{fliId, qty, title, sku}]) and `damagedPhotos` (OPTIONAL, ≤5, never required): the group is told
+  (`returnDamaged_`, kind `returns`, album with the photos or a text without). Only damaged pieces = no Shopify return,
+  just the notice ("Report damaged"). The 2 shipment steps (barcode + photo) are still required. Activity: `damaged`.
 - Logs: the `Activity` sheet records fulfill / return / receive / pick list / photo actions, and the `Errors`
   sheet records server errors (wrong PIN or app key excluded; scanning / typing mistakes are `uerr_` in every API,
   Shipments too: short barcode, not in Bosta, no photo, unknown purchase order, nothing left to receive). Both are kept for 60 days and summed up in the Today tab.

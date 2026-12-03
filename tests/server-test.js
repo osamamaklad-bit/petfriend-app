@@ -144,7 +144,7 @@ const ctx = {
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => props[k] = v, setProperties: o => Object.assign(props, o) }) },
   CacheService: { getScriptCache: () => { const c = ctx.__cache || (ctx.__cache = {}); return { get: k => c[k] || null, put: (k, v) => c[k] = v, remove: k => { delete c[k]; }, removeAll: ks => ks.forEach(k => delete c[k]) }; } },
   UrlFetchApp: { fetch(url, o = {}) { const body = o.payload && typeof o.payload === 'string' ? JSON.parse(o.payload) : (o.payload || {});
-    fetches.push({ ver: (url.match(/api\/([\d-]+)\//) || [])[1], url, token: (o.headers || {})['X-Shopify-Access-Token'], q: (body.query || '') });
+    fetches.push({ ver: (url.match(/api\/([\d-]+)\//) || [])[1], url, token: (o.headers || {})['X-Shopify-Access-Token'], q: (body.query || ''), vars: body.variables });
     let ans, code = 200;
     if (url.includes('api.telegram.org') && url.endsWith('/getMe')) ans = { ok: true, result: { username: 'PetFriend002bot' } };
     else if (url.includes('api.telegram.org') && url.endsWith('/getUpdates') && ctx.__tgUpdates) { ctx.__tgOffsets = (ctx.__tgOffsets || []).concat([body.offset]); ans = { ok: true, result: ctx.__tgUpdates }; ctx.__tgUpdates = []; }
@@ -1425,6 +1425,32 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   delete ctx.__orderStates.__fail; ctx.syncBosta({ triggerUid: 'pl' }); l = post({ action: 'listPickLists', key: 'kkk' });
   check('Pick list auto finish: once Shopify answers, the now fulfilled list is finished', d('PL-A2'), d('PL-A2') === true);
   delete ctx.__orderStates; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
+}
+
+// ---- Returns: always restocked, partial return, damaged pieces told in the group (owner 2026-12-03)
+{
+  props.TELEGRAM_BOT_TOKEN = '123:abc'; props.TELEGRAM_CHAT_ID = '-100777'; ctx.__tg = [];
+  const f0 = fetches.length;
+  let r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: false, reason: 'UNWANTED', shipment: '2222222222', photo: PH, items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
+  check('Returns: restocked even when restock: false is sent', r, r.ok && fetches.slice(f0).some(f => f.q.includes('reverseFulfillmentOrderDispose')));
+  const f1 = fetches.length;
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'UNWANTED', shipment: '2222222222', photo: PH,
+    items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }], damaged: [{ fliId: 'FLI1', qty: 1, title: 'Cat food 2kg', sku: 'CF-2' }], damagedPhotos: [PH, PH] });
+  const rc = fetches.slice(f1).find(f => f.q.includes('returnCreate'));
+  check('Returns: damaged pieces are not in the Shopify return (only the good one)', rc && rc.vars, r.ok && r.damaged === 1 && rc && JSON.stringify(rc.vars.input.returnLineItems.map(x => x.quantity)) === '[1]');
+  check('Returns: damaged pieces with photos -> one album in the group', ctx.__tg.map(x => x.url.split('/').pop()),
+    r.told === true && ctx.__tg.some(x => /sendMediaGroup/.test(x.url) && JSON.parse(x.body.media).length === 2 && /قطع تالفة في مرتجع الطلب #1001[\s\S]*1 × Cat food 2kg \(SKU CF-2\)/.test(JSON.parse(x.body.media)[0].caption)));
+  ctx.__tg = []; const f2 = fetches.length;
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'UNWANTED', shipment: '2222222222', photo: PH, items: [], damaged: [{ fliId: 'FLI1', qty: 2, title: 'Cat food 2kg' }] });
+  check('Returns: only damaged pieces, no photos -> no Shopify return, text to the group, logged', [r, ctx.__tg.map(x => x.body.text)],
+    r.ok && r.returnName === '' && !fetches.slice(f2).some(f => f.q.includes('returnCreate')) && ctx.__tg.some(x => /sendMessage/.test(x.url) && /2 × Cat food 2kg[\s\S]*بدون صور/.test(x.body.text))
+    && sheets.Activity.rows.some(x => x[2] === 'damaged' && x[3] === '#1001'));
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', shipment: '2222222222', photo: PH, items: [], damaged: [{ qty: 0 }] });
+  check('Returns: nothing returned and nothing damaged is refused', r, r.ok === false && /Nothing to return/.test(r.error));
+  props.TELEGRAM_OFF = 'returns'; ctx.__tg = [];
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', shipment: '2222222222', photo: PH, items: [], damaged: [{ qty: 1, title: 'X' }] });
+  check('Returns: TELEGRAM_OFF=returns silences the damaged notice (the action still works)', ctx.__tg.length, r.ok && ctx.__tg.length === 0);
+  delete props.TELEGRAM_OFF; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));

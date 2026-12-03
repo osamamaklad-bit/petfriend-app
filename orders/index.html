@@ -318,6 +318,7 @@
   <button class="ghost" id="labelsBtn" hidden>Print labels</button>
   <div id="trackLine" class="steps" hidden></div>
   <input type="file" id="photoIn" accept="image/*" capture="environment" multiple hidden>
+  <input type="file" id="dmgIn" accept="image/*" capture="environment" multiple hidden>
   <div id="list"></div>
 </main>
 
@@ -335,7 +336,6 @@
       <option value="COLOR">Color</option>
       <option value="OTHER">Other</option>
     </select>
-    <label><input type="checkbox" id="restock" checked> Restock</label>
   </div>
   <div class="row">
     <button class="ghost" id="resetBtn">Clear</button>
@@ -447,10 +447,10 @@
         feedback('bad');
         return;
       }
-      state.order = data.order; state.tracking = null; state.photo = null; state.pendingRef = ''; state.newCode = '';
+      state.order = data.order; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; state.newCode = '';
       $('rcvDone').hidden = true;
       if (data.done) { state.order.done = true; state.order.status = data.status; state.order.existing = data.tracking || []; }
-      state.items = data.items.map((i) => Object.assign({ got: 0, rej: 0, can: 0, verified: false }, i)); // verified = its code was scanned; rej / can = rejected / cancelled (Receive)
+      state.items = data.items.map((i) => Object.assign({ got: 0, rej: 0, can: 0, dmg: 0, verified: false }, i)); // verified = its code was scanned; rej / can = rejected / cancelled (Receive); dmg = damaged (Returns)
       state.requestId = newRequestId(); // same id if Receive is tapped twice, so stock is never added twice
       state.loadedAt = Date.now();      // Fulfill checks Shopify again before sending an order opened a while ago
       $('orderInput').value = '';
@@ -682,7 +682,7 @@
     }
     // The same product can be on more than one line (e.g. shipped in two parcels): fill the first line with room left
     matches.forEach((i) => { i.verified = true; });
-    const item = matches.find((i) => i.got + (i.rej || 0) + (i.can || 0) < i.need) || (isRcv() ? matches[matches.length - 1] : null);
+    const item = matches.find((i) => i.got + (i.rej || 0) + (i.can || 0) + (i.dmg || 0) < i.need) || (isRcv() ? matches[matches.length - 1] : null);
     if (!item) {
       render();
       const need = matches.reduce((s, i) => s + i.need, 0);
@@ -779,6 +779,7 @@
   const extraOf = (i) => i.got - onLine(i);
   const openOf = (i) => Math.max(0, i.need - onLine(i) - (i.rej || 0) - (i.can || 0));
   const sumOf = (f) => state.items.reduce((s, i) => s + f(i), 0);
+  const totalDmg = () => sumOf((i) => i.dmg || 0);   // Returns: damaged pieces (not returned, told in the group)
 
   function render() {
     const list = $('list');
@@ -793,7 +794,7 @@
     $('fulfillBtn').textContent = isRcv()
       ? (totalGot() ? 'Receive ' + totalGot() + (totalGot() === 1 ? ' item' : ' items') : 'Receive')
       : isRet()
-      ? (totalGot() ? 'Return ' + totalGot() + (totalGot() === 1 ? ' item' : ' items') : 'Return')
+      ? (totalGot() ? 'Return ' + totalGot() + (totalGot() === 1 ? ' item' : ' items') : totalDmg() ? 'Report damaged' : 'Return')
       : state.order && state.order.done ? 'Save tracking' : 'Fulfill';
     if (!state.order) {
       list.innerHTML = isRet() ? '<div class="empty">Scan or type an order number to start a return.</div>' : '';
@@ -804,11 +805,11 @@
     $('orderSummary').textContent = isRcv()
       ? [totalGot() + ' received', sumOf((i) => i.rej) && sumOf((i) => i.rej) + ' rejected', sumOf((i) => i.can) && sumOf((i) => i.can) + ' cancelled', totalNeed() + ' expected'].filter(Boolean).join(' · ')
       : isRet()
-      ? totalGot() + ' to return · ' + totalNeed() + ' returnable'
+      ? [totalGot() + ' to return', totalDmg() && totalDmg() + ' damaged', totalNeed() + ' returnable'].filter(Boolean).join(' · ')
       : totalGot() + ' of ' + totalNeed() + ' items';
     list.innerHTML = '';
     state.items.forEach(function (it, idx) {
-      const cls = isRcv() && extraOf(it) > 0 ? 'over' : (isRcv() ? openOf(it) === 0 : it.got >= it.need) ? 'done' : (it.got > 0 || it.rej || it.can) ? 'part' : '';
+      const cls = isRcv() && extraOf(it) > 0 ? 'over' : (isRcv() ? openOf(it) === 0 : it.got + (it.dmg || 0) >= it.need) ? 'done' : (it.got > 0 || it.rej || it.can || it.dmg) ? 'part' : '';
       const el = document.createElement('div');
       el.className = 'item ' + cls;
       const img = it.image ? '<img src="' + it.image.replace(/"/g, '') + '" alt="">' : '<div class="noimg"></div>';
@@ -823,10 +824,10 @@
       codes.dir = 'ltr'; // keep SKU / barcode as written, also in Arabic
       codes.textContent = [it.sku && 'SKU ' + it.sku, codesOf(it).length ? codesOf(it).join(' · ') : 'no barcode'].filter(Boolean).join('  ');
       el.querySelector('.m').appendChild(codes);
-      if (isRcv()) {   // Rejected (needs the item scanned: it is physically here) and Cancelled (not coming)
-        const rc = document.createElement('div');
+      if (isRcv() || isRet()) {   // Receive: Rejected (needs the item scanned: it is physically here) and Cancelled (not coming)
+        const rc = document.createElement('div');   // Returns: Damaged (needs the item scanned; not returned, told in the group)
         rc.className = 'rc';
-        [['rej', 'Rejected', !it.verified], ['can', 'Cancelled', false]].forEach(function (f) {
+        (isRet() ? [['dmg', 'Damaged', !it.verified]] : [['rej', 'Rejected', !it.verified], ['can', 'Cancelled', false]]).forEach(function (f) {
           const w = document.createElement('div'), lab = document.createElement('span'), v = document.createElement('b');
           lab.textContent = f[1];
           v.textContent = it[f[0]]; if (it[f[0]]) v.className = 'on';
@@ -901,7 +902,7 @@
       return;
     }
     $('fulfillBtn').disabled = isRcv() ? totalGot() + sumOf((i) => i.rej + i.can) === 0
-      : isRet() ? totalGot() === 0 || !state.tracking || !state.photo     // Returns: + the 2 steps
+      : isRet() ? totalGot() + totalDmg() === 0 || !state.tracking || !state.photo     // Returns: + the 2 steps (a partial return is fine)
       : totalNeed() === 0 || totalGot() !== totalNeed();                  // Fulfill: waybill and photo are optional
   }
 
@@ -943,6 +944,21 @@
       const b = btn('📷 Take photo', 'photoBtn', 'big'); b.disabled = !tr; s2.appendChild(b);
     }
     tl.appendChild(s2);
+    // Returns: damaged pieces (owner, 2026-12-03): their photos are OPTIONAL, sent to the group with the notice
+    if (ret && totalDmg()) {
+      const dp = state.dmgPhoto || [], s3 = mk(dp.length ? '✓' : '⚠', dp.length ? 'ok' : 'off'), t3 = document.createElement('div'); t3.className = 'tx';
+      if (dp.length) s3.classList.add('multi');
+      t3.textContent = dp.length ? 'Damaged pieces: photos ' + dp.length : 'Optional: photo of the damaged pieces';
+      s3.appendChild(t3);
+      if (dp.length < PHOTOS_MAX) s3.appendChild(btn(dp.length ? '＋ Photo' : '📷 Photo', 'dmgBtn'));
+      if (dp.length) {
+        const x = btn('✕', 'dmgClear'); x.setAttribute('aria-label', 'Remove the photos'); s3.appendChild(x);
+        const th = document.createElement('div'); th.className = 'thumbs';
+        dp.forEach(function (p) { const im = document.createElement('img'); im.src = p; im.alt = ''; th.appendChild(im); });
+        s3.appendChild(th);
+      }
+      tl.appendChild(s3);
+    }
   }
   // a photo, made smaller (longest side 1600 px, JPEG) so it uploads fast on mobile data
   function shrinkPhoto(file) {
@@ -970,20 +986,32 @@
       say(readyMsg(), 'ok');
     } catch (e) { say(e.message, 'bad'); feedback('bad'); }
   });
+  $('dmgIn').addEventListener('change', async function () {
+    const fs = Array.prototype.slice.call(this.files || []); this.value = '';
+    if (!fs.length || !state.order) return;
+    try {
+      const list = (state.dmgPhoto || []).slice();
+      for (const f of fs) { if (list.length < PHOTOS_MAX) list.push(await shrinkPhoto(f)); }
+      state.dmgPhoto = list;
+      render(); feedback('ok');
+    } catch (e) { say(e.message, 'bad'); feedback('bad'); }
+  });
   // Fulfill (not "Save tracking" on a fulfilled order, not Returns): the waybill and the photo are optional
   function optSteps() { return !isRet() && !isRcv() && !isChk() && !(state.order && state.order.done); }
   function readyMsg() {
     if (optSteps()) return totalGot() === totalNeed() ? 'Ready: tap Fulfill.' : 'Scan the remaining items.';
     if (!state.tracking) return isRet() ? 'Step 1: scan the barcode of the return shipment' : 'Step 1: scan the shipment waybill barcode';
     if (!state.photo) return isRet() ? 'Step 2: photo of the return shipment' : 'Step 2: photo of the shipment';
-    if (isRet()) return totalGot() ? 'Ready: tap Return.' : 'Scan the items being returned.';
+    if (isRet()) return totalGot() ? 'Ready: tap Return.' : totalDmg() ? 'Ready: tap Report damaged.' : 'Scan the items being returned.';
     if (state.order && state.order.done) return 'Ready: tap Save tracking.';
     return totalGot() === totalNeed() ? 'Ready: tap Fulfill.' : 'Scan the remaining items.';
   }
   $('trackLine').addEventListener('click', async function (e) {
     if (e.target.closest('#photoBtn')) { if (state.tracking && (!state.photo || state.photo.length < PHOTOS_MAX)) $('photoIn').click(); return; }
+    if (e.target.closest('#dmgBtn')) { if ((state.dmgPhoto || []).length < PHOTOS_MAX) $('dmgIn').click(); return; }
+    if (e.target.closest('#dmgClear')) { state.dmgPhoto = null; render(); return; }
     if (e.target.closest('#photoClear')) { state.photo = null; render(); say(readyMsg(), 'warn'); return; }
-    if (e.target.closest('#trackClear')) { state.tracking = null; state.photo = null; state.pendingRef = ''; state.photo = null; render(); say(readyMsg(), 'warn'); return; }
+    if (e.target.closest('#trackClear')) { state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; state.photo = null; render(); say(readyMsg(), 'warn'); return; }
     if (e.target.closest('#otherBtn')) {
       const ref = state.pendingRef;
       const v = await pfSettings({ title: T('Other carrier'), fields: [{ key: 'carrier', label: 'Carrier (Aramex, J&T, courier...)', value: isRet() ? 'Customer' : '' }] });
@@ -1071,6 +1099,16 @@
     const b = e.target.closest('button[data-i]');
     if (!b) return;
     const it = state.items[+b.dataset.i], d = +b.dataset.d, k = b.dataset.k;
+    if (k === 'dmg') {   // Returns: damaged pieces (the item must be scanned: it is here)
+      if (!it.verified) { say('Scan the barcode of ' + it.title + ' first', 'bad'); feedback('bad'); return; }
+      // the damaged piece was scanned too (that unlocked the button): it moves from "to return" to "damaged", and back
+      if (d > 0) {
+        if (it.got > 0) it.got--;
+        else if (it.dmg >= it.need) { say('Too many: only ' + it.need + ' ' + it.title + ' can be returned', 'bad'); feedback('bad'); return; }
+        it.dmg++;
+      } else if (it.dmg > 0) { it.dmg--; it.got++; }
+      render(); return;
+    }
     if (k) {          // Receive: rejected / cancelled
       if (k === 'rej' && !it.verified) { say('Scan the barcode of ' + it.title + ' first', 'bad'); feedback('bad'); return; }
       if (d > 0 && it.rej + it.can >= it.need) { say('Rejected + cancelled cannot be more than expected (' + it.need + ')', 'bad'); feedback('bad'); return; }
@@ -1078,7 +1116,7 @@
       render(); return;
     }
     if (!it.verified) { say('Scan the barcode of ' + it.title + ' first', 'bad'); feedback('bad'); return; }
-    it.got = isRcv() ? Math.max(0, it.got + d) : Math.max(0, Math.min(it.need, it.got + d)); // Receive may go above the PO
+    it.got = isRcv() ? Math.max(0, it.got + d) : Math.max(0, Math.min(it.need - (it.dmg || 0), it.got + d)); // Receive may go above the PO
     render();
   });
 
@@ -1242,7 +1280,7 @@
     try {
       const r = await api({ action: 'addOrderTracking', orderName: name, tracking: tn, photo: state.photo, notify: $('notify').checked });
       feedback('ok');
-      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
+      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; render();
       say(r.already ? 'Tracking ' + tn + ' was already on order ' + name + '.' : 'Bosta tracking ' + tn + ' added to order ' + name + '.', 'ok');
       pfReveal($('banner'), 'ok');   // the result in view, also when the page was scrolled down
       loadList();
@@ -1273,7 +1311,7 @@
         items: rcvItems
       });
       feedback('ok');
-      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
+      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; render();
       say('Received ' + data.received + (data.received === 1 ? ' item' : ' items') + ' from ' + name + ' into stock.' +
         (data.extra ? '\n' + data.extra + ' extra' : '') + (data.rejected ? '\n' + data.rejected + ' rejected.' : '') + (data.canceled ? '\n' + data.canceled + ' cancelled.' : ''), 'ok');
       showReceived(name, data);
@@ -1310,28 +1348,34 @@
   }
   $('rcvDoneX').addEventListener('click', function () { $('rcvDone').hidden = true; });
 
+  // Returns (owner, 2026-12-03): a partial return is fine (only the items scanned); the items returned are ALWAYS put
+  // back into stock; damaged pieces are not returned at all (they stay on the order) and are told in the group.
   async function submitReturn() {
     if (state.busy) return;
-    const n = totalGot(), name = state.order.name;
-    const restock = $('restock').checked;
-    if (!await pfConfirm(T('Create a return for ' + n + (n === 1 ? ' item' : ' items') + ' on ' + name + '?' +
-      (restock ? '\nThe items will be put back into stock.' : '\nThe items will NOT be restocked.')), { title: 'Returns', ok: 'Create return' })) return;
+    const n = totalGot(), dmg = totalDmg(), name = state.order.name, left = totalNeed() - n - dmg;
+    const lines = [];
+    if (n) lines.push(T('Create a return for ' + n + (n === 1 ? ' item' : ' items') + ' on ' + name + '?'), T('The items will be put back into stock.'));
+    else lines.push(T('Report damaged pieces on ' + name + '?'), T('No return is made in Shopify.'));
+    if (dmg) lines.push(T(dmg + ' damaged: not returned, sent to the Telegram group.'));
+    if (left > 0 && n) lines.push(T(left + ' not returned: they stay on the order.'));
+    if (!await pfConfirm(lines.join('\n'), { title: 'Returns', ok: n ? 'Create return' : 'Report damaged' })) return;
     state.busy = true; $('fulfillBtn').disabled = true;
-    say('Creating return for ' + name + '...');
+    say(n ? 'Creating return for ' + name + '...' : 'Sending...');
     try {
       const data = await api({
         action: 'processReturn',
         orderId: state.order.id,
         notify: $('notify').checked,
-        restock: restock,
         reason: $('reason').value,
         orderName: name, shipment: state.tracking.number, carrier: state.tracking.carrier || '', photo: state.photo,
-        items: state.items.filter((i) => i.verified && i.got > 0).map((i) => ({ fliId: i.fliId, qty: i.got, locationId: i.locationId || '' }))
+        items: state.items.filter((i) => i.verified && i.got > 0).map((i) => ({ fliId: i.fliId, qty: i.got, locationId: i.locationId || '' })),
+        damaged: state.items.filter((i) => i.verified && i.dmg > 0).map((i) => ({ fliId: i.fliId, qty: i.dmg, title: i.title, sku: i.sku || '' })),
+        damagedPhotos: state.dmgPhoto || []
       });
       feedback('ok');
-      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
-      say('Return ' + (data.returnName || '') + ' created for ' + name + (restock ? ', items restocked' : '') +
-        '. Issue the refund in Shopify admin.', 'ok');
+      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; render();
+      say((n ? T('Return ' + (data.returnName || '') + ' created for ' + name + ', items restocked. Issue the refund in Shopify admin.') : '') +
+        (dmg ? (n ? '\n' : '') + T(dmg + ' damaged: sent to the Telegram group.') : ''), 'ok');
       pfReveal($('banner'), 'ok');
     } catch (e) {
       say(e.message, 'bad'); feedback('bad'); $('fulfillBtn').disabled = false;
@@ -1351,7 +1395,7 @@
     catch (e) { if (how === 'manual') say(e.message, 'bad'); return how === 'before'; }   // not reached: the server checks again
     if (!state.order || state.order.name !== name) return true;     // another order was opened meanwhile
     if (data.done) {
-      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
+      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; render();
       say('Order ' + name + ' was fulfilled meanwhile (in Shopify or on another phone).', 'warn'); feedback('warn'); loadList();
       return false;
     }
@@ -1406,7 +1450,7 @@
       });
       feedback('ok');
       const name = state.order.name, tn = state.tracking && state.tracking.number;
-      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
+      state.order = null; state.items = []; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; render();
       say(tn ? 'Order ' + name + ' fulfilled with Bosta tracking ' + tn + '. Scan the next order.' : 'Order ' + name + ' fulfilled. Scan the next order.', 'ok');
       pfReveal($('banner'), 'ok');   // the result in view, also when the page was scrolled down
       loadList();
@@ -1416,13 +1460,13 @@
   }
 
   $('resetBtn').addEventListener('click', function () {
-    state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = ''; render();
+    state.order = null; state.items = []; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; render();
     say(idleMsg());
     renderOrders();
   });
 
   // anything counted on the open order (received units, or Receive's rejected / cancelled counts)
-  function hasScans() { return totalGot() > 0 || state.items.some(function (i) { return i.rej > 0 || i.can > 0; }); }
+  function hasScans() { return totalGot() > 0 || state.items.some(function (i) { return i.rej > 0 || i.can > 0 || i.dmg > 0; }); }
 
   // ---------- mode ----------
   async function setMode(m, initial) {
@@ -1438,7 +1482,7 @@
     $('modeLabel').textContent = m === 'return' ? 'Returns' : m === 'receive' ? 'Receive' : m === 'check' ? 'Check' : 'Fulfill';
     state.check = null;
     document.querySelectorAll('#modes button').forEach(function (x) { x.classList.toggle('on', x.dataset.m === m); });
-    state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = '';
+    state.order = null; state.items = []; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = '';
     render();
     if (!initial) {
       say(idleMsg());
@@ -1492,7 +1536,7 @@
   window.addEventListener('message', async function (e) {
     if (ONLY || e.origin !== location.origin || !e.data || e.data.type !== 'pf-open-order' || state.busy) return;
     if (state.order && hasScans() && !await pfConfirm(T('Discard the scans for ' + state.order.name + '?'), { ok: 'Discard', danger: true })) return;
-    state.order = null; state.items = []; state.tracking = null; state.photo = null; state.pendingRef = '';
+    state.order = null; state.items = []; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = '';
     if (state.mode !== 'fulfill') setMode('fulfill', true); else render();
     loadOrder(String(e.data.order || ''));
   });
