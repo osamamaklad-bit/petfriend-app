@@ -982,6 +982,28 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = tp({ action: 'staffRemind', id: mona.id, message: 'Today please' });
   check('Reminder: all of an employee\'s open tasks at once, with buttons', [r, dm().map(x => x.body.text.slice(0, 40))],
     r.ok && r.count >= 1 && dm().some(x => /تذكير بمهامك المفتوحة/.test(x.body.text) && x.body.reply_markup.inline_keyboard.length === r.count) && grp().some(x => /بمهامه المفتوحة/.test(x.body.text)));
+  // the group copy is the manager's own action: sent even when automatic task notices are silenced; the reply says so
+  props.TELEGRAM_OFF = 'tasks'; ctx.__tg = [];
+  r = tp({ action: 'taskRemind', id: rt });
+  check('Reminder: the group gets it even with tasks in TELEGRAM_OFF', [r.group, grp().length], r.ok && r.group === true && grp().some(x => /تذكير لـ Mona/.test(x.body.text)));
+  delete props.TELEGRAM_OFF;
+  // the group was upgraded to a supergroup: Telegram names the new id, it is saved and the message sent again
+  const realTg = ctx.UrlFetchApp.fetch, oldChat = props.TELEGRAM_CHAT_ID;
+  ctx.UrlFetchApp.fetch = (url, o) => url.includes('api.telegram.org') && JSON.parse(o.payload || '{}').chat_id === oldChat
+    ? { getResponseCode: () => 400, getContentText: () => '{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":-1009998887}}' }
+    : realTg(url, o);
+  ctx.__tg = [];
+  r = tp({ action: 'staffRemind', id: mona.id });
+  check('Telegram: group moved to a supergroup -> new id saved, message sent there', [props.TELEGRAM_CHAT_ID, r.group, ctx.__tg.map(x => x.body.chat_id)],
+    r.ok && r.group === true && props.TELEGRAM_CHAT_ID === '-1009998887' && ctx.__tg.some(x => x.body.chat_id === '-1009998887'));
+  ctx.__tg = [];
+  const tgOk = ctx.tgGroup_('hello');
+  check('Telegram: tgGroup_ (buttons) also follows the moved group', ctx.__tg.map(x => x.body.chat_id), !!tgOk && ctx.__tg[0].body.chat_id === '-1009998887');
+  ctx.UrlFetchApp.fetch = (url, o) => url.includes('api.telegram.org') && /sendMessage/.test(url) && JSON.parse(o.payload || '{}').chat_id === props.TELEGRAM_CHAT_ID
+    ? { getResponseCode: () => 403, getContentText: () => '{"ok":false,"description":"Forbidden: bot was kicked from the supergroup chat"}' } : realTg(url, o);
+  r = tp({ action: 'taskRemind', id: rt });
+  check('Reminder: the group refused it -> the reply says so', [r.group, r.groupWhy], r.ok && r.group === false && r.groupWhy === 'refused');
+  ctx.UrlFetchApp.fetch = realTg; props.TELEGRAM_CHAT_ID = oldChat;
   r = tp({ action: 'staffRemind', id: ali.id });
   check('Reminder: an employee without open tasks -> clear message', r, r.ok === false && /no open tasks/.test(r.error) || r.ok);
   ctx.__today = undefined;

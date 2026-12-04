@@ -492,7 +492,7 @@
     await run('Sending...', async function () {
       const r = await api({ action: 'taskRemind', id: t.id, message: v.message });
       await load(true);
-      say(r.sent ? 'Reminder sent on Telegram.' : 'The employee has not linked Telegram yet: the reminder went to the group only.', r.sent ? 'ok' : 'bad');
+      remindSaid(r);
     });
   }
   async function remindAll(e, n) {
@@ -501,8 +501,18 @@
     await run('Sending...', async function () {
       const r = await api({ action: 'staffRemind', id: e.id, message: v.message });
       await load(true);
-      say(r.sent ? 'Reminder sent on Telegram.' : 'The employee has not linked Telegram yet: the reminder went to the group only.', r.sent ? 'ok' : 'bad');
+      remindSaid(r);
     });
+  }
+  // what really happened: the employee (linked or not) and the group copy (sent, not set up, or refused by Telegram)
+  function remindSaid(r) {
+    if (r.group !== false) return say(r.sent ? 'Reminder sent to the employee and the group on Telegram.'
+      : 'The employee has not linked Telegram yet: the reminder went to the group only.', r.sent ? 'ok' : 'warn');
+    const setup = r.groupWhy === 'setup';
+    say(r.sent ? (setup ? 'Reminder sent to the employee. Not sent to the group: the Telegram group is not set up on the server.'
+      : 'Reminder sent to the employee. Telegram refused the copy to the group: check that the bot is still in the group.')
+      : (setup ? 'Not sent: the employee has not linked Telegram and the Telegram group is not set up on the server.'
+      : 'Not sent: the employee has not linked Telegram, and Telegram refused the message to the group: check that the bot is still in the group.'), 'bad');
   }
   async function delTask(t) {
     if (!(await pfConfirm(T('Delete this task?') + '\n' + t.title, { ok: 'Delete', danger: true }))) return;

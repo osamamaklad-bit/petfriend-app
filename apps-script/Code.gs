@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-03.2';
+const SERVER_VERSION = '2026-12-04.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -2020,13 +2020,28 @@ function tgSend_(text) {
   const token = P.getProperty('TELEGRAM_BOT_TOKEN'), chat = P.getProperty('TELEGRAM_CHAT_ID');
   if (!token || !chat) return false;
   try {
-    const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
-      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify({ chat_id: chat, text: String(text).slice(0, 4000), disable_web_page_preview: true })
-    });
+    const go = function (id) {
+      return UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
+        method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        payload: JSON.stringify({ chat_id: id, text: String(text).slice(0, 4000), disable_web_page_preview: true })
+      });
+    };
+    let res = go(chat);
+    const moved = res.getResponseCode() !== 200 && tgMigrated_(chat, res.getContentText());
+    if (moved) res = go(moved);
     if (res.getResponseCode() !== 200) { console.error('Telegram ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300)); return false; }
     return true;
   } catch (e) { console.error('Telegram', e.message); return false; }   // never logError_ here: it would notify again
+}
+/** The group was upgraded to a supergroup: Telegram refuses the old id and names the new one (migrate_to_chat_id).
+ *  Saves it as TELEGRAM_CHAT_ID (only when the refused id is the saved group) and returns it, else ''. */
+function tgMigrated_(chat, body) {
+  let j = null; try { j = JSON.parse(body); } catch (e) {}
+  const to = j && j.parameters && j.parameters.migrate_to_chat_id;
+  if (!to || String(chat) !== String(P.getProperty('TELEGRAM_CHAT_ID') || '')) return '';
+  P.setProperty('TELEGRAM_CHAT_ID', String(to));
+  console.warn('Telegram group moved to ' + to + ': TELEGRAM_CHAT_ID updated');
+  return String(to);
 }
 /** Editor, once: after adding the bot to the group and writing any message there, finds the group and saves its id. */
 function telegramFindChat() {
@@ -2344,15 +2359,15 @@ function taskRemind_(r, who) {
     text: ('🔔 تذكير بمهمة' + (late ? ' (متأخرة)' : '') + '\n\n' + t.Title + (t.Notes ? '\n\n📝 ' + t.Notes : '') + '\n\n⏰ الموعد النهائي: ' + dueText_(t.Due) +
       (msg ? '\n\n💬 ' + msg : '')).slice(0, 4000),
     reply_markup: { inline_keyboard: [[{ text: '✅ أنجزت', callback_data: 'td:' + t.Id }]] } }) : false;
-  tgNotify_('tasks', '🔔 تذكير لـ ' + emp.Name + ': ' + t.Title + '\n⏰ ' + dueText_(t.Due) + (late ? ' (متأخرة)' : '') + (msg ? '\n💬 ' + msg : ''));
+  const group = tgRemindGroup_('🔔 تذكير لـ ' + emp.Name + ': ' + t.Title + '\n⏰ ' + dueText_(t.Due) + (late ? ' (متأخرة)' : '') + (msg ? '\n💬 ' + msg : ''));
   withTaskLock_(function () {
     const cur = tRows_('Tasks').filter(function (x) { return x.Id === t.Id; })[0];
     cur.Reminders = (Number(cur.Reminders) || 0) + 1; cur.LastReminder = new Date(); tPut_('Tasks', cur);
     t.Reminders = cur.Reminders; t.LastReminder = cur.LastReminder;
   });
-  logActivity_('Tasks', 'reminder', t.Title, 1, { employee: emp.Name, sent: sent });
+  logActivity_('Tasks', 'reminder', t.Title, 1, { employee: emp.Name, sent: sent, group: group.sent });
   const names = {}; names[emp.Id] = emp.Name;
-  return { ok: true, sent: sent, linked: !!emp.ChatId, task: taskOut_(t, names) };
+  return { ok: true, sent: sent, linked: !!emp.ChatId, group: group.sent, groupWhy: group.why, task: taskOut_(t, names) };
 }
 function staffRemind_(r, who) {
   needManager_(who);
@@ -2362,14 +2377,21 @@ function staffRemind_(r, who) {
   if (!open.length) throw uerr_('This employee has no open tasks');
   const msg = String(r.message || '').trim().slice(0, 300);
   const sent = emp.ChatId ? !!sendOpenList_(emp, '🔔 تذكير بمهامك المفتوحة (' + open.length + ')' + (msg ? '\n💬 ' + msg : '')) : false;
-  tgNotify_('tasks', '🔔 تذكير لـ ' + emp.Name + ' بمهامه المفتوحة: ' + open.length + (msg ? '\n💬 ' + msg : ''));
+  const group = tgRemindGroup_('🔔 تذكير لـ ' + emp.Name + ' بمهامه المفتوحة: ' + open.length + (msg ? '\n💬 ' + msg : ''));
   withTaskLock_(function () {
     tRows_('Tasks').forEach(function (t) {
       if (t.EmployeeId === emp.Id && t.Status === 'open') { t.Reminders = (Number(t.Reminders) || 0) + 1; t.LastReminder = new Date(); tPut_('Tasks', t); }
     });
   });
-  logActivity_('Tasks', 'reminder all', emp.Name, open.length, { sent: sent });
-  return { ok: true, sent: sent, linked: !!emp.ChatId, count: open.length };
+  logActivity_('Tasks', 'reminder all', emp.Name, open.length, { sent: sent, group: group.sent });
+  return { ok: true, sent: sent, linked: !!emp.ChatId, group: group.sent, groupWhy: group.why, count: open.length };
+}
+/** The group copy of a manual reminder: the manager asked for it, so it is sent even when `tasks` is in TELEGRAM_OFF
+ *  (that switch silences the automatic task notices). Returns {sent, why}: why = 'setup' (no bot token / group id) or
+ *  'refused' (Telegram refused it: bot removed from the group, wrong group id). */
+function tgRemindGroup_(text) {
+  if (!P.getProperty('TELEGRAM_BOT_TOKEN') || !P.getProperty('TELEGRAM_CHAT_ID')) return { sent: false, why: 'setup' };
+  return tgSend_(text) ? { sent: true, why: '' } : { sent: false, why: 'refused' };
 }
 function taskDelete_(r, who) {
   needManager_(who);
@@ -2484,12 +2506,16 @@ function makeRepeats_(ymd, notify, onlyId) {
 }
 
 // ---- Telegram: messages to one employee, the bot's inbox (every minute), the morning summary
-function tgApi_(method, payload) {
+function tgApi_(method, payload, retried) {
   const token = P.getProperty('TELEGRAM_BOT_TOKEN');
   if (!token) return null;
   const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(payload || {}) });
   let j = null; try { j = JSON.parse(res.getContentText()); } catch (e) {}
+  if ((!j || !j.ok) && payload && payload.chat_id && !retried) {
+    const to = tgMigrated_(payload.chat_id, res.getContentText());
+    if (to) return tgApi_(method, Object.assign({}, payload, { chat_id: to }), true);
+  }
   if (!j || !j.ok) { console.error('Telegram ' + method + ' ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300)); return null; }
   return j.result;
 }

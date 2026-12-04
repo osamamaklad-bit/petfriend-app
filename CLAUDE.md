@@ -282,7 +282,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - Manual reminders (manager only, on top of the automatic notices): "🔔 Remind" on an open task (`taskRemind`, optional
     message, sent again with the done button, copy to the group, counted in `Reminders` / `LastReminder`) and
     "🔔 Remind about all tasks" on an employee (`staffRemind`, the open-task list with buttons). An employee who has not
-    linked Telegram: only the group gets it (the app says so). Older sheets get new column headings automatically (`tSheet_`).
+    linked Telegram: only the group gets it (the app says so). The group copy (`tgRemindGroup_`) is sent even when
+    `tasks` is in `TELEGRAM_OFF` (owner, 2026-12-04: reminders did not reach the group); replies carry `group` / `groupWhy`
+    (`setup` | `refused`) and the app says what really happened. A group upgraded to a supergroup: Telegram's
+    `migrate_to_chat_id` is saved as `TELEGRAM_CHAT_ID` and the message sent again (`tgMigrated_`, in `tgSend_` and `tgApi_`). Older sheets get new column headings automatically (`tSheet_`).
 - Customer service (own tab, `customers/index.html`; actions `reqInit`, `reqSave`, `reqStatus`, same Tasks pass so each
   entry records who wrote it; sheet `Requests`): order cancel / change requests (open → done / rejected), inspection
   requests (pending → allowed / denied: two buttons in the Telegram group, `ia:` / `in:` callbacks handled by `tgPoll`,
