@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-04.2';
+const SERVER_VERSION = '2026-12-04.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -784,12 +784,13 @@ const RECEIVE_API = '2026-10';
 // expiry date on the product. Each is "namespace.key"; defaults below (they match the store's
 // definitions), change with the Script Properties named here.
 const ITEM_META = {
-  // the expiry dates can be edited anywhere; bin locations only in Receive (Purchase orders tab) and Check (owner, 2026-12-04)
+  // the expiry date can be edited anywhere; bin locations only in Receive (Purchase orders tab) and Check (owner, 2026-12-04)
   binVariant: { prop: 'BIN_VARIANT_METAFIELD',    def: 'custom.bin_location', owner: 'variant', alias: 'vBin', type: 'single_line_text_field', editable: ['receive', 'check'], label: 'Variant bin' },
   binProduct: { prop: 'BIN_PRODUCT_METAFIELD',    def: 'custom.bin_location', owner: 'product', alias: 'pBin', type: 'single_line_text_field', editable: ['receive', 'check'], label: 'Product bin' },
   expProduct: { prop: 'EXPIRY_METAFIELD',         def: 'custom.expiry_date',  owner: 'product', alias: 'pExp', type: 'date', editable: true, label: 'Expiry date' },
-  // the expiry date of the batch before the current one (stock of both can be on the shelf)
-  expPrevProduct: { prop: 'EXPIRY_PREV_METAFIELD', def: 'custom.expiry_date_of_previous_batch', owner: 'product', alias: 'pExpPrev', type: 'date', editable: true, label: 'Expiry date of previous batch' }
+  // the expiry date of the batch before the current one (stock of both can be on the shelf): shown, never edited from
+  // the app (owner, 2026-12-04: locked in Check and Purchase orders; edit it in Shopify)
+  expPrevProduct: { prop: 'EXPIRY_PREV_METAFIELD', def: 'custom.expiry_date_of_previous_batch', owner: 'product', alias: 'pExpPrev', type: 'date', editable: false, label: 'Expiry date of previous batch' }
 };
 function metaKey_(name) {
   const f = ITEM_META[name];

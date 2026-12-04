@@ -727,16 +727,13 @@ check('Edits log: nothing logged when nothing changed', sheets.Edits.getLastRow(
 r = post({ action: 'setItemMeta', key: 'kkk', variantId: 'V1', where: 'receive', title: 'Kitten 2kg', values: { expProduct: 'soon' } });
 check('Edits log: a refused value is not logged', sheets.Edits.getLastRow() - editsBefore, r.ok === false && sheets.Edits.getLastRow() === editsBefore + 5);
 
-// ---- expiry date of the previous batch (product metafield custom.expiry_date_of_previous_batch)
-const eb = sheets.Edits.getLastRow();
+// ---- expiry date of the previous batch: shown, but locked in Check and Purchase orders (owner, 2026-12-04)
+const eb = sheets.Edits.getLastRow(), setsBefore = (ctx.__sets || []).length;
 r = post({ action: 'setItemMeta', key: 'kkk', variantId: 'V1', where: 'check', title: 'Kitten 2kg', sku: 'RC2', values: { expPrevProduct: '2026-12-15' } });
-check('Previous batch expiry: saved as a date on the product (from Check too)', ctx.__sets, r.ok && r.changed === 1 && r.values.expPrevProduct === '2026-12-15'
-  && ctx.__sets.some(m => m.ownerId === 'P1' && m.namespace === 'custom' && m.key === 'expiry_date_of_previous_batch' && m.type === 'date' && m.value === '2026-12-15'));
-check('Previous batch expiry: logged in Edits', sheets.Edits.rows[eb], sheets.Edits.getLastRow() === eb + 1 && sheets.Edits.rows[eb].slice(4).join('|') === 'Expiry date of previous batch||2026-12-15');
-r = post({ action: 'setItemMeta', key: 'kkk', variantId: 'V1', where: 'receive', values: { expPrevProduct: 'last month' } });
-check('Previous batch expiry: must be a date', r, r.ok === false && /Expiry date of previous batch must be a date/.test(r.error));
+check('Previous batch expiry: locked in Check (ignored, nothing logged)', r, r.ok && r.changed === 0 && sheets.Edits.getLastRow() === eb
+  && !(ctx.__sets || []).slice(setsBefore).some(m => m.key === 'expiry_date_of_previous_batch'));
 r = post({ action: 'setItemMeta', key: 'kkk', variantId: 'V1', where: 'receive', title: 'Kitten 2kg', values: { expPrevProduct: '' } });
-check('Previous batch expiry: emptied = removed', ctx.__dels, r.ok && r.values.expPrevProduct === '' && ctx.__dels.some(m => m.key === 'expiry_date_of_previous_batch'));
+check('Previous batch expiry: locked in Purchase orders (not removed either)', r, r.ok && r.changed === 0 && !(ctx.__dels || []).some(m => m.key === 'expiry_date_of_previous_batch'));
 r = post({ action: 'getOrder', key: 'kkk', query: '1007' });
 check('Fulfill / Receive / Check items carry expPrevProduct', r.items && Object.keys(r.items[0]), r.ok && 'expPrevProduct' in r.items[0]);
 

@@ -1034,13 +1034,12 @@
     const it = state.items[idx];
     if (!it || state.busy) return;
     const exp = it.expProduct || '';
-    // Purchase orders: bin locations (variant and product) and the expiry date; every change goes to the Edits log
+    // Purchase orders: bin locations (variant and product) and the expiry date (the previous batch's is locked); every change goes to the Edits log
     const v = await pfSettings({ title: it.title, fields: [
       { key: 'binVariant', label: 'Variant bin', value: it.binVariant || '' },
       { key: 'binProduct', label: 'Product bin', hint: 'Several bins: separate them with commas.', value: it.binProduct || '' },
       // date picker when the stored value is a plain date (or empty); otherwise keep it as text
-      { key: 'expProduct', label: 'Expiry date', type: (!exp || /^\d{4}-\d{2}-\d{2}$/.test(exp)) ? 'date' : 'text', value: exp },
-      { key: 'expPrevProduct', label: 'Expiry date of previous batch', type: dateType(it.expPrevProduct), value: it.expPrevProduct || '' }
+      { key: 'expProduct', label: 'Expiry date', type: (!exp || /^\d{4}-\d{2}-\d{2}$/.test(exp)) ? 'date' : 'text', value: exp }
     ] });
     if (!v) return;
     state.busy = true;
@@ -1224,12 +1223,11 @@
     }
     if (!ed || state.busy) return;
     const it = state.check.items[+ed.dataset.chkEdit], exp = it.expProduct || '';
-    // Check (owner, 2026-12-04): bin locations (variant and product) and the expiry dates; every change goes to the Edits log
+    // Check (owner, 2026-12-04): bin locations (variant and product) and the expiry date (the previous batch's is locked); every change goes to the Edits log
     const v = await pfSettings({ title: it.title, fields: [
       { key: 'binVariant', label: 'Variant bin', value: it.binVariant || '' },
       { key: 'binProduct', label: 'Product bin', hint: 'Several bins: separate them with commas.', value: it.binProduct || '' },
-      { key: 'expProduct', label: 'Expiry date', type: dateType(exp), value: exp },
-      { key: 'expPrevProduct', label: 'Expiry date of previous batch', type: dateType(it.expPrevProduct), value: it.expPrevProduct || '' }] });
+      { key: 'expProduct', label: 'Expiry date', type: dateType(exp), value: exp }] });
     if (!v) return;
     state.busy = true; say('Saving ' + it.title + '...');
     try {
