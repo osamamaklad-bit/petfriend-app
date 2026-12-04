@@ -1207,7 +1207,7 @@
       box.appendChild(facts);
       el.appendChild(box);
       const acts = document.createElement('div'); acts.className = 'acts';
-      const e1 = document.createElement('button'); e1.className = 'ghost'; e1.textContent = 'Edit expiry dates'; e1.dataset.chkEdit = idx;
+      const e1 = document.createElement('button'); e1.className = 'ghost'; e1.textContent = 'Edit bin / expiry'; e1.dataset.chkEdit = idx;
       const e2 = document.createElement('button'); e2.className = 'ghost'; e2.textContent = 'Print label'; e2.dataset.chkLabel = idx;
       acts.appendChild(e1); acts.appendChild(e2); el.appendChild(acts);
       list.appendChild(el);
@@ -1224,13 +1224,20 @@
     }
     if (!ed || state.busy) return;
     const it = state.check.items[+ed.dataset.chkEdit], exp = it.expProduct || '';
-    const v = await pfSettings({ title: it.title, fields: [{ key: 'expProduct', label: 'Expiry date', type: dateType(exp), value: exp },
+    // Check (owner, 2026-12-04): bin locations (variant and product) and the expiry dates; every change goes to the Edits log
+    const v = await pfSettings({ title: it.title, fields: [
+      { key: 'binVariant', label: 'Variant bin', value: it.binVariant || '' },
+      { key: 'binProduct', label: 'Product bin', hint: 'Several bins: separate them with commas.', value: it.binProduct || '' },
+      { key: 'expProduct', label: 'Expiry date', type: dateType(exp), value: exp },
       { key: 'expPrevProduct', label: 'Expiry date of previous batch', type: dateType(it.expPrevProduct), value: it.expPrevProduct || '' }] });
     if (!v) return;
     state.busy = true; say('Saving ' + it.title + '...');
     try {
       const r = await api({ action: 'setItemMeta', variantId: it.variantId, values: v, where: 'check', title: it.title, sku: it.sku || it.barcode || '' });
-      state.check.items.forEach(function (x) { if (x.productId === it.productId) { x.expProduct = r.values.expProduct; x.expPrevProduct = r.values.expPrevProduct; } });
+      state.check.items.forEach(function (x) {
+        if (x.variantId && x.variantId === it.variantId) x.binVariant = r.values.binVariant;
+        if (x.productId === it.productId) { x.binProduct = r.values.binProduct; x.expProduct = r.values.expProduct; x.expPrevProduct = r.values.expPrevProduct; }
+      });
       renderCheck();
       say(r.changed ? 'Saved for ' + it.title : 'No changes', 'ok'); feedback('ok');
     } catch (err) { say(err.message, 'bad'); feedback('bad'); }

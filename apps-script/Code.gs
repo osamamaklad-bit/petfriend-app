@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-04.1';
+const SERVER_VERSION = '2026-12-04.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -784,9 +784,9 @@ const RECEIVE_API = '2026-10';
 // expiry date on the product. Each is "namespace.key"; defaults below (they match the store's
 // definitions), change with the Script Properties named here.
 const ITEM_META = {
-  // the expiry date can be edited in Receive and Check; bin locations only in Receive (Purchase orders tab)
-  binVariant: { prop: 'BIN_VARIANT_METAFIELD',    def: 'custom.bin_location', owner: 'variant', alias: 'vBin', type: 'single_line_text_field', editable: 'receive', label: 'Variant bin' },
-  binProduct: { prop: 'BIN_PRODUCT_METAFIELD',    def: 'custom.bin_location', owner: 'product', alias: 'pBin', type: 'single_line_text_field', editable: 'receive', label: 'Product bin' },
+  // the expiry dates can be edited anywhere; bin locations only in Receive (Purchase orders tab) and Check (owner, 2026-12-04)
+  binVariant: { prop: 'BIN_VARIANT_METAFIELD',    def: 'custom.bin_location', owner: 'variant', alias: 'vBin', type: 'single_line_text_field', editable: ['receive', 'check'], label: 'Variant bin' },
+  binProduct: { prop: 'BIN_PRODUCT_METAFIELD',    def: 'custom.bin_location', owner: 'product', alias: 'pBin', type: 'single_line_text_field', editable: ['receive', 'check'], label: 'Product bin' },
   expProduct: { prop: 'EXPIRY_METAFIELD',         def: 'custom.expiry_date',  owner: 'product', alias: 'pExp', type: 'date', editable: true, label: 'Expiry date' },
   // the expiry date of the batch before the current one (stock of both can be on the shelf)
   expPrevProduct: { prop: 'EXPIRY_PREV_METAFIELD', def: 'custom.expiry_date_of_previous_batch', owner: 'product', alias: 'pExpPrev', type: 'date', editable: true, label: 'Expiry date of previous batch' }
@@ -846,7 +846,7 @@ function binValue_(mf) {
   return v;
 }
 
-/** Saves the expiry date for one item (body.values.expProduct). Bin locations sent here are ignored: read-only.
+/** Saves the bin locations and expiry dates of one item (body.values). Bins only with where 'receive' / 'check'.
  *  An empty value removes the metafield. Uses the type of the store's metafield definition when there is one. */
 function setItemMeta_(body) {
   if (!body.variantId) throw new Error('Missing item');
@@ -858,7 +858,7 @@ function setItemMeta_(body) {
   Object.keys(ITEM_META).forEach(function (n) {
     if (!Object.prototype.hasOwnProperty.call(vals, n)) return;
     const ed = ITEM_META[n].editable;
-    if (!ed || (ed !== true && ed !== body.where)) return;   // bin locations: only from Receive (Purchase orders)
+    if (!ed || (ed !== true && ed.indexOf(String(body.where || '')) < 0)) return;   // bin locations: only from Receive and Check
     const f = ITEM_META[n], k = metaKey_(n), host = f.owner === 'variant' ? cur : cur.product;
     const existing = host[f.alias], v = String(vals[n] == null ? '' : vals[n]).trim();
     if (v === binValue_(existing)) return;                        // unchanged

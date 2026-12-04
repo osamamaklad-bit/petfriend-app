@@ -124,8 +124,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - Rejected and Cancelled counts per item; Rejected needs the item scanned.
   - Draft shipments are marked in transit, then received.
   - Every inventory mutation sends an `@idempotent` key.
-- Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive** (Purchase
-  orders tab: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'`). The product expiry date
+- Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive and Check**
+  (Purchase orders tab and Check: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'` or `'check'`,
+  owner 2026-12-04). The product expiry date
   (`custom.expiry_date`) and the expiry date of the previous batch (`custom.expiry_date_of_previous_batch`, product
   metafield, `EXPIRY_PREV_METAFIELD`) can be edited in Receive and Check. When the previous batch date is set (and differs
   from the current one), Fulfill and the Pick list show "Old batch first" (red "do not send it" when it has expired);
@@ -141,7 +142,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   (`SHOP`, `CLIENT_ID`, `CLIENT_SECRET`; SHOP in any form); if Shopify refuses that login it uses the Orders app login for
   the same store (one Errors line, retried after an hour). Shopify web pages give a clear error, never "Unexpected token".
 - Check (Orders tab): `lookupProduct` finds variants by barcode or SKU (numeric codes also with 12/13/14-digit
-  zero padding), then by name; read-only except the expiry date. Shopify 2026 variants can have several
+  zero padding), then by name; read-only except the bin locations and expiry dates. Shopify 2026 variants can have several
   barcodes (`barcodes`); `barcode` is deprecated but still returns the first one.
 - Expiry report (Today): active products with `custom.expiry_date` past or within 90 days, cached 1 hour.
 - Weekly expiry alert (Telegram group, kind `expiry`): `expiryWeeklyAlert`, every Saturday ~10:00 (daily trigger that sends
