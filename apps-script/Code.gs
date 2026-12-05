@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-04.3';
+const SERVER_VERSION = '2026-12-05.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -320,6 +320,7 @@ const ORDER_ACTIONS = {
   getPO: function (r) { return getPO_(r); },
   receivePO: function (r) { return receivePO_(r); },
   addPOBarcode: function (r) { return addPOBarcode_(r); },
+  addBarcode: function (r) { return addCheckBarcode_(r); },
   setItemMeta: function (r) { return setItemMeta_(r); },
   listPickLists: function () { return listPickLists_(); },
   getPickList: function (r) { return getPickList_(r.id); },
@@ -1192,17 +1193,32 @@ function codeNorm_(c) { return String(c || '').replace(/[\s-]/g, '').toUpperCase
  * code already used anywhere in the store (barcode or SKU of any variant, this one included) is refused: no duplicates.
  * Every addition is written to the Edits log. */
 const BARCODES_MAX = 20;
-function addPOBarcode_(r) {
+function barcodeCode_(r) {
   const code = String((r && r.code) || '').trim();
   if (!code) throw uerr_('Scan or type the new barcode');
   if (!/^[A-Za-z0-9][A-Za-z0-9\-.]{3,47}$/.test(code)) throw uerr_('Not a valid barcode: ' + code.slice(0, 50) + ' (4 to 48 letters or digits)');
-  const vid = String(r.variantId || '');
-  if (!vid) throw new Error('Missing item');
+  if (!String(r.variantId || '')) throw new Error('Missing item');
+  return code;
+}
+function addPOBarcode_(r) {
+  const code = barcodeCode_(r), vid = String(r.variantId);
   if (!r.po) throw new Error('Missing purchase order');
   // only an item still waiting on this purchase order
   const po = getPO_({ query: r.po });
   const line = po.items.filter(function (i) { return i.variantId === vid; })[0];
   if (!line) throw uerr_('This item is not waiting to be received on ' + po.order.name);
+  return addVariantBarcode_(vid, code, { where: 'receive', po: po.order.name, title: line.title, sku: line.sku || '',
+    // the purchase order's own items (their barcode lists were read in full by getPO_)
+    others: po.items.map(function (i) { return { id: i.variantId, name: i.title, codes: i.barcodes || [i.barcode], sku: i.sku }; }),
+    mine: 'This barcode is already on ' + line.title + ': scan it to receive.' });
+}
+/* Check (owner, 2026-12-05): "＋ Barcode" on a product found in Check adds a barcode to that variant, with the same
+ * rules as Purchase orders (no duplicates in the whole store, 20 at most, logged in Edits). */
+function addCheckBarcode_(r) {
+  const code = barcodeCode_(r);
+  return addVariantBarcode_(String(r.variantId), code, { where: 'check', title: String(r.title || '').slice(0, 200), sku: String(r.sku || '').slice(0, 100), others: [] });
+}
+function addVariantBarcode_(vid, code, o) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const n = codeNorm_(code);
@@ -1210,18 +1226,19 @@ function addPOBarcode_(r) {
     const q = function (v) { return '"' + String(v).replace(/["\\]/g, '') + '"'; };
     const hits = shopifyAt_(RECEIVE_API, 'query($q: String!) { productVariants(first: 20, query: $q) { nodes { id displayName sku barcode barcodes(first: 20) { nodes { value } } } } }',
       { q: codeForms_(code).map(function (c) { return 'barcode:' + q(c) + ' OR sku:' + q(c); }).join(' OR ') }).productVariants.nodes;
-    // 2. the purchase order's own items (their barcode lists were read in full by getPO_)
-    const all = hits.map(function (v) { return { id: v.id, name: v.displayName, codes: barcodes_(v), sku: v.sku }; })
-      .concat(po.items.map(function (i) { return { id: i.variantId, name: i.title, codes: i.barcodes || [i.barcode], sku: i.sku }; }));
-    const dup = all.filter(function (v) { return v.codes.concat([v.sku]).some(function (c) { return c && codeNorm_(c) === n; }); })[0];
-    if (dup) throw uerr_(dup.id === vid ? 'This barcode is already on ' + line.title + ': scan it to receive.'
-      : 'Barcode ' + code + ' is already used by ' + (dup.name || 'another product') + '. Not saved: a barcode can belong to one product only.');
-    // 3. add it to the variant's barcodes (the whole list is sent: Shopify replaces it)
-    const cur = shopifyAt_(RECEIVE_API, 'query($id: ID!) { productVariant(id: $id) { id barcode barcodes(first: 20) { nodes { value type } } product { id } } }', { id: vid }).productVariant;
+    // 2. the variant itself as it is now (its whole barcode list and SKU), and the caller's own items
+    const cur = shopifyAt_(RECEIVE_API, 'query($id: ID!) { productVariant(id: $id) { id barcode barcodes(first: 20) { nodes { value type } } displayName sku product { id } } }', { id: vid }).productVariant;
     if (!cur) throw new Error('Item not found in Shopify');
+    const title = o.title || cur.displayName || 'Item', sku = o.sku || cur.sku || '';
     let list = ((cur.barcodes && cur.barcodes.nodes) || []).map(function (b) { return b.type ? { value: b.value, type: b.type } : { value: b.value }; });
     if (!list.length && cur.barcode) list = [{ value: cur.barcode }];
-    if (list.length >= BARCODES_MAX) throw uerr_(line.title + ' already has ' + BARCODES_MAX + ' barcodes (the most Shopify allows)');
+    const all = hits.map(function (v) { return { id: v.id, name: v.displayName, codes: barcodes_(v), sku: v.sku }; })
+      .concat(o.others || []).concat([{ id: vid, name: title, codes: list.map(function (b) { return b.value; }), sku: cur.sku }]);
+    const dup = all.filter(function (v) { return v.codes.concat([v.sku]).some(function (c) { return c && codeNorm_(c) === n; }); })[0];
+    if (dup) throw uerr_(dup.id === vid ? (o.mine || 'This barcode is already on ' + title + '.')
+      : 'Barcode ' + code + ' is already used by ' + (dup.name || 'another product') + '. Not saved: a barcode can belong to one product only.');
+    // 3. add it to the variant's barcodes (the whole list is sent: Shopify replaces it)
+    if (list.length >= BARCODES_MAX) throw uerr_(title + ' already has ' + BARCODES_MAX + ' barcodes (the most Shopify allows)');
     const before = list.map(function (b) { return b.value; });
     list.push({ value: code });
     const m = shopifyAt_(RECEIVE_API, 'mutation($p: ID!, $v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: $p, variants: $v) {' +
@@ -1230,8 +1247,8 @@ function addPOBarcode_(r) {
     userErrors_(m.userErrors);
     const saved = (m.productVariants || []).filter(function (v) { return v.id === vid; })[0];
     const now = saved ? barcodes_(saved) : before.concat([code]);
-    logEdits_({ where: 'receive', po: po.order.name, title: line.title, sku: line.sku || '' }, [{ field: 'Barcode (added)', from: before.join(', '), to: code }]);
-    logActivity_('Orders', 'add barcode', po.order.name, 1, { code: code, item: line.title });
+    logEdits_({ where: o.where, po: o.po, title: title, sku: sku }, [{ field: 'Barcode (added)', from: before.join(', '), to: code }]);
+    logActivity_('Orders', 'add barcode', o.po || 'Check', 1, { code: code, item: title });
     return { ok: true, code: code, barcodes: now, barcode: (saved && saved.barcode) || now[0] || '' };
   } finally { lock.releaseLock(); }
 }

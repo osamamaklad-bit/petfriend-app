@@ -940,6 +940,7 @@
     [/^(\d+) items? ha(?:s|ve) no weight in Shopify \(not counted in the weight\)\.$/, '$1 منتج بلا وزن في شوبيفاي (لم يُحسب في الوزن).'],
     [/^Barcode (.+) is already used by (.+)\. Not saved: a barcode can belong to one product only\.$/, 'الباركود $1 مستخدم بالفعل للمنتج $2. لم يُحفظ: الباركود الواحد لمنتج واحد فقط.'],
     [/^This barcode is already on (.+): scan it to receive\.$/, 'هذا الباركود موجود بالفعل على $1: امسحه للاستلام.'],
+    [/^This barcode is already on (.+)\.$/, 'هذا الباركود موجود بالفعل على $1.'],
     [/^This item is not waiting to be received on (.+)$/, 'هذا المنتج غير منتظر للاستلام في $1'],
     [/^Not a valid barcode: (.+) \(4 to 48 letters or digits\)$/, 'باركود غير صالح: $1 (من 4 إلى 48 حرفًا أو رقمًا)'],
     [/^(.+) already has (\d+) barcodes \(the most Shopify allows\)$/, 'المنتج $1 لديه بالفعل $2 باركود (الحد الأقصى في شوبيفاي)'],

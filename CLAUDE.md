@@ -142,7 +142,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   (`SHOP`, `CLIENT_ID`, `CLIENT_SECRET`; SHOP in any form); if Shopify refuses that login it uses the Orders app login for
   the same store (one Errors line, retried after an hour). Shopify web pages give a clear error, never "Unexpected token".
 - Check (Orders tab): `lookupProduct` finds variants by barcode or SKU (numeric codes also with 12/13/14-digit
-  zero padding), then by name; read-only except the bin locations and the expiry date. Shopify 2026 variants can have several
+  zero padding), then by name; read-only except the bin locations and the expiry date. "＋ Barcode" on a Check card (owner,
+  2026-12-05; `addBarcode`: `variantId`, `code`, `title`, `sku`) adds a barcode to that variant with the same rules as
+  Purchase orders (`addVariantBarcode_`, shared with `addPOBarcode_`: no code used by any variant in the store, max 20,
+  Edits "Barcode (added)" with where Check, Activity `add barcode`). Shopify 2026 variants can have several
   barcodes (`barcodes`); `barcode` is deprecated but still returns the first one.
 - Expiry report (Today): active products with `custom.expiry_date` past or within 90 days, cached 1 hour.
 - Weekly expiry alert (Telegram group, kind `expiry`): `expiryWeeklyAlert`, every Saturday ~10:00 (daily trigger that sends

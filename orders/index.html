@@ -1208,13 +1208,15 @@
       const acts = document.createElement('div'); acts.className = 'acts';
       const e1 = document.createElement('button'); e1.className = 'ghost'; e1.textContent = 'Edit bin / expiry'; e1.dataset.chkEdit = idx;
       const e2 = document.createElement('button'); e2.className = 'ghost'; e2.textContent = 'Print label'; e2.dataset.chkLabel = idx;
-      acts.appendChild(e1); acts.appendChild(e2); el.appendChild(acts);
+      const e3 = document.createElement('button'); e3.className = 'ghost'; e3.textContent = '＋ Barcode'; e3.dataset.chkBc = idx;
+      acts.appendChild(e1); acts.appendChild(e3); acts.appendChild(e2); el.appendChild(acts);
       list.appendChild(el);
     });
   }
   $('list').addEventListener('click', async function (e) {
     if (!isChk() || !state.check) return;
-    const lb = e.target.closest('button[data-chk-label]'), ed = e.target.closest('button[data-chk-edit]');
+    const lb = e.target.closest('button[data-chk-label]'), ed = e.target.closest('button[data-chk-edit]'), bc = e.target.closest('button[data-chk-bc]');
+    if (bc) { chkAddBarcode(+bc.dataset.chkBc); return; }
     if (lb) {
       const it = state.check.items[+lb.dataset.chkLabel];
       openLabels([{ title: it.title, barcode: it.barcode || (it.barcodes && it.barcodes[0]) || '', sku: it.sku || '', binVariant: it.binVariant || '',
@@ -1241,6 +1243,26 @@
     } catch (err) { say(err.message, 'bad'); feedback('bad'); }
     finally { state.busy = false; }
   });
+
+  // Check (owner, 2026-12-05): "＋ Barcode" adds a barcode to the variant found (the ones it has stay), with the same
+  // rules as Purchase orders: the server refuses a code any product in the store already uses (barcode or SKU).
+  async function chkAddBarcode(idx) {
+    const it = state.check && state.check.items[idx];
+    if (!it || state.busy) return;
+    const v = await pfSettings({ title: it.title, fields: [{ key: 'code', label: 'New barcode', value: '',
+      hint: 'Scan it with the barcode scanner or type it. It is added to the barcodes the item already has. A barcode another product uses is not accepted.' }] });
+    const code = v && String(v.code || '').trim();
+    if (!code) return;
+    state.busy = true;
+    say('Saving barcode ' + code + '...');
+    try {
+      const r = await api({ action: 'addBarcode', variantId: it.variantId, code: code, title: it.title, sku: it.sku || '' });
+      state.check.items.forEach(function (x) { if (x.variantId === it.variantId) { x.barcodes = r.barcodes; x.barcode = r.barcode || x.barcode; } });
+      renderCheck(); pfReveal($('list').children[idx], 'ok', 'nearest');
+      say(T('Barcode saved for') + ' ' + it.title + ': ' + code, 'ok'); feedback('ok');
+    } catch (err) { say(err.message, 'bad'); feedback('bad'); }
+    finally { state.busy = false; }
+  }
 
   // Labels: "Save PDF to Drive" uploads the PDF to the Google Drive folder "PetFriend Labels" (to print from the computer)
   async function openLabels(items, name, where, fixedCopies, pick) {

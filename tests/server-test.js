@@ -389,6 +389,28 @@ r = post({ action: 'addPOBarcode', key: 'kkk', po: 'PO-1003', variantId: 'VR1', 
 check('Barcode: at most 20 per variant', r, r.ok === false && /20 barcodes/.test(r.error));
 ctx.__vr1Extra = [];
 
+// ---- a new barcode from Check (owner, 2026-12-05): any variant, same rules as Purchase orders
+ctx.__bulk = null;
+const ckEdits = sheets.Edits.rows.length;
+r = post({ action: 'addBarcode', key: 'kkk', variantId: 'VC9', code: '6225555555551', title: 'Cat litter 5L', sku: 'CL5' });
+check('Check barcode: added to any variant (no purchase order needed), old barcodes kept', { r, bulk: ctx.__bulk }, r.ok && r.code === '6225555555551'
+  && ctx.__bulk && ctx.__bulk.v[0].id === 'VC9' && JSON.stringify(ctx.__bulk.v[0].barcodes) === JSON.stringify([{ value: '111', type: 'EAN_8' }, { value: '6225555555551' }]));
+check('Check barcode: written to the Edits log as Check', sheets.Edits.rows.at(-1), sheets.Edits.rows.length === ckEdits + 1
+  && sheets.Edits.rows.at(-1).slice(1).join('|') === 'Check|Cat litter 5L|CL5|Barcode (added)|111|6225555555551');
+check('Check barcode: logged in Activity', sheets.Activity.rows.at(-1), sheets.Activity.rows.at(-1)[2] === 'add barcode');
+ctx.__bulk = null; ctx.__vr1Extra = [];
+r = post({ action: 'addBarcode', key: 'kkk', variantId: 'VC9', code: '6221111111111' });
+check('Check barcode: a code of another product in the store -> refused, nothing written', r, r.ok === false && /already used by Other food 1kg/.test(r.error) && ctx.__bulk === null);
+r = post({ action: 'addBarcode', key: 'kkk', variantId: 'VC9', code: '00111', title: 'Cat litter 5L' });
+check('Check barcode: a code the item already has (leading zeros ignored) -> refused', r, r.ok === false && r.error === 'This barcode is already on Cat litter 5L.' && ctx.__bulk === null);
+r = post({ action: 'addBarcode', key: 'kkk', variantId: 'VC9', code: 'x' });
+check('Check barcode: too short refused', r, r.ok === false && /Not a valid barcode/.test(r.error));
+r = post({ action: 'addBarcode', key: 'kkk', code: '6225555555551' });
+check('Check barcode: no item refused', r, r.ok === false);
+r = post({ action: 'addBarcode', key: 'bad', variantId: 'VC9', code: '6225555555552' });
+check('Check barcode: wrong Orders pass refused', r, r.ok === false && r.error === 'Wrong app key' && ctx.__bulk === null);
+ctx.__vr1Extra = [];
+
 
 // ---- pick list (in the app, no email)
 r = post({ action: 'listPickLists', key: 'kkk' });
