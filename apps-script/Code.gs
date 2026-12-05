@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-05.2';
+const SERVER_VERSION = '2026-12-05.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -655,24 +655,14 @@ function processReturn_(body) {
     return i && { title: String(i.title || ''), sku: String(i.sku || ''), qty: Math.min(999, Math.floor(Number(i.qty) || 0)) };
   }).filter(function (i) { return i && i.qty > 0; }).slice(0, 100);
   if (!body.orderId || (!items.length && !damaged.length)) throw new Error('Nothing to return');
-  needShipmentPhoto_(body.shipment, body.photo);
   const dmgPhotos = orderPhotos_(body.damagedPhotos || []);
-  // the return shipment: a Bosta number must exist in Bosta (a misread is caught); another carrier is kept as typed
-  const carrier = String(body.carrier || '').trim().slice(0, 40);
-  let shipTn = String(body.shipment).trim().slice(0, 60);
-  if (!carrier) {
-    if (shipTn.replace(/\D/g, '').length < 9) throw uerr_('Not a Bosta waybill: ' + body.shipment + '. Scan again, or choose Other carrier.');
-    const b = bostaTn_(shipTn);                 // last 10 digits, or the last 9
-    shipTn = b.tn;
-    if (b.found === false) throw uerr_(shipTn + ' not found in Bosta. Scan again, or choose Other carrier.');
-  }
+  // not tied to a return shipment (owner, 2026-12-05): no shipment barcode / photo; those go to Return shipments
   const reason = body.reason || 'UNKNOWN';
   const orderName = String(body.orderName || '').slice(0, 40);
   if (!items.length) {                          // only damaged pieces came back: no return in Shopify
-    const dmgSent = returnDamaged_(orderName, shipTn, damaged, dmgPhotos, '');
-    logActivity_('Orders', 'damaged', orderName, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { shipment: shipTn, photos: dmgPhotos.length });
-    const saved0 = saveOrderPhoto_({ tn: shipTn, photo: body.photo, order: orderName, carrier: carrier || 'Bosta', isReturn: true });
-    return { ok: true, returnName: '', damaged: damaged.length, told: dmgSent, photo: saved0 };
+    const dmgSent = returnDamaged_(orderName, damaged, dmgPhotos, '');
+    logActivity_('Orders', 'damaged', orderName, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { photos: dmgPhotos.length });
+    return { ok: true, returnName: '', damaged: damaged.length, told: dmgSent };
   }
 
   const created = shopify_(
@@ -728,19 +718,18 @@ function processReturn_(body) {
     }
   }
 
-  logActivity_('Orders', 'return', ret.name, items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), { restock: true, reason: reason, shipment: shipTn, damaged: damaged.length || undefined });
+  logActivity_('Orders', 'return', ret.name, items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), { restock: true, reason: reason, damaged: damaged.length || undefined });
   let told = false;
   if (damaged.length) {
-    told = returnDamaged_(orderName || ret.name, shipTn, damaged, dmgPhotos, ret.name);
-    logActivity_('Orders', 'damaged', orderName || ret.name, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { shipment: shipTn, photos: dmgPhotos.length });
+    told = returnDamaged_(orderName || ret.name, damaged, dmgPhotos, ret.name);
+    logActivity_('Orders', 'damaged', orderName || ret.name, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { photos: dmgPhotos.length });
   }
-  const saved = saveOrderPhoto_({ tn: shipTn, photo: body.photo, order: body.orderName || ret.name, carrier: carrier || 'Bosta', isReturn: true });
-  return { ok: true, returnName: ret.name, damaged: damaged.length, told: told, photo: saved };
+  return { ok: true, returnName: ret.name, damaged: damaged.length, told: told };
 }
 
 /** Damaged pieces in a return shipment: told in the group (kind `returns`), with the photos when taken. Never fails
  *  the return. */
-function returnDamaged_(orderName, shipTn, damaged, photos, returnName) {
+function returnDamaged_(orderName, damaged, photos, returnName) {
   try {
     const off = String(P.getProperty('TELEGRAM_OFF') || '').toLowerCase().split(/[\s,]+/);
     if (off.indexOf('returns') !== -1) return false;
@@ -751,7 +740,7 @@ function returnDamaged_(orderName, shipTn, damaged, photos, returnName) {
     const text = '⚠️ قطع تالفة في مرتجع الطلب ' + (orderName || '') + '\n' + lines.join('\n') +
       '\nلم تُرتجع ولم تُضف إلى المخزون، وتبقى على الطلب.' +
       (returnName ? '\nالمرتجع: ' + returnName + ' (القطع السليمة فقط)' : '\nلا مرتجع في Shopify: كل القطع العائدة تالفة.') +
-      '\nشحنة المرتجع: ' + shipTn + (photos.length ? '' : '\n(بدون صور)');
+      (photos.length ? '' : '\n(بدون صور)');
     if (!photos.length) return tgSend_(text);
     const blobs = photos.map(function (d, k) {
       const mime = (/^data:(image\/\w+);/.exec(d) || [])[1] || 'image/jpeg';

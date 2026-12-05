@@ -188,21 +188,15 @@ r = post({ action: 'listOrders', key: 'kkk' }); check('Orders list', r, r.ok && 
 check('Orders uses client-credential token, not SHOPIFY_TOKEN', fetches.at(-1), fetches.at(-1).token !== 'shpat_ship_only');
 r = post({ action: 'listOrders', key: 'nope' }); check('Orders wrong key', r, r.ok === false && r.error === 'Wrong app key');
 r = post({ action: 'getReturnable', key: 'kkk', query: '1001' }); check('Returns: returnable items', r, r.ok && r.items[0].fliId === 'FLI1' && r.items[0].need === 2);
-r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: true, reason: 'DEFECTIVE', shipment: '2222222222', photo: PH, items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
+r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: true, reason: 'DEFECTIVE', items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
 check('Returns: create + restock', r, r.ok && r.returnName === '#1001-R1' && fetches.some(f => f.q.includes('reverseFulfillmentOrderDispose')));
-check('Returns: the return shipment photo is saved as a return photo (not followed in Tracking)', sheets.Shipments && sheets.Shipments.rows.at(-1),
-  r.photo === true && sheets.Shipments.rows.at(-1)[6] === 'Bosta return' && String(sheets.Shipments.rows.at(-1)[1]) === '2222222222' && !(sheets.Tracking && sheets.Tracking.rows.some(x => String(x[0]) === '2222222222' && x[2] > 0 && false)));
-{ const b0 = sheets.Shipments ? sheets.Shipments.rows.length : 0;
-  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: true, reason: 'DEFECTIVE', shipment: '2222222222', photo: [PH, PH], items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
-  check('Returns: 2 photos of the return shipment -> 2 rows (carrier Bosta return)', sheets.Shipments.rows.slice(b0).map(x => x[6]), r.ok && sheets.Shipments.rows.length === b0 + 2 && sheets.Shipments.rows.slice(b0).every(x => x[6] === 'Bosta return'));
-  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: true, reason: 'DEFECTIVE', shipment: '2222222222', photo: [], items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
-  check('Returns: an empty photo list = step 2 missing', r, r.ok === false && /Step 2/.test(r.error)); }
-r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', restock: true, reason: 'DEFECTIVE', photo: PH, items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
-check('Returns: refused without the return shipment barcode', r, r.ok === false && /Step 1/.test(r.error));
-r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', restock: true, reason: 'DEFECTIVE', shipment: '2222222222', items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
-check('Returns: refused without the photo', r, r.ok === false && /Step 2/.test(r.error));
-r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', restock: false, reason: 'OTHER', shipment: 'RET-77', carrier: 'Customer', photo: PH, items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
-check('Returns: another carrier (e.g. brought by the customer) kept as typed', sheets.Shipments.rows.at(-1), r.ok && sheets.Shipments.rows.at(-1)[6] === 'Customer return' && String(sheets.Shipments.rows.at(-1)[1]) === 'RET-77');
+{ const b0 = sheets.Shipments ? sheets.Shipments.rows.length : 0, f0 = fetches.length;
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'DEFECTIVE', items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
+  check('Returns: no return shipment barcode or photo needed (owner, 2026-12-05)', r, r.ok && r.returnName === '#1001-R1');
+  check('Returns: not tied to a return shipment (no Bosta lookup, no shipment photo saved)', [sheets.Shipments && sheets.Shipments.rows.length, b0],
+    (sheets.Shipments ? sheets.Shipments.rows.length : 0) === b0 && !fetches.slice(f0).some(f => /bosta/i.test(f.url || '')));
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'DEFECTIVE', shipment: '2222222222', photo: PH, items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
+  check('Returns: a shipment / photo sent by an older app is ignored', [r, sheets.Shipments && sheets.Shipments.rows.length], r.ok && (sheets.Shipments ? sheets.Shipments.rows.length : 0) === b0); }
 r = post({ fn: 'checkPin', args: ['2222'] }); check('Shipments PIN ok', r, r.result === true);
 r = post({ fn: 'checkPin', args: ['0'] }); check('Shipments wrong PIN', r, r.error === 'Wrong PIN');
 r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], 'note', false] }); check('Shipments save photo', r, r.result && r.result.saved === 2);
@@ -642,7 +636,7 @@ post({ fn: 'saveShipment', args: ['2222', '4444444444', ['data:image/jpeg;base64
 r = post({ fn: 'getShipment', args: ['2222', '4444444444'] });
 check('Search: return photos flagged, carrier stays Bosta', r.result, r.result.returned === true && r.result.carrier === 'Bosta' && r.result.photos.filter(p => p.ret).length === 3 && r.result.photos.filter(p => !p.ret).length === 1);
 r = post({ action: 'dailySummary', key: 'kkk' });
-check('Today: return photos counted apart (incl. the Returns above, received + rejected, + the 9-digit one)', r.returnPhotos, r.ok && r.returnPhotos.count === 12 && r.returnPhotos.qty === 21);
+check('Today: return photos counted apart (received + rejected, + the 9-digit one; Returns in Orders save none)', r.returnPhotos, r.ok && r.returnPhotos.count === 9 && r.returnPhotos.qty === 17);
 
 // ---- Fulfill with a Bosta waybill
 r = post({ action: 'checkWaybill', key: 'kkk', code: '2222222222', orderName: '#1007' });
@@ -1485,24 +1479,24 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
 {
   props.TELEGRAM_BOT_TOKEN = '123:abc'; props.TELEGRAM_CHAT_ID = '-100777'; ctx.__tg = [];
   const f0 = fetches.length;
-  let r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: false, reason: 'UNWANTED', shipment: '2222222222', photo: PH, items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
+  let r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', restock: false, reason: 'UNWANTED', items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
   check('Returns: restocked even when restock: false is sent', r, r.ok && fetches.slice(f0).some(f => f.q.includes('reverseFulfillmentOrderDispose')));
   const f1 = fetches.length;
-  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'UNWANTED', shipment: '2222222222', photo: PH,
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'UNWANTED',
     items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }], damaged: [{ fliId: 'FLI1', qty: 1, title: 'Cat food 2kg', sku: 'CF-2' }], damagedPhotos: [PH, PH] });
   const rc = fetches.slice(f1).find(f => f.q.includes('returnCreate'));
   check('Returns: damaged pieces are not in the Shopify return (only the good one)', rc && rc.vars, r.ok && r.damaged === 1 && rc && JSON.stringify(rc.vars.input.returnLineItems.map(x => x.quantity)) === '[1]');
   check('Returns: damaged pieces with photos -> one album in the group', ctx.__tg.map(x => x.url.split('/').pop()),
     r.told === true && ctx.__tg.some(x => /sendMediaGroup/.test(x.url) && JSON.parse(x.body.media).length === 2 && /قطع تالفة في مرتجع الطلب #1001[\s\S]*1 × Cat food 2kg \(SKU CF-2\)/.test(JSON.parse(x.body.media)[0].caption)));
   ctx.__tg = []; const f2 = fetches.length;
-  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'UNWANTED', shipment: '2222222222', photo: PH, items: [], damaged: [{ fliId: 'FLI1', qty: 2, title: 'Cat food 2kg' }] });
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'UNWANTED', items: [], damaged: [{ fliId: 'FLI1', qty: 2, title: 'Cat food 2kg' }] });
   check('Returns: only damaged pieces, no photos -> no Shopify return, text to the group, logged', [r, ctx.__tg.map(x => x.body.text)],
     r.ok && r.returnName === '' && !fetches.slice(f2).some(f => f.q.includes('returnCreate')) && ctx.__tg.some(x => /sendMessage/.test(x.url) && /2 × Cat food 2kg[\s\S]*بدون صور/.test(x.body.text))
     && sheets.Activity.rows.some(x => x[2] === 'damaged' && x[3] === '#1001'));
-  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', shipment: '2222222222', photo: PH, items: [], damaged: [{ qty: 0 }] });
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', items: [], damaged: [{ qty: 0 }] });
   check('Returns: nothing returned and nothing damaged is refused', r, r.ok === false && /Nothing to return/.test(r.error));
   props.TELEGRAM_OFF = 'returns'; ctx.__tg = [];
-  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', shipment: '2222222222', photo: PH, items: [], damaged: [{ qty: 1, title: 'X' }] });
+  r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', items: [], damaged: [{ qty: 1, title: 'X' }] });
   check('Returns: TELEGRAM_OFF=returns silences the damaged notice (the action still works)', ctx.__tg.length, r.ok && ctx.__tg.length === 0);
   delete props.TELEGRAM_OFF; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
 }

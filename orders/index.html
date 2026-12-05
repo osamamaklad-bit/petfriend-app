@@ -661,7 +661,7 @@
     // The code on the label can be the product's barcode or its SKU (many labels carry the SKU)
     // A variant can have several barcodes (Shopify 2026): any of them counts
     const matches = state.items.filter((i) => codesOf(i).some((b) => sameCode(code, b)) || (i.sku && sameCode(code, i.sku)));
-    if (!matches.length && !isRcv() && !state.tracking) {
+    if (!matches.length && !isRcv() && !isRet() && !state.tracking) {   // Returns: no shipment step (owner, 2026-12-05)
       if (looksLikeWaybill(code)) { checkWaybill(code); return; }
       // not a product of this order and not a Bosta-like number: maybe another carrier's label (offer it)
       if (/^[A-Za-z0-9-]{5,40}$/.test(code) && !(/^\d{12,14}$/.test(code) && gtinValid(code))) {
@@ -902,17 +902,20 @@
       return;
     }
     $('fulfillBtn').disabled = isRcv() ? totalGot() + sumOf((i) => i.rej + i.can) === 0
-      : isRet() ? totalGot() + totalDmg() === 0 || !state.tracking || !state.photo     // Returns: + the 2 steps (a partial return is fine)
+      : isRet() ? totalGot() + totalDmg() === 0     // Returns: not tied to a return shipment (owner, 2026-12-05); a partial return is fine
       : totalNeed() === 0 || totalGot() !== totalNeed();                  // Fulfill: waybill and photo are optional
   }
 
   // ---------- the 2 required steps: 1 scan the shipment barcode, 2 take its photo (Fulfill, Returns, tracking) ----------
   function renderSteps() {
     const tl = $('trackLine');
-    tl.hidden = !state.order || isRcv() || isChk();
+    // Returns: no shipment barcode / photo (owner, 2026-12-05: returned orders are not tied to return shipments;
+    // those are saved in Return shipments); only the optional photo of damaged pieces
+    tl.hidden = !state.order || isRcv() || isChk() || (isRet() && !totalDmg());
     tl.innerHTML = '';
     if (tl.hidden) return;
     const ret = isRet(), tr = state.tracking;
+    if (!ret) {
     const mk = function (n, cls) { const d = document.createElement('div'); d.className = 'st ' + cls; const c = document.createElement('span'); c.className = 'n'; c.textContent = n; d.appendChild(c); return d; };
     const btn = function (text, id, cls) { const b = document.createElement('button'); b.type = 'button'; b.id = id; b.textContent = text; if (cls) b.className = cls; return b; };
     // step 1
@@ -922,7 +925,7 @@
       const v = document.createElement('b'); v.textContent = tr.number; v.dir = 'ltr'; v.setAttribute('data-no-i18n', '');
       t1.appendChild(l); t1.appendChild(v); s1.appendChild(t1); s1.appendChild(btn('✕', 'trackClear'));
     } else {
-      t1.textContent = ret ? 'Step 1: scan the barcode of the return shipment' : optSteps() ? 'Optional: scan the shipment waybill barcode' : 'Step 1: scan the shipment waybill barcode';
+      t1.textContent = optSteps() ? 'Optional: scan the shipment waybill barcode' : 'Step 1: scan the shipment waybill barcode';
       s1.appendChild(t1);
       if (state.pendingRef && !(state.order && state.order.done)) s1.appendChild(btn('Other carrier', 'otherBtn'));
     }
@@ -939,11 +942,12 @@
       state.photo.forEach(function (p) { const im = document.createElement('img'); im.src = p; im.alt = ''; th.appendChild(im); });
       s2.appendChild(th);
     } else {
-      t2.textContent = ret ? 'Step 2: photo of the return shipment' : optSteps() ? 'Optional: photo of the shipment' : 'Step 2: photo of the shipment';
+      t2.textContent = optSteps() ? 'Optional: photo of the shipment' : 'Step 2: photo of the shipment';
       s2.appendChild(t2);
       const b = btn('📷 Take photo', 'photoBtn', 'big'); b.disabled = !tr; s2.appendChild(b);
     }
     tl.appendChild(s2);
+    }
     // Returns: damaged pieces (owner, 2026-12-03): their photos are OPTIONAL, sent to the group with the notice
     if (ret && totalDmg()) {
       const dp = state.dmgPhoto || [], s3 = mk(dp.length ? '✓' : '⚠', dp.length ? 'ok' : 'off'), t3 = document.createElement('div'); t3.className = 'tx';
@@ -1000,9 +1004,9 @@
   function optSteps() { return !isRet() && !isRcv() && !isChk() && !(state.order && state.order.done); }
   function readyMsg() {
     if (optSteps()) return totalGot() === totalNeed() ? 'Ready: tap Fulfill.' : 'Scan the remaining items.';
-    if (!state.tracking) return isRet() ? 'Step 1: scan the barcode of the return shipment' : 'Step 1: scan the shipment waybill barcode';
-    if (!state.photo) return isRet() ? 'Step 2: photo of the return shipment' : 'Step 2: photo of the shipment';
     if (isRet()) return totalGot() ? 'Ready: tap Return.' : totalDmg() ? 'Ready: tap Report damaged.' : 'Scan the items being returned.';
+    if (!state.tracking) return 'Step 1: scan the shipment waybill barcode';
+    if (!state.photo) return 'Step 2: photo of the shipment';
     if (state.order && state.order.done) return 'Ready: tap Save tracking.';
     return totalGot() === totalNeed() ? 'Ready: tap Fulfill.' : 'Scan the remaining items.';
   }
@@ -1394,7 +1398,7 @@
         orderId: state.order.id,
         notify: $('notify').checked,
         reason: $('reason').value,
-        orderName: name, shipment: state.tracking.number, carrier: state.tracking.carrier || '', photo: state.photo,
+        orderName: name,
         items: state.items.filter((i) => i.verified && i.got > 0).map((i) => ({ fliId: i.fliId, qty: i.got, locationId: i.locationId || '' })),
         damaged: state.items.filter((i) => i.verified && i.dmg > 0).map((i) => ({ fliId: i.fliId, qty: i.dmg, title: i.title, sku: i.sku || '' })),
         damagedPhotos: state.dmgPhoto || []

@@ -173,8 +173,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   The first accepted lookup clears it and tells the group.
 - Fulfill: the waybill scan and the photo are OPTIONAL (owner, 2026-11-28): Fulfill works with neither; a scanned waybill
   is still checked and saved, a photo (only after a waybill) still saved. Panel shows "Optional: ..." (`optSteps()`).
-- Returns and "Save tracking" (order already fulfilled) REQUIRE two steps (owner's rule), shown as a 2-step panel
-  (`#trackLine.steps`): 1. scan the shipment barcode (Bosta waybill; in Returns the return shipment's barcode, any order;
+- Returns (Orders tab) are NOT tied to return shipments (owner, 2026-12-05): no shipment barcode, no shipment photo;
+  `processReturn` ignores `shipment` / `carrier` / `photo` and saves nothing in `Shipments` (return shipments are saved
+  in the Return shipments tab). The step panel shows in Returns only for the optional damaged-pieces photos.
+- "Save tracking" (order already fulfilled) REQUIRES two steps (owner's rule), shown as a 2-step panel
+  (`#trackLine.steps`): 1. scan the shipment barcode (Bosta waybill;
   another carrier's label → "Other carrier" asks the carrier name and keeps the code as typed), 2. take its photo
   (`#photoIn`, camera, shrunk to 1600 px JPEG). The action button stays disabled until both are done, and the server
   refuses without them (`needShipmentPhoto_`, "Step 1/2" messages, not logged). After Shopify accepts, `saveOrderPhoto_`
@@ -234,7 +237,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
 - Several shipment photos (owner, 2026-11-29): Shipments / Return shipments: after a save, "📷 Another photo of this
   shipment" (`morePhoto` / `saveMore`) adds photos to the SAME number (force, so no "already saved" warning; other
   carriers: same ref with `saveOther`); the warning stays for the same label scanned again later. The button hides when a
-  new number is typed or Other carrier is switched. Orders page (Fulfill, Returns, Save tracking): the photo step holds up
+  new number is typed or Other carrier is switched. Orders page (Fulfill, Save tracking): the photo step holds up
   to 5 photos (`state.photo` is a list; "＋ Photo", ✕ clears); the server takes `photo` as one data URL or a list of up
   to `ORDER_PHOTOS_MAX` (5) (`orderPhotos_`), one `Shipments` row each, `Tracking` counts them all.
 - Two photos per new Bosta shipment (owner, 2026-11-30; since 2026-12-02 every carrier and returns, see below): the label (the camera frame
@@ -334,7 +337,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   (the item must be scanned first) moves a scanned piece from "to return" to "damaged" and back. `processReturn` takes
   `damaged` ([{fliId, qty, title, sku}]) and `damagedPhotos` (OPTIONAL, ≤5, never required): the group is told
   (`returnDamaged_`, kind `returns`, album with the photos or a text without). Only damaged pieces = no Shopify return,
-  just the notice ("Report damaged"). The 2 shipment steps (barcode + photo) are still required. Activity: `damaged`.
+  just the notice ("Report damaged"). No shipment barcode / photo (owner, 2026-12-05). Activity: `damaged`.
 - Logs: the `Activity` sheet records fulfill / return / receive / pick list / photo actions, and the `Errors`
   sheet records server errors (wrong PIN or app key excluded; scanning / typing mistakes are `uerr_` in every API,
   Shipments too: short barcode, not in Bosta, no photo, unknown purchase order, nothing left to receive). Both are kept for 60 days and summed up in the Today tab.
