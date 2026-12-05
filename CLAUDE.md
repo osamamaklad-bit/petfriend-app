@@ -142,7 +142,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   (`SHOP`, `CLIENT_ID`, `CLIENT_SECRET`; SHOP in any form); if Shopify refuses that login it uses the Orders app login for
   the same store (one Errors line, retried after an hour). Shopify web pages give a clear error, never "Unexpected token".
 - Check (Orders tab): `lookupProduct` finds variants by barcode or SKU (numeric codes also with 12/13/14-digit
-  zero padding), then by name; read-only except the bin locations and the expiry date. "＋ Barcode" on a Check card (owner,
+  zero padding, and with / without 1-2 leading zeros: the store's SKUs are 6-8 digit numbers, some stored as "0911062"),
+  then SKUs that START with the text (4+ characters, `sku:<text>*`, `by: 'sku'`; owner, 2026-12-05), then by name; read-only except the bin locations and the expiry date. "＋ Barcode" on a Check card (owner,
   2026-12-05; `addBarcode`: `variantId`, `code`, `title`, `sku`) adds a barcode to that variant with the same rules as
   Purchase orders (`addVariantBarcode_`, shared with `addPOBarcode_`: no code used by any variant in the store, max 20,
   Edits "Barcode (added)" with where Check, Activity `add barcode`). Shopify 2026 variants can have several

@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-05.1';
+const SERVER_VERSION = '2026-12-05.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1180,6 +1180,8 @@ function codeForms_(text) {
     [bare, ('0000000000000' + bare).slice(-12), ('0000000000000' + bare).slice(-13), ('00000000000000' + bare).slice(-14)].forEach(function (c) {
       if (bare.length >= 6 && c.length >= bare.length && codes.indexOf(c) === -1) codes.push(c);
     });
+    // store SKUs are short numbers, some kept with leading zeros ("0911062"): typed with or without them (owner, 2026-12-05)
+    if (bare.length >= 4 && bare.length <= 10) [bare, '0' + bare, '00' + bare].forEach(function (c) { if (codes.indexOf(c) === -1) codes.push(c); });
   }
   return codes;
 }
@@ -1896,6 +1898,9 @@ function lookupProduct_(r) {
     ' product { id title status variantsCount { count } ' + metaQuery_('product') + ' featuredMedia { ' + img + ' } }' +
     ' inventoryItem { tracked inventoryLevels(first: 10) { nodes { location { name } quantities(names: ["available"]) { quantity } } } } } } }';
   let d = shopifyAt_(RECEIVE_API, query, { q: byCode }), how = 'code';
+  if (!d.productVariants.nodes.length && /^[A-Za-z0-9][A-Za-z0-9.-]{3,47}$/.test(text)) {   // part of a SKU (4+ characters): SKUs that start with it
+    d = shopifyAt_(RECEIVE_API, query, { q: 'sku:' + text + '*' }); how = 'sku';
+  }
   if (!d.productVariants.nodes.length && /[^\d\s-]/.test(text)) {          // nothing by code: try the name
     d = shopifyAt_(RECEIVE_API, query, { q: text.replace(/["\\:()]/g, ' ') }); how = 'name';
   }

@@ -129,7 +129,7 @@ function shopifyAnswer(url, body, headers) {
   if (/reverseFulfillmentOrderDispose/.test(q)) return { data: { reverseFulfillmentOrderDispose: { userErrors: [] } } };
   if (/status:open/.test(q)) return { data: { orders: { edges: [{ node: { name: '#1002', createdAt: 'x', cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', currentSubtotalLineItemsQuantity: 3, shippingAddress: { name: 'Mona', city: 'Cairo' } } }] } } };
   if (/barcodes\(first: 5\)/.test(q)) { ctx.__lookQ = (ctx.__lookQ || []).concat([body.variables.q]);
-    const hit = /"012345678905"|"6723085"/.test(body.variables.q) || body.variables.q === 'royal kitten';
+    const hit = /"012345678905"|"6723085"|"0911062"/.test(body.variables.q) || body.variables.q === 'royal kitten' || body.variables.q === 'sku:6723*';
     return { data: { shop: { currencyCode: 'EGP' }, productVariants: { nodes: hit ? [{ id: 'V1', title: '2kg', displayName: 'Royal Canin Kitten - 2kg', sku: '6723085', barcode: '12345678905',
       barcodes: { nodes: [{ value: '12345678905' }, { value: '5000000000001' }] }, price: '850.00', compareAtPrice: '900.00', inventoryQuantity: 7, vBin: { value: 'A-10' }, media: { nodes: [] },
       product: { id: 'P1', title: 'Royal Canin Kitten', status: 'ACTIVE', variantsCount: { count: 2 }, pBin: { value: '["A-1"]' }, pExp: { value: '2027-01-31' }, featuredMedia: { preview: { image: { url: 'https://cdn/p.jpg' } } } },
@@ -555,6 +555,10 @@ check('Check product: price, stock per location, bins, expiry, all barcodes, pic
   && it0.expProduct === '2027-01-31' && it0.barcodes.length === 2 && it0.image === 'https://cdn/p.jpg' && it0.variantTitle === '2kg' && r.currency === 'EGP');
 r = post({ action: 'lookupProduct', key: 'kkk', code: 'royal kitten' });
 check('Check product: no code match -> searches by name', ctx.__lookQ.slice(-2), r.ok && r.by === 'name' && r.items.length === 1 && ctx.__lookQ.at(-1) === 'royal kitten');
+r = post({ action: 'lookupProduct', key: 'kkk', code: '911062' });
+check('Check product: a SKU typed without its leading zero (store SKU 0911062) is found', ctx.__lookQ.at(-1), r.ok && r.items.length === 1 && r.by === 'code' && /sku:"0911062"/.test(ctx.__lookQ.at(-1)));
+r = post({ action: 'lookupProduct', key: 'kkk', code: '6723' });
+check('Check product: the start of a SKU finds the SKUs that begin with it', ctx.__lookQ.slice(-2), r.ok && r.items.length === 1 && r.by === 'sku' && ctx.__lookQ.at(-1) === 'sku:6723*');
 r = post({ action: 'lookupProduct', key: 'kkk', code: '999' });
 check('Check product: unknown number -> empty list, no name search', r, r.ok && r.items.length === 0 && r.by === 'code');
 r = post({ action: 'lookupProduct', key: 'kkk', code: 'a"b OR sku:*' });
