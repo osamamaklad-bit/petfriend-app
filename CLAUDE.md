@@ -102,11 +102,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   scanned (camera or USB/Bluetooth scanner). A code matches the item's barcode **or SKU** (store labels carry
   the SKU). Matching is exact (ignoring spaces, dashes, case and leading zeros); real GTINs (valid check digit) also
   match across EAN-13 / UPC-A / UPC-E / ITF-14 / GS1 (01). Different codes must never match.
-  A variant can have several barcodes (Shopify 2026 `barcodes`): every one of them matches.
-  Custom items (owner, 2026-12-13): a Fulfill line with no variant (added by hand in Shopify, nothing to scan) is
-  unlocked from the start (`customItem`, orders/index.html) and counted with + / − ("Custom item (no barcode)"). `getOrder`, `getReturnable`
+  A variant can have several barcodes (Shopify 2026 `barcodes`): every one of them matches. `getOrder`, `getReturnable`
   and `getPO` add them with `addBarcodes_` (a separate light query, so the big queries stay under the cost limit; if it
   fails, the first barcode still works).
+  Custom items (owner, 2026-12-13): a Fulfill line with no variant (added by hand in Shopify, nothing to scan) is
+  unlocked from the start (`customItem`, orders/index.html) and counted with + / − ("Custom item (no barcode)").
 - Receive (supplier purchase orders, Admin API 2026-10):
   - POs are listed newest first. No visible remove button: a long press on a PO selects it and shows Remove /
     Cancel. "Remove" only hides a PO in the app (`setPOHidden`, sheet `HiddenPOs`): Shopify's API
