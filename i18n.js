@@ -326,6 +326,7 @@
     'Point the camera at an item barcode': 'وجّه الكاميرا نحو باركود المنتج',
     'No barcode or SKU: add one in Shopify to scan this item': 'بدون باركود أو SKU: أضف واحدًا في Shopify لمسح هذا المنتج',
     'Scan the barcode to unlock + / −': 'امسح باركود المنتج لتفعيل + / −',
+    'Custom item (no barcode): count it with + / −': 'منتج مخصّص (بدون باركود): احسبه يدويًا بـ + / −',
     'Scan the barcode of every item first': 'امسح باركود كل منتج أولاً',
     'Add': 'إضافة',
     'Variant bin:': 'موقع المتغيّر:',
