@@ -67,7 +67,7 @@
       var form = document.createElement('form');
       var h = document.createElement('h2');
       var logo = document.createElement('img');
-      logo.src = new URL('icon-192.png', BASE).href;
+      logo.src = new URL('pfop-icon-192.png', BASE).href;
       logo.alt = '';
       h.appendChild(logo);
       h.appendChild(document.createTextNode(opts.title || 'Settings'));
@@ -194,7 +194,7 @@
       var form = document.createElement('form');
       var h = document.createElement('h2');
       var logo = document.createElement('img');
-      logo.src = new URL('icon-192.png', BASE).href;
+      logo.src = new URL('pfop-icon-192.png', BASE).href;
       logo.alt = '';
       h.appendChild(logo);
       h.appendChild(document.createTextNode(o.title || 'PFOP'));
