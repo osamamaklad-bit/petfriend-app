@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PF Orders">
-<title>Pet Friend Orders</title>
+<title>PFOP Orders</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../settings.js"></script>
 <script src="../labels.js"></script>
@@ -279,7 +279,7 @@
 </head>
 <body>
 <header>
-  <img class="logo" src="../icon-192.png" alt="Pet Friend">
+  <img class="logo" src="../icon-192.png" alt="PFOP">
   <h1><span id="pageTitle">Orders</span><small><span id="modeLabel">Fulfill</span></small></h1>
   <button id="settingsBtn">Settings</button>
 </header>
@@ -1650,7 +1650,7 @@
   if (ONLY) {
     $('modes').hidden = true;
     $('pageTitle').textContent = ONLY === 'check' ? 'Check a product' : 'Purchase orders';
-    document.title = ONLY === 'check' ? 'Pet Friend Check' : 'Pet Friend Purchase Orders';
+    document.title = ONLY === 'check' ? 'PFOP Check' : 'PFOP Purchase Orders';
   } else document.querySelector('#modes button[data-m=receive]').remove();   // Receive has its own tab now
   setMode(ONLY || (['return', 'check'].indexOf(store.get('mode')) !== -1 ? store.get('mode') : 'fulfill'), true);
   if (!ready()) { say(isRet() || isChk() || !API_URL ? (API_URL ? 'Open Settings and enter the Orders pass.' : 'Open Settings and enter the API URL and Orders pass.') : '', 'warn'); emptyList(); }

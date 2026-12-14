@@ -38,7 +38,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   `pf-swipe` (quick, mostly sideways, not from text boxes / sideways-scrolling lists / the camera / open windows), the main
   page follows `ORDER` = home, then the tab bar's own order (read from `#tabs`: pos, check, orders, receive, picklist,
   shipments, returns), then customers, tasks, dashboard; a swipe goes to the neighbour on the bar's side (mirrored in Arabic), with a
-  slide-in. Home buttons: the one pressed LAST stays red (`.last`, remembered in `pf_home_last`), the others plain. Arabic brand name: بتفريند. Page headers show only the section name (e.g. "الطلبات"); the brand ("بتفريند") is only in the home header (owner's rule).
+  slide-in. Home buttons: the one pressed LAST stays red (`.last`, remembered in `pf_home_last`), the others plain. App name: PFOP (owner, 2026-12-14), the same in English and Arabic (store-facing texts such as the POS receipt still say Pet Friend / بتفريند). The logo (icons, Shipments' inline logo) reads "PFOP" in the original lettering above the unchanged symbol. Page headers show only the section name (e.g. "الطلبات"); the app name ("PFOP") is only in the home header (owner's rule).
 - `labels.js`: barcode labels, always 50 mm wide x 25 mm tall (owner's paper), used by Purchase orders, Check and Today.
   Each label shows values only, no captions (no "SKU", "EXP", "V:", "P:"): the product / variant name on ONE line (when
   too long: its start + "... " + its end, the end being the variant part after " - ", e.g. "... 100 ml"), SKU and expiry

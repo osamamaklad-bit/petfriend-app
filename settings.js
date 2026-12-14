@@ -197,7 +197,7 @@
       logo.src = new URL('icon-192.png', BASE).href;
       logo.alt = '';
       h.appendChild(logo);
-      h.appendChild(document.createTextNode(o.title || 'Pet Friend'));
+      h.appendChild(document.createTextNode(o.title || 'PFOP'));
       form.appendChild(h);
       var m = document.createElement('p');
       m.className = 'msg';
