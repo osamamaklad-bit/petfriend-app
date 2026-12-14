@@ -145,7 +145,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - Eligible order: open, not cancelled, unfulfilled, and either paid, or tagged `confirmed` without `not confirmed yet`.
 - POS: every sale carries a `saleId`, so a retried sale never creates a second order. The POS logs in with its own app
   (`SHOP`, `CLIENT_ID`, `CLIENT_SECRET`; SHOP in any form); if Shopify refuses that login it uses the Orders app login for
-  the same store (one Errors line, retried after an hour). Shopify web pages give a clear error, never "Unexpected token".
+  the same store (one Errors line, retried after an hour). Shopify web pages give a clear error, never "Unexpected token". POS search (`posSearch_`) looks numbers up in every stored form
+  (`codeForms_`, like Check: with / without leading zeros, UPC-A 12 ↔ EAN-13; owner, 2026-12-14: label 0787269030978 found in
+  Check, not in POS).
 - Check (Orders tab): `lookupProduct` finds variants by barcode or SKU (numeric codes also with 12/13/14-digit
   zero padding, and with / without 1-2 leading zeros: the store's SKUs are 6-8 digit numbers, some stored as "0911062"),
   then SKUs that START with the text (4+ characters, `sku:<text>*`, `by: 'sku'`; owner, 2026-12-05), then by name; read-only except the bin locations and the expiry date. "＋ Barcode" on a Check card (owner,

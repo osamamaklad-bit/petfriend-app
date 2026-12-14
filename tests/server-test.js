@@ -134,6 +134,7 @@ function shopifyAnswer(url, body, headers) {
       barcodes: { nodes: [{ value: '12345678905' }, { value: '5000000000001' }] }, price: '850.00', compareAtPrice: '900.00', inventoryQuantity: 7, vBin: { value: 'A-10' }, media: { nodes: [] },
       product: { id: 'P1', title: 'Royal Canin Kitten', status: 'ACTIVE', variantsCount: { count: 2 }, pBin: { value: '["A-1"]' }, pExp: { value: '2027-01-31' }, featuredMedia: { preview: { image: { url: 'https://cdn/p.jpg' } } } },
       inventoryItem: { tracked: true, inventoryLevels: { nodes: [{ location: { name: 'Main store' }, quantities: [{ quantity: 5 }] }, { location: { name: 'Warehouse' }, quantities: [{ quantity: 2 }] }] } } }] : [] } } }; }
+  if (/productVariants\(first:8/.test(q)) ctx.__posQ = body.variables.q;
   if (/productVariants/.test(q)) return { data: { productVariants: { nodes: [{ id: 'v1', displayName: 'Food', price: '100' }] } } };
   if (/tag:POS/.test(JSON.stringify(body.variables))) return { data: { orders: { nodes: [] } } };
   if (/shop \{ name/.test(q)) return { data: { shop: { name: 'Pet Friend' } } };
@@ -182,6 +183,14 @@ let failed = 0;
 const check = (label, got, ok) => { if (!ok) failed++; console.log((ok ? 'PASS ' : 'FAIL ') + label, ok ? '' : JSON.stringify(got)); };
 let r;
 r = post({ action: 'search', pin: '1111', q: '123' }); check('POS search', r, r.ok && r.data[0].id === 'v1');
+r = post({ action: 'search', pin: '1111', q: '787269030978' });
+check('POS search: a UPC-A read also looks for the EAN-13 form (leading 0) and the bare code', ctx.__posQ,
+  r.ok && /barcode:"0787269030978"/.test(ctx.__posQ) && /barcode:"787269030978"/.test(ctx.__posQ) && /sku:"787269030978"/.test(ctx.__posQ));
+r = post({ action: 'search', pin: '1111', q: '0787269030978' });
+check('POS search: an EAN-13 with a leading 0 also looks for the UPC-A form', ctx.__posQ, r.ok && /barcode:"787269030978"/.test(ctx.__posQ));
+r = post({ action: 'search', pin: '1111', q: 'royal food' });
+check('POS search: names unchanged', ctx.__posQ, r.ok && ctx.__posQ === 'royal food');
+r = post({ action: 'search', pin: '1111', q: '123' });
 check('POS uses POS app token + 2026-10', fetches.at(-1), fetches.at(-1).url.includes('pf.myshopify.com/admin/api/2026-10'));
 r = post({ action: 'today', pin: 'bad' }); check('POS wrong PIN', r, r.ok === false && r.error === 'Wrong PIN');
 r = post({ action: 'listOrders', key: 'kkk' }); check('Orders list', r, r.ok && r.orders[0].name === '#1002');

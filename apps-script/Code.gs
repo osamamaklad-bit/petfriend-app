@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-05.3';
+const SERVER_VERSION = '2026-12-14.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -238,7 +238,9 @@ function posChk_(errs, step) { if (errs && errs.length) throw new Error('[v2 ' +
 
 function posSearch_(r) {
   const q = String(r.q).trim();
-  const query = /^\d+$/.test(q) ? `barcode:${q} OR sku:${q}` : q;
+  // numbers: every form the code may be stored in, like Check (owner, 2026-12-14: an EAN-13 label "0787269030978" read
+  // by the camera as UPC-A "787269030978" found nothing in the POS but was found in Check)
+  const query = /^\d+$/.test(q) ? codeForms_(q).map(c => `barcode:"${c}" OR sku:"${c}"`).join(' OR ') : q;
   return posGql_(`query($q:String!){productVariants(first:8,query:$q){nodes{id displayName sku barcode price inventoryQuantity}}}`, { q: query }).productVariants.nodes;
 }
 
