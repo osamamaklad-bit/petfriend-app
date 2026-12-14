@@ -202,6 +202,9 @@
   .modes { display: flex; gap: 4px; padding: 4px; margin-bottom: 10px; background: var(--card); border: 2px solid var(--line); border-radius: 12px; }
   .modes button { flex: 1; border: 0; background: transparent; color: var(--muted); padding: 10px; border-radius: 8px; font-size: 16px; font-weight: 700; }
   .modes button.on { background: var(--accent); color: var(--on); }
+  /* Check: search everything or SKUs only (owner, 2026-12-14) */
+  .chkby { margin-top: -4px; }
+  .chkby button { padding: 7px 8px; font-size: 14px; }
   body.ret .modes button.on { background: var(--ret); }
   body.ret #fulfillBtn { background: var(--ret); }
   body.ret #fulfillBtn:disabled { background: var(--muted); }
@@ -288,6 +291,10 @@
     <input id="orderInput" inputmode="numeric" placeholder="Order number" autocomplete="off">
     <button class="primary" id="loadBtn">Load</button>
     <button class="ghost" id="camBtn">Camera</button>
+  </div>
+  <div class="modes chkby" id="chkBy" hidden>
+    <button type="button" data-by="all">Barcode, SKU or name</button>
+    <button type="button" data-by="sku">SKU only</button>
   </div>
 
   <div id="camwrap"><div id="reader"></div><div id="camMsg" hidden></div></div>
@@ -655,7 +662,7 @@
     if (!typed && code === state.lastCode && now - state.lastAt < 1200) { state.lastAt = now; return; }
     state.lastCode = code; state.lastAt = now;
 
-    if (isChk()) { lookup(code); return; }
+    if (isChk()) { lookup(code, !typed); return; }
     if (!state.order) { loadOrder(code); return; }
 
     // Only the product's barcode counts (all modes). A correct scan also unlocks that item's + / − buttons.
@@ -790,6 +797,7 @@
 
   function render() {
     const list = $('list');
+    $('chkBy').hidden = !isChk();
     if (isChk()) { renderCheck(); return; }
     $('orderTitle').hidden = !state.order;
     $('labelsBtn').hidden = !(state.order && isRcv());
@@ -1135,16 +1143,25 @@
   });
 
   // ---------- check a product (read-only; only the expiry date can be edited, as in Receive) ----------
-  async function lookup(code) {
+  // Check (owner, 2026-12-14): search everything (barcode, SKU, name) or SKUs only; the camera always reads barcodes
+  const chkBy = () => store.get('chkBy') === 'sku' ? 'sku' : 'all';
+  $('chkBy').addEventListener('click', function (e) {
+    const b = e.target.closest('button[data-by]');
+    if (!b) return;
+    store.set('chkBy', b.dataset.by); renderCheck();
+    $('orderInput').focus();
+  });
+  async function lookup(code, fromCam) {
     code = String(code || '').trim();
     if (!code || state.busy) return;
+    const by = fromCam ? 'all' : chkBy();
     state.busy = true;
-    say('Checking ' + code + '...');
+    say(by === 'sku' ? T('Checking SKU') + ' ' + code + '...' : 'Checking ' + code + '...');
     try {
-      const d = await api({ action: 'lookupProduct', code: code });
+      const d = await api({ action: 'lookupProduct', code: code, by: by === 'sku' ? 'sku' : '' });
       state.check = d;
       renderCheck();
-      if (!d.items.length) { say('Not found in Shopify: ' + code, 'bad'); feedback('bad'); pfReveal($('banner'), 'bad', 'nearest'); }
+      if (!d.items.length) { say(by === 'sku' ? T('No product has this SKU:') + ' ' + code : 'Not found in Shopify: ' + code, 'bad'); feedback('bad'); pfReveal($('banner'), 'bad', 'nearest'); }
       else {
         say(d.items.length === 1 ? d.items[0].title : d.items.length + ' products found for ' + code, 'ok'); feedback('ok');
         // the product found comes into view by itself (it was below the camera / the box)
@@ -1162,8 +1179,9 @@
   function renderCheck() {
     const list = $('list');
     $('orderTitle').hidden = true; $('labelsBtn').hidden = true; $('openOrders').hidden = true;
-    $('orderInput').placeholder = 'Barcode, SKU or name';
+    $('orderInput').placeholder = chkBy() === 'sku' ? 'SKU' : 'Barcode, SKU or name';
     $('orderInput').inputMode = 'text';
+    document.querySelectorAll('#chkBy button').forEach(function (x) { x.classList.toggle('on', x.dataset.by === chkBy()); });
     $('loadBtn').textContent = 'Check';
     list.innerHTML = '';
     const d = state.check;
@@ -1224,7 +1242,9 @@
       const e1 = document.createElement('button'); e1.className = 'ghost'; e1.textContent = 'Edit bin / expiry'; e1.dataset.chkEdit = idx;
       const e2 = document.createElement('button'); e2.className = 'ghost'; e2.textContent = 'Print label'; e2.dataset.chkLabel = idx;
       const e3 = document.createElement('button'); e3.className = 'ghost'; e3.textContent = '＋ Barcode'; e3.dataset.chkBc = idx;
-      acts.appendChild(e1); acts.appendChild(e3); acts.appendChild(e2); el.appendChild(acts);
+      // barcode bars + SKU (instead of the barcode number) + expiry date (owner, 2026-12-14)
+      const e4 = document.createElement('button'); e4.className = 'ghost'; e4.textContent = 'SKU label'; e4.dataset.chkSkuLabel = idx;
+      acts.appendChild(e1); acts.appendChild(e3); acts.appendChild(e2); acts.appendChild(e4); el.appendChild(acts);
       list.appendChild(el);
     });
   }
@@ -1232,10 +1252,11 @@
     if (!isChk() || !state.check) return;
     const lb = e.target.closest('button[data-chk-label]'), ed = e.target.closest('button[data-chk-edit]'), bc = e.target.closest('button[data-chk-bc]');
     if (bc) { chkAddBarcode(+bc.dataset.chkBc); return; }
-    if (lb) {
-      const it = state.check.items[+lb.dataset.chkLabel];
+    const sl = e.target.closest('button[data-chk-sku-label]');
+    if (lb || sl) {
+      const it = state.check.items[+(lb ? lb.dataset.chkLabel : sl.dataset.chkSkuLabel)];
       openLabels([{ title: it.title, barcode: it.barcode || (it.barcodes && it.barcodes[0]) || '', sku: it.sku || '', binVariant: it.binVariant || '',
-        binProduct: it.binProduct || '', expiry: it.expProduct || '', copies: 1 }], it.sku || 'item', 'check');
+        binProduct: it.binProduct || '', expiry: it.expProduct || '', copies: 1 }], it.sku || 'item', 'check', undefined, false, sl ? 'sku' : '');
       return;
     }
     if (!ed || state.busy) return;
@@ -1280,8 +1301,8 @@
   }
 
   // Labels: "Save PDF to Drive" uploads the PDF to the Google Drive folder "PetFriend Labels" (to print from the computer)
-  async function openLabels(items, name, where, fixedCopies, pick) {
-    const r = await pfLabels.open(items, { name: name, fixedCopies: fixedCopies, pick: !!pick, save: function (pdf, fileName, count) {
+  async function openLabels(items, name, where, fixedCopies, pick, layout) {
+    const r = await pfLabels.open(items, { name: name, fixedCopies: fixedCopies, pick: !!pick, layout: layout || '', save: function (pdf, fileName, count) {
       return api({ action: 'saveLabels', pdf: pdf, name: fileName, count: count, where: where });
     } });
     if (r && r.url) {

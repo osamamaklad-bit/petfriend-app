@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-05.3';
+const SERVER_VERSION = '2026-12-14.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1879,7 +1879,10 @@ function lookupProduct_(r) {
   const q = function (v) { return '"' + String(v).replace(/["\\]/g, '') + '"'; };
   // the same code may be stored with or without leading zeros (UPC-A 12 digits = EAN-13 with a leading 0)
   const codes = codeForms_(text);
-  const byCode = codes.map(function (c) { return 'barcode:' + q(c) + ' OR sku:' + q(c); }).join(' OR ');
+  // "SKU only" (owner, 2026-12-14): the SKU exactly (with / without leading zeros), then SKUs that start with the text;
+  // never barcodes or names
+  const skuOnly = r.by === 'sku';
+  const byCode = codes.map(function (c) { return skuOnly ? 'sku:' + q(c) : 'barcode:' + q(c) + ' OR sku:' + q(c); }).join(' OR ');
   const img = 'preview { image { url(transform: { maxWidth: 600, maxHeight: 600 }) } }';
   const query = 'query($q: String!) { shop { currencyCode } productVariants(first: 10, query: $q) { nodes {' +
     ' id title displayName sku barcode barcodes(first: 5) { nodes { value } } price compareAtPrice inventoryQuantity ' + metaQuery_('variant') +
@@ -1890,7 +1893,7 @@ function lookupProduct_(r) {
   if (!d.productVariants.nodes.length && /^[A-Za-z0-9][A-Za-z0-9.-]{3,47}$/.test(text)) {   // part of a SKU (4+ characters): SKUs that start with it
     d = shopifyAt_(RECEIVE_API, query, { q: 'sku:' + text + '*' }); how = 'sku';
   }
-  if (!d.productVariants.nodes.length && /[^\d\s-]/.test(text)) {          // nothing by code: try the name
+  if (!d.productVariants.nodes.length && !skuOnly && /[^\d\s-]/.test(text)) {          // nothing by code: try the name
     d = shopifyAt_(RECEIVE_API, query, { q: text.replace(/["\\:()]/g, ' ') }); how = 'name';
   }
   const items = d.productVariants.nodes.map(function (v) {
@@ -1910,7 +1913,7 @@ function lookupProduct_(r) {
       binVariant: meta.binVariant, binProduct: meta.binProduct, expProduct: meta.expProduct, expPrevProduct: meta.expPrevProduct
     };
   });
-  return { ok: true, query: text, by: how, currency: d.shop && d.shop.currencyCode, items: items };
+  return { ok: true, query: text, by: how, skuOnly: skuOnly, currency: d.shop && d.shop.currencyCode, items: items };
 }
 
 /* =====================================================================================

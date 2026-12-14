@@ -6,6 +6,9 @@
  * expiry date, the item's barcode (bars + number) and both bin locations. Every item must have a barcode AND both bins
  * (otherwise the items missing one are listed and nothing is printed). "Save PDF to Drive" makes a PDF
  * (one 50 x 25 mm page per label) and hands it to opts.save, which uploads it; "Print here" uses the browser.
+ *
+ * opts.layout 'sku' (Check, owner 2026-12-14): the SKU label: expiry date on top, the item's barcode as bars WITHOUT
+ * its number, and the SKU in big type under the bars. No name, no bins: it needs only a barcode and a SKU.
  */
 (function () {
   'use strict';
@@ -117,7 +120,10 @@
     '#pflabPrint .lb .top span{overflow:hidden;text-overflow:clip}' +
     '#pflabPrint .lb svg{display:block;width:100%;height:9.3mm;margin-top:.4mm;fill:#000}' +
     '#pflabPrint .lb .cd{font-size:7.5pt;text-align:center;letter-spacing:.4px;line-height:1.1}' +
-    '#pflabPrint .lb .bin{font-size:6.5pt;font-weight:700;text-align:center;line-height:1.1;white-space:nowrap;overflow:hidden}}' +
+    '#pflabPrint .lb .bin{font-size:6.5pt;font-weight:700;text-align:center;line-height:1.1;white-space:nowrap;overflow:hidden}' +
+    '#pflabPrint .lb.sk .ex{font-size:8pt;font-weight:700;text-align:center;line-height:1.1;height:3.4mm;white-space:nowrap}' +
+    '#pflabPrint .lb.sk svg{height:12mm;margin-top:.2mm}' +
+    '#pflabPrint .lb.sk .sk{font-size:12pt;font-weight:700;text-align:center;letter-spacing:.6px;line-height:1.15;white-space:nowrap;overflow:hidden}}' +
     '@media print{@page{size:50mm 25mm;margin:0}html,body{margin:0!important;padding:0!important;background:#fff!important}}';
 
   function addStyle() {
@@ -126,14 +132,16 @@
   }
 
   // print on this device (the browser's print window, 50 x 25 mm pages)
-  function printLabels(list) {
+  function printLabels(list, layout) {
     var box = document.getElementById('pflabPrint');
     if (!box) { box = document.createElement('div'); box.id = 'pflabPrint'; box.setAttribute('data-no-i18n', ''); document.body.appendChild(box); }
     var html = '', meas = document.createElement('canvas').getContext('2d');
     meas.font = 'bold 6.5pt Arial';   // 46 mm of text at 96 dpi = 174 px
     list = list.map(function (it) { return Object.assign({}, it, { short: shortTitle(it.title || '', function (t) { return meas.measureText(t).width <= 172; }) }); });
     list.forEach(function (it) {
-      var one = '<div class="lb"><div class="nm">' + esc(it.short || it.title || '') + '</div><div class="top"><span>' + esc(it.sku || '') + '</span><span>' + esc(it.expiry || '') + '</span></div>' +
+      var one = layout === 'sku'
+        ? '<div class="lb sk"><div class="ex">' + esc(it.expiry || '') + '</div>' + svgFor(codeOf(it)) + '<div class="sk">' + esc(it.sku || '') + '</div></div>'
+        : '<div class="lb"><div class="nm">' + esc(it.short || it.title || '') + '</div><div class="top"><span>' + esc(it.sku || '') + '</span><span>' + esc(it.expiry || '') + '</span></div>' +
         svgFor(codeOf(it)) + '<div class="cd">' + esc(codeOf(it)) + '</div><div class="bin">' + esc(binsText(it)) + '</div></div>';
       for (var i = 0; i < it.copies; i++) html += one;
     });
@@ -200,6 +208,18 @@
     while (size > min && doc.getTextWidth(text) > maxW) { size -= 0.25; doc.setFontSize(size); }
     return text;
   }
+  // SKU label: expiry date on top, bars without the barcode number, the SKU big under the bars
+  function drawSkuLabel(doc, it) {
+    var m = 2, widths = code128(codeOf(it)), wmax = W - 2 * m;
+    doc.setTextColor(0); doc.setFillColor(0, 0, 0);
+    var exp = latin(it.expiry || '');
+    if (exp) { doc.setFont('helvetica', 'bold'); fitText(doc, exp, wmax, 8, 5); doc.text(exp, W / 2, 3.6, { align: 'center' }); }
+    var n = 20; for (var i = 0; i < widths.length; i++) n += +widths[i];
+    var mod = wmax / n, x = m + 10 * mod, y = 4.6, bh = 12.4;
+    for (var j = 0; j < widths.length; j++) { var w = +widths[j] * mod; if (j % 2 === 0) doc.rect(x, y, w, bh, 'F'); x += w; }
+    var sku = latin(it.sku || ''); doc.setFont('helvetica', 'bold'); fitText(doc, sku, wmax, 13, 6);
+    doc.text(sku, W / 2, 22.4, { align: 'center' });
+  }
   function drawLabel(doc, it) {
     var m = 2, code = codeOf(it), widths = code128(code), wmax = W - 2 * m;
     doc.setTextColor(0); doc.setFillColor(0, 0, 0);
@@ -229,12 +249,12 @@
     doc.setFont('helvetica', 'bold'); b = latin(b); fitText(doc, b, wmax, 7.5, 4.5);
     doc.text(b, W / 2, 23, { align: 'center' });
   }
-  function makePdf(list) {
-    var needAr = list.some(function (it) { return AR.test(String(it.title || '') + binsText(it)); });
+  function makePdf(list, layout) {
+    var needAr = layout !== 'sku' && list.some(function (it) { return AR.test(String(it.title || '') + binsText(it)); });
     return Promise.all([loadJsPdf(), needAr ? loadArabicFont() : null]).then(function (got) {
       var JsPDF = got[0], doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: [H, W], compress: true }), first = true;
       list.forEach(function (it) {
-        for (var i = 0; i < it.copies; i++) { if (!first) doc.addPage([H, W], 'landscape'); first = false; drawLabel(doc, it); }
+        for (var i = 0; i < it.copies; i++) { if (!first) doc.addPage([H, W], 'landscape'); first = false; (layout === 'sku' ? drawSkuLabel : drawLabel)(doc, it); }
       });
       return doc.output('datauristring').split(',')[1];
     });
@@ -245,23 +265,26 @@
    *          pick: true = choose the items (tick boxes, none ticked at first) and type how many labels of each }
    *  Every item must have a barcode and both bins: otherwise nothing is printed and the items without one are listed.
    *  With pick, only the items chosen must have them (an item missing one cannot be ticked and says what is missing). */
-  function lacks(it) {
+  function lacks(it, layout) {
     var why = [];
     if (!codeOf(it) || !code128(codeOf(it))) why.push(T('barcode'));
+    if (layout === 'sku') { if (!String(it.sku || '').trim()) why.push(T('SKU')); return why; }
     if (!String(it.binVariant || '').trim()) why.push(T('variant bin'));
     if (!String(it.binProduct || '').trim()) why.push(T('product bin'));
     return why;
   }
   function open(items, opts) {
     opts = opts || {};
+    var layout = opts.layout === 'sku' ? 'sku' : '';
     addStyle();
     // every item must have a barcode AND both bin locations (variant and product)
     var missing = opts.pick ? [] : items.map(function (it) {
-      var why = lacks(it);
+      var why = lacks(it, layout);
       return why.length ? '• ' + (it.title || it.sku || '?') + ' (' + T('missing') + ': ' + why.join(', ') + ')' : '';
     }).filter(Boolean);
     if (missing.length) {
-      var msg = T('Every item needs a barcode, a variant bin and a product bin in Shopify before labels can be printed:') + '\n' +
+      var msg = T(layout === 'sku' ? 'Every item needs a barcode and a SKU in Shopify before this label can be printed:'
+        : 'Every item needs a barcode, a variant bin and a product bin in Shopify before labels can be printed:') + '\n' +
         missing.slice(0, 12).join('\n') + (missing.length > 12 ? '\n• +' + (missing.length - 12) : '');
       return (window.pfAlert ? window.pfAlert(msg, { title: 'Print labels' }) : Promise.resolve(alert(msg))).then(function () { return false; });
     }
@@ -269,7 +292,7 @@
       var d = document.createElement('dialog'); d.className = 'pflab';
       var f = document.createElement('form');
       var h = document.createElement('h2'); h.textContent = 'Print labels'; f.appendChild(h);
-      var sz = document.createElement('div'); sz.className = 'size'; sz.textContent = 'Label 50 × 25 mm · name, SKU, expiry date, barcode and bins'; f.appendChild(sz);
+      var sz = document.createElement('div'); sz.className = 'size'; sz.textContent = layout === 'sku' ? 'SKU label 50 × 25 mm · expiry date, barcode (bars only) and SKU' : 'Label 50 × 25 mm · name, SKU, expiry date, barcode and bins'; f.appendChild(sz);
       if (opts.fixedCopies) { var fx = document.createElement('div'); fx.className = 'fixed'; fx.textContent = opts.fixedCopies; f.appendChild(fx); }
       var inputs = [];
       if (opts.pick) {   // "Select all" / "Clear" for the tick boxes
@@ -284,7 +307,7 @@
       var rows = document.createElement('div'); rows.className = 'rows'; f.appendChild(rows);
       items.forEach(function (it) {
         var r = document.createElement('div'); r.className = 'r';
-        var why = opts.pick ? lacks(it) : [];
+        var why = opts.pick ? lacks(it, layout) : [];
         var c = null;
         if (opts.pick) {
           c = document.createElement('input'); c.type = 'checkbox'; c.setAttribute('aria-label', 'Print labels of this item');
@@ -320,15 +343,15 @@
       function done() { d.close(); d.remove(); resolve(result); }
       c.addEventListener('click', done);
       d.addEventListener('cancel', function (e) { e.preventDefault(); done(); });
-      pr.addEventListener('click', function () { var l = list(); result = 'printed'; done(); setTimeout(function () { printLabels(l); }, 50); });
+      pr.addEventListener('click', function () { var l = list(); result = 'printed'; done(); setTimeout(function () { printLabels(l, layout); }, 50); });
       f.addEventListener('submit', function (e) {
         e.preventDefault();
         var l = list(), n = count();
         sv.disabled = pr.disabled = true; sv.textContent = 'Saving...';
         var stamp = new Date(), pad = function (x) { return ('0' + x).slice(-2); };
-        var fname = 'Labels ' + String(opts.name || 'items').replace(/[^\w\- ]/g, '') + ' ' + stamp.getFullYear() + '-' + pad(stamp.getMonth() + 1) + '-' + pad(stamp.getDate()) +
+        var fname = (layout === 'sku' ? 'SKU labels ' : 'Labels ') + String(opts.name || 'items').replace(/[^\w\- ]/g, '') + ' ' + stamp.getFullYear() + '-' + pad(stamp.getMonth() + 1) + '-' + pad(stamp.getDate()) +
           ' ' + pad(stamp.getHours()) + '-' + pad(stamp.getMinutes()) + ' (' + n + ').pdf';
-        makePdf(l).then(function (b64) { return opts.save(b64, fname, n); }).then(function (r) {
+        makePdf(l, layout).then(function (b64) { return opts.save(b64, fname, n); }).then(function (r) {
           result = r || true; done();
         }).catch(function (err) {
           sv.disabled = pr.disabled = false; sv.textContent = 'Save PDF to Drive';

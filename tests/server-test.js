@@ -557,6 +557,13 @@ r = post({ action: 'lookupProduct', key: 'kkk', code: '999' });
 check('Check product: unknown number -> empty list, no name search', r, r.ok && r.items.length === 0 && r.by === 'code');
 r = post({ action: 'lookupProduct', key: 'kkk', code: 'a"b OR sku:*' });
 check('Check product: quotes in the search are removed', ctx.__lookQ.at(-2), r.ok && !/a"b/.test(ctx.__lookQ.at(-2)));
+r = post({ action: 'lookupProduct', key: 'kkk', code: '911062', by: 'sku' });
+check('Check product: SKU only searches SKUs (with the leading zero), never barcodes', ctx.__lookQ.at(-1), r.ok && r.items.length === 1 && r.by === 'code' && r.skuOnly === true
+  && /sku:"0911062"/.test(ctx.__lookQ.at(-1)) && !/barcode:/.test(ctx.__lookQ.at(-1)));
+r = post({ action: 'lookupProduct', key: 'kkk', code: '6723', by: 'sku' });
+check('Check product: SKU only, the start of a SKU', ctx.__lookQ.slice(-2), r.ok && r.items.length === 1 && r.by === 'sku' && ctx.__lookQ.at(-1) === 'sku:6723*');
+let nq = ctx.__lookQ.length; r = post({ action: 'lookupProduct', key: 'kkk', code: 'royal kitten', by: 'sku' });
+check('Check product: SKU only never searches by name', ctx.__lookQ.slice(nq), r.ok && r.items.length === 0 && ctx.__lookQ.slice(nq).indexOf('royal kitten') === -1);
 r = post({ action: 'lookupProduct', key: 'bad', code: '6723085' }); check('Check product: wrong key refused', r, r.ok === false);
 
 // ---- Bosta: several wallet pages + Shopify numbers, newest first, status for Today, errors logged once
