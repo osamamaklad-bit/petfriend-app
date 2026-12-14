@@ -43,14 +43,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   Each label shows values only, no captions (no "SKU", "EXP", "V:", "P:"): the product / variant name on ONE line (when
   too long: its start + "... " + its end, the end being the variant part after " - ", e.g. "... 100 ml"), SKU and expiry
   date (`custom.expiry_date`, never the previous batch's), the item's **barcode** as Code 128 bars + number, and
-  "variant bin | product bin". Every item must have a barcode AND both bins, otherwise nothing is printed and what is
-  missing is listed. Arabic text (names, bins) is drawn by the browser with the Cairo font shipped in `fonts/Cairo-Bold.ttf` (OFL)
+  "variant bin | product bin". Every item must have a barcode, otherwise nothing is printed and the items without one are
+  listed; bins are optional (owner, 2026-12-14: an item without a bin prints with the bin line left empty). Arabic text (names, bins) is drawn by the browser with the Cairo font shipped in `fonts/Cairo-Bold.ttf` (OFL)
   and put in the PDF as a ~400 dpi picture (jsPDF's own Arabic shaping breaks words and mixed text); Latin text stays real
   PDF text. Purchase orders (owner, 2026-12-02): the window lists every variant (lines of the same variant added up)
   with a tick box (none ticked at first; "Select all" / "Clear") and an editable number that starts at the PO quantity;
   ONLY the ticked items are printed / saved, with the numbers typed (typing a number ticks the item). An item without a
-  barcode or both bins cannot be ticked and says what is missing (`pick` option of `pfLabels.open`; Check keeps the old
-  all-or-nothing rule). "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
+  barcode cannot be ticked and says so (`pick` option of `pfLabels.open`; Check keeps the old all-or-nothing rule). "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
   one 50x25 mm page per label) and `saveLabels` stores it in the Drive folder "PetFriend Labels" (`LABELS_FOLDER_ID`);
   "Print here" uses the browser. Tests decode the printed barcodes with html5-qrcode.
 - `sw.js`: offline cache. **Bump `CACHE` on every release.** Fast open (owner, 2026-11-30): our files are served from the

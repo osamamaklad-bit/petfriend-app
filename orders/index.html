@@ -1295,7 +1295,7 @@
   // ---------- barcode labels (Receive) ----------
   // Only the items ticked in the window are printed / sent to Drive, with the number of labels typed for each
   // (owner, 2026-12-02). Each starts at its purchase order quantity (several lines of the same variant added up);
-  // an item without a barcode or both bins cannot be ticked (labels.js says what is missing).
+  // an item without a barcode cannot be ticked (labels.js says so); bins are optional.
   $('labelsBtn').addEventListener('click', function () {
     if (!state.order) return;
     const byVariant = {}, items = [];

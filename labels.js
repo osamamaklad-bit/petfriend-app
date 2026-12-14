@@ -3,8 +3,8 @@
  *   pfLabels.open([{ title, barcode, sku, binVariant, binProduct, expiry, copies }], { name: 'PO-1003', save: fn })
  *
  * Each label (values only, no captions): product / variant name on one line (start ... end when too long), SKU and
- * expiry date, the item's barcode (bars + number) and both bin locations. Every item must have a barcode AND both bins
- * (otherwise the items missing one are listed and nothing is printed). "Save PDF to Drive" makes a PDF
+ * expiry date, the item's barcode (bars + number) and both bin locations (left empty when an item has none). Every item
+ * must have a barcode (otherwise the items without one are listed and nothing is printed). "Save PDF to Drive" makes a PDF
  * (one 50 x 25 mm page per label) and hands it to opts.save, which uploads it; "Print here" uses the browser.
  */
 (function () {
@@ -225,6 +225,7 @@
     doc.text(latin(code), W / 2, 19.1, { align: 'center' });
     // 4: both bins, values only
     var b = binsText(it);
+    if (!b) return;   // no bin yet: the line stays empty
     if (AR.test(b)) { var bp = 7.5; while (bp > 4.5 && arWidth(b, bp) > wmax) bp -= 0.25; arText(doc, binsIso(it), bp, m, 23, wmax, 'center', 'ltr'); return; }
     doc.setFont('helvetica', 'bold'); b = latin(b); fitText(doc, b, wmax, 7.5, 4.5);
     doc.text(b, W / 2, 23, { align: 'center' });
@@ -243,25 +244,23 @@
   /** items: [{ title, barcode, sku, binVariant, binProduct, expiry, copies }]
    *  opts: { name: 'PO-1003' (used in the file name), save: function (base64Pdf, fileName, labelCount) -> Promise({ url }),
    *          pick: true = choose the items (tick boxes, none ticked at first) and type how many labels of each }
-   *  Every item must have a barcode and both bins: otherwise nothing is printed and the items without one are listed.
-   *  With pick, only the items chosen must have them (an item missing one cannot be ticked and says what is missing). */
+   *  Every item must have a barcode: otherwise nothing is printed and the items without one are listed. Bins are
+   *  optional (the bin line is left empty). With pick, an item without a barcode cannot be ticked and says so. */
   function lacks(it) {
     var why = [];
     if (!codeOf(it) || !code128(codeOf(it))) why.push(T('barcode'));
-    if (!String(it.binVariant || '').trim()) why.push(T('variant bin'));
-    if (!String(it.binProduct || '').trim()) why.push(T('product bin'));
     return why;
   }
   function open(items, opts) {
     opts = opts || {};
     addStyle();
-    // every item must have a barcode AND both bin locations (variant and product)
+    // every item must have a barcode; bins are optional (owner, 2026-12-14: an item without a bin still prints, its bin line stays empty)
     var missing = opts.pick ? [] : items.map(function (it) {
       var why = lacks(it);
       return why.length ? '• ' + (it.title || it.sku || '?') + ' (' + T('missing') + ': ' + why.join(', ') + ')' : '';
     }).filter(Boolean);
     if (missing.length) {
-      var msg = T('Every item needs a barcode, a variant bin and a product bin in Shopify before labels can be printed:') + '\n' +
+      var msg = T('Every item needs a barcode in Shopify before labels can be printed. Without a barcode:') + '\n' +
         missing.slice(0, 12).join('\n') + (missing.length > 12 ? '\n• +' + (missing.length - 12) : '');
       return (window.pfAlert ? window.pfAlert(msg, { title: 'Print labels' }) : Promise.resolve(alert(msg))).then(function () { return false; });
     }
