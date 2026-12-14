@@ -125,8 +125,16 @@
     // ---- Purchase orders: a new barcode, labels picked, the received summary (2026-12-02)
     '＋ Barcode': '＋ باركود',
     'New barcode': 'الباركود الجديد',
-    'Scan it with the barcode scanner or type it. It is added to the barcodes the item already has. A barcode another product uses is not accepted.':
-      'امسحه بقارئ الباركود أو اكتبه. يُضاف إلى الباركودات الموجودة للمنتج. لا يُقبل باركود يستخدمه منتج آخر.',
+    // "＋ Barcode" takes a SCANNED code only (camera or barcode scanner), never typed (2026-12-14)
+    'Scan the new barcode': 'امسح الباركود الجديد',
+    'Scan the new barcode of': 'امسح الباركود الجديد لـ',
+    'With the camera or the barcode scanner. Typing is not accepted.': 'بالكاميرا أو بقارئ الباركود. لا تُقبل الكتابة.',
+    'Typing is not accepted. Scan the new barcode with the camera or the barcode scanner.': 'لا تُقبل الكتابة. امسح الباركود الجديد بالكاميرا أو بقارئ الباركود.',
+    'Add this barcode?': 'هل تريد إضافة هذا الباركود؟',
+    'Add the barcode just scanned to this item?': 'هل تريد إضافة الباركود الذي مُسح الآن إلى هذا المنتج؟',
+    'Scan again': 'امسح مرة أخرى',
+    'Scan another': 'امسح باركودًا آخر',
+    'Barcode not added': 'لم يُضَف الباركود',
     'A new barcode of an item? Tap ＋ Barcode on that item to save it.': 'هل هو باركود جديد لمنتج؟ اضغط ＋ باركود على هذا المنتج لحفظه.',
     'This barcode is already on': 'هذا الباركود موجود بالفعل على',
     'Scan it to receive.': 'امسحه للاستلام.',

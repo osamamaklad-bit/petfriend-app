@@ -109,6 +109,14 @@
   /* the list shown from the copy saved on the phone while the server answers */
   .sync { font-size: 12px; color: var(--muted); margin-inline-start: 8px; }
   .sync.old { color: var(--warn); }
+  /* "＋ Barcode" (Check, Purchase orders): waiting for the new code from the camera or the scanner gun, never typed */
+  .bcarm { display: flex; align-items: center; gap: 10px; margin: 0 auto 10px; max-width: 480px; padding: 10px 12px; border-radius: 12px;
+    background: var(--warn-bg); border: 2px solid var(--warn); color: var(--ink); }
+  .bcarm > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .bcarm b { font-size: 16px; }
+  .bcarm span { font-weight: 600; overflow-wrap: anywhere; }
+  .bcarm small { color: var(--muted); font-size: 12px; }
+  .bcarm button { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 700; }
   /* the 2 required steps before Fulfill / Return: 1 scan the shipment barcode, 2 take its photo */
   .steps { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
   .steps .st { display: flex; align-items: center; gap: 8px; background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 8px 10px; font-size: 14px; min-height: 48px; }
@@ -290,6 +298,8 @@
     <button class="ghost" id="camBtn">Camera</button>
   </div>
 
+  <div id="bcArm" class="bcarm" hidden><div><b id="bcArmTitle">Scan the new barcode</b><span id="bcArmItem" data-no-i18n dir="auto"></span>
+    <small>With the camera or the barcode scanner. Typing is not accepted.</small></div><button type="button" id="bcArmX">Cancel</button></div>
   <div id="camwrap"><div id="reader"></div><div id="camMsg" hidden></div></div>
   <div id="banner">Pick an order, scan its barcode, or type the number.</div>
 
@@ -448,7 +458,7 @@
         feedback('bad');
         return;
       }
-      state.order = data.order; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; state.newCode = '';
+      disarmBarcode(); state.order = data.order; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; state.newCode = '';
       $('rcvDone').hidden = true;
       if (data.done) { state.order.done = true; state.order.status = data.status; state.order.existing = data.tracking || []; }
       state.items = data.items.map((i) => customItem(Object.assign({ got: 0, rej: 0, can: 0, dmg: 0, verified: false }, i))); // verified = its code was scanned; rej / can = rejected / cancelled (Receive); dmg = damaged (Returns)
@@ -648,13 +658,15 @@
     return !!ka && ka === kb;
   }
 
-  function onScan(code, typed) {
+  function onScan(code, typed, gun) {
     const now = Date.now();
+    if (!typed && document.querySelector('dialog[open]')) return;   // the camera keeps reading while a window is open
     // The camera reads a barcode ~10 times a second while it is in view: count it once, and again only after
     // it has been out of view for a moment. A typed or scanner-gun entry always counts.
     if (!typed && code === state.lastCode && now - state.lastAt < 1200) { state.lastAt = now; return; }
     state.lastCode = code; state.lastAt = now;
 
+    if (state.bcArm) { armScanned(code, typed && !gun); return; }   // "＋ Barcode" waits for the new code
     if (isChk()) { lookup(code); return; }
     if (!state.order) { loadOrder(code); return; }
 
@@ -675,7 +687,7 @@
       // show what was read AND what Shopify has for this order, so a mismatch is easy to see
       const expected = state.items.filter((i) => (codesOf(i).length || i.sku) && !i.verified).map((i) => codesOf(i).concat(i.sku ? [i.sku] : []).join(' / '))
         .filter((b, k, a) => a.indexOf(b) === k);
-      if (isRcv()) state.newCode = code;   // maybe a new barcode of an item: "＋ Barcode" on that item offers it
+      if (isRcv() && (!typed || gun)) state.newCode = code;   // scanned (never typed): "＋ Barcode" on an item offers it
       say((isRcv() ? 'Not on this purchase order: ' : isRet() ? 'Not returnable on this order: ' : 'Not in this order: ') + code +
         (expected.length ? '\nShopify barcode / SKU: ' + expected.slice(0, 4).join(', ') + (expected.length > 4 ? ' (+' + (expected.length - 4) + ')' : '') : '') +
         (isRcv() ? '\n' + T('A new barcode of an item? Tap ＋ Barcode on that item to save it.') : ''), 'bad');
@@ -789,6 +801,7 @@
   const totalDmg = () => sumOf((i) => i.dmg || 0);   // Returns: damaged pieces (not returned, told in the group)
 
   function render() {
+    if (state.bcArm && !(isChk() ? state.check : state.order)) disarmBarcode();   // its product / order is gone
     const list = $('list');
     if (isChk()) { renderCheck(); return; }
     $('orderTitle').hidden = !state.order;
@@ -1078,13 +1091,19 @@
   // ---------- a new barcode for an item of the purchase order (Receive only; owner, 2026-12-02) ----------
   // The product arrived with a barcode the store does not know: it is ADDED to the item's barcodes in Shopify (the ones
   // it has stay), then the item is received by scanning it. The server refuses a code any product already uses.
+  // The new code must be SCANNED (camera or barcode scanner), never typed (owner, 2026-12-14): "＋ Barcode" offers the code
+  // just scanned that is on no item, else waits for the next scan (armBarcode, shared with Check).
   async function addBarcode(idx) {
     const it = state.items[idx];
     if (!it || state.busy || !isRcv() || !state.order) return;
-    const v = await pfSettings({ title: it.title, fields: [{ key: 'code', label: 'New barcode', value: state.newCode || '',
-      hint: 'Scan it with the barcode scanner or type it. It is added to the barcodes the item already has. A barcode another product uses is not accepted.' }] });
-    const code = v && String(v.code || '').trim();
-    if (!code) return;
+    const code = state.newCode;
+    if (code && await pfConfirm(T('Add the barcode just scanned to this item?') + '\n' + code + '\n' + it.title, { ok: 'Add', cancel: 'Scan another' })) {
+      savePOBarcode(it, code); return;
+    }
+    armBarcode('po', it);
+  }
+  async function savePOBarcode(it, code) {
+    if (!state.order || state.items.indexOf(it) === -1) return;
     // already one of this purchase order's codes: say so at once (the server checks the whole store)
     const mine = state.items.filter((i) => codesOf(i).some((b) => sameCode(code, b)) || (i.sku && sameCode(code, i.sku)))[0];
     if (mine) {
@@ -1099,10 +1118,41 @@
       state.items.forEach(function (x) { if (x.variantId === it.variantId) { x.barcodes = r.barcodes; x.barcode = r.barcode || x.barcode; } });
       if (state.newCode && sameCode(state.newCode, code)) state.newCode = '';
       state.lastCode = '';   // the camera may read the same code right away: count it
-      render(); pfReveal($('list').children[idx], 'ok', 'nearest');
+      render(); pfReveal($('list').children[state.items.indexOf(it)], 'ok', 'nearest');
       say(T('Barcode saved for') + ' ' + it.title + ': ' + code + '\n' + T('Scan it now to receive the item.'), 'ok'); feedback('ok');
     } catch (e) { say(e.message, 'bad'); feedback('bad'); }
     finally { state.busy = false; }
+  }
+
+  // ---------- "＋ Barcode" waits for a SCANNED code (Check and Purchase orders; owner, 2026-12-14) ----------
+  // The next code read by the camera or a barcode scanner gun becomes the new barcode (after a confirm showing it);
+  // anything typed in the box is refused while waiting. A scanner gun is told from typing by its speed (< 80 ms a key).
+  function armBarcode(kind, it) {
+    state.bcArm = { kind: kind, it: it };
+    $('bcArmItem').textContent = it.title + (it.sku ? ' · ' + it.sku : '');
+    $('bcArm').hidden = false;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // the gun's keys go to the page
+    $('orderInput').value = '';
+    pfReveal($('bcArm'), 'warn', 'nearest');
+    say(T('Scan the new barcode of') + ' ' + it.title + '\n' + T('With the camera or the barcode scanner. Typing is not accepted.'), 'warn');
+    if (!state.camOn && pfMobile()) toggleCamera().then(function () { if (state.bcArm) say(T('Scan the new barcode of') + ' ' + it.title, 'warn'); });
+  }
+  function disarmBarcode() { state.bcArm = null; $('bcArm').hidden = true; }
+  $('bcArmX').addEventListener('click', function () { disarmBarcode(); say(isChk() ? idleMsg() : 'Barcode not added'); });
+  async function armScanned(code, typed) {
+    const arm = state.bcArm;
+    if (!arm) return;
+    if (typed) {
+      say(T('Typing is not accepted. Scan the new barcode with the camera or the barcode scanner.'), 'bad'); feedback('bad'); return;
+    }
+    if (state.busy) return;
+    feedback('warn');
+    const ok = await pfConfirm(T('Add this barcode?') + '\n' + code + '\n' + arm.it.title, { ok: 'Add', cancel: 'Scan again' });
+    if (state.bcArm !== arm) return;   // cancelled or another page meanwhile
+    state.lastCode = code; state.lastAt = Date.now();   // the camera is still on the same label: no second read at once
+    if (!ok) { say(T('Scan the new barcode of') + ' ' + arm.it.title, 'warn'); return; }
+    disarmBarcode();
+    if (arm.kind === 'po') savePOBarcode(arm.it, code); else saveChkBarcode(arm.it, code);
   }
 
   $('list').addEventListener('click', function (e) {
@@ -1261,19 +1311,21 @@
 
   // Check (owner, 2026-12-05): "＋ Barcode" adds a barcode to the variant found (the ones it has stay), with the same
   // rules as Purchase orders: the server refuses a code any product in the store already uses (barcode or SKU).
-  async function chkAddBarcode(idx) {
+  // The new code must be scanned (camera or barcode scanner), never typed (owner, 2026-12-14): see armBarcode.
+  function chkAddBarcode(idx) {
     const it = state.check && state.check.items[idx];
     if (!it || state.busy) return;
-    const v = await pfSettings({ title: it.title, fields: [{ key: 'code', label: 'New barcode', value: '',
-      hint: 'Scan it with the barcode scanner or type it. It is added to the barcodes the item already has. A barcode another product uses is not accepted.' }] });
-    const code = v && String(v.code || '').trim();
-    if (!code) return;
+    armBarcode('chk', it);
+  }
+  async function saveChkBarcode(it, code) {
+    if (!state.check || state.check.items.indexOf(it) === -1) return;
     state.busy = true;
     say('Saving barcode ' + code + '...');
     try {
       const r = await api({ action: 'addBarcode', variantId: it.variantId, code: code, title: it.title, sku: it.sku || '' });
       state.check.items.forEach(function (x) { if (x.variantId === it.variantId) { x.barcodes = r.barcodes; x.barcode = r.barcode || x.barcode; } });
-      renderCheck(); pfReveal($('list').children[idx], 'ok', 'nearest');
+      state.lastCode = '';
+      renderCheck(); pfReveal($('list').children[state.check.items.indexOf(it)], 'ok', 'nearest');
       say(T('Barcode saved for') + ' ' + it.title + ': ' + code, 'ok'); feedback('ok');
     } catch (err) { say(err.message, 'bad'); feedback('bad'); }
     finally { state.busy = false; }
@@ -1516,7 +1568,7 @@
       if (m === state.mode || state.busy) return;
       if (state.order && hasScans() && !await pfConfirm(T('Discard the scans for ' + state.order.name + '?'), { ok: 'Discard', danger: true })) return;
     }
-    state.mode = m;
+    state.mode = m; disarmBarcode();
     if (!ONLY) store.set('mode', m);   // the Check and Purchase orders tabs never change the Orders tab's mode
     document.body.classList.toggle('ret', m === 'return');
     document.body.classList.toggle('rcv', m === 'receive');
@@ -1537,16 +1589,28 @@
   });
   // The box loads an order when none is open; once one is open it counts items by barcode or SKU,
   // so a USB / Bluetooth barcode scanner (which types the code and presses Enter) works too.
+  // boxGun: every key of the box's text came < 80 ms apart (a scanner gun typing into the box), not a person / paste
+  let boxGun = false, boxLast = 0;
+  $('orderInput').addEventListener('keydown', function (e) {
+    const now = Date.now();
+    if (e.key === 'Enter') return;
+    if (e.key && e.key.length === 1) { if (!this.value) boxGun = true; else if (now - boxLast > 80) boxGun = false; }
+    else boxGun = false;   // Backspace, arrows, a phone keyboard ('Unidentified')...
+    boxLast = now;
+  });
+  $('orderInput').addEventListener('input', function (e) { if (e.inputType && e.inputType !== 'insertText') boxGun = false; });
   function submitBox() {
     const v = $('orderInput').value.trim();
+    const gun = boxGun && v.length >= 3; boxGun = false;
     if (!v) return;
+    if (state.bcArm) { $('orderInput').value = ''; onScan(v, true, gun); return; }
     if (isChk()) { $('orderInput').value = ''; lookup(v); return; }
-    if (state.order) { $('orderInput').value = ''; onScan(v, true); }
+    if (state.order) { $('orderInput').value = ''; onScan(v, true, gun); }
     else loadOrder(v);
   }
   $('loadBtn').addEventListener('click', submitBox);
   // a barcode scanner gun works without clicking the box first (settings.js catches it; owner, 2026-12-02)
-  pfOnScan(function (code) { $('orderInput').value = code; submitBox(); });
+  pfOnScan(function (code) { $('orderInput').value = code; boxGun = true; submitBox(); });
   // Check on a phone: the camera opens by itself (owner, 2026-12-02), when the tab is shown and the pass is set
   let autoCamBusy = false;
   function autoCam() {
@@ -1554,7 +1618,7 @@
     autoCamBusy = true;
     toggleCamera().finally(function () { autoCamBusy = false; });
   }
-  $('orderInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitBox(); });
+  $('orderInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submitBox(); } });   // preventDefault: the same Enter must not answer a window it opens
   $('camBtn').addEventListener('click', toggleCamera);
 
   // ---------- settings ----------

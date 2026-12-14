@@ -114,7 +114,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - New barcode on arrival (owner, 2026-12-02): "＋ Barcode" on each item of an open PO (`addPOBarcode`: `po`,
     `variantId`, `code`) ADDS the code to the variant's barcodes (`productVariantsBulkUpdate` with the whole `barcodes`
     list, old ones kept with their type, max 20), then the item is received by scanning it (+ / − stay locked until
-    then). A code scanned that is on no item fills the box. Refused (`uerr_`): an item not still open on that PO
+    then). The new code is SCANNED, never typed (owner, 2026-12-14; `armBarcode`, shared with Check): a code just scanned
+    (camera / scanner gun, not typed) that is on no item is offered with a confirm; otherwise "＋ Barcode" shows a "Scan the
+    new barcode" bar (`#bcArm`, Cancel), opens the camera on a phone, and the next scan (after a confirm showing it) is the
+    new barcode; text typed in the box meanwhile is refused (a gun typing into the box is told apart by its speed,
+    `boxGun`: every key < 80 ms apart). Refused (`uerr_`): an item not still open on that PO
     (`getPO_` again), a code (4-48 letters / digits / `-` `.`) already used as barcode OR SKU by any variant in the
     store (Shopify search in the zero-padded forms + the PO's own barcode lists, compared like the scanner), this item
     included. Logged in `Edits` ("Barcode (added)") and Activity (`add barcode`).
@@ -146,7 +150,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   zero padding, and with / without 1-2 leading zeros: the store's SKUs are 6-8 digit numbers, some stored as "0911062"),
   then SKUs that START with the text (4+ characters, `sku:<text>*`, `by: 'sku'`; owner, 2026-12-05), then by name; read-only except the bin locations and the expiry date. "＋ Barcode" on a Check card (owner,
   2026-12-05; `addBarcode`: `variantId`, `code`, `title`, `sku`) adds a barcode to that variant with the same rules as
-  Purchase orders (`addVariantBarcode_`, shared with `addPOBarcode_`: no code used by any variant in the store, max 20,
+  Purchase orders (scanned only, never typed: `armBarcode`; `addVariantBarcode_`, shared with `addPOBarcode_`: no code used by any variant in the store, max 20,
   Edits "Barcode (added)" with where Check, Activity `add barcode`). Shopify 2026 variants can have several
   barcodes (`barcodes`); `barcode` is deprecated but still returns the first one.
 - Expiry report (Today): active products with `custom.expiry_date` past or within 90 days, cached 1 hour.
