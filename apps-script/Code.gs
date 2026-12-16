@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-14.1';
+const SERVER_VERSION = '2026-12-16.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1132,11 +1132,70 @@ function receivePO_(body) {
     if (got) throw new Error(got + ' items were recorded, then it stopped: ' + e.message + '. Load the purchase order again to see what is left.');
     throw e;
   }
-  const sum = receivedSummary_(items);
-  logActivity_('Orders', 'receive', body.poName || '', done.accepted + done.extra, { extra: done.extra, rejected: done.rejected, canceled: done.canceled,
-    products: sum.products, weightKg: sum.weightKg });
-  return { ok: true, received: done.accepted + done.extra, accepted: done.accepted, extra: done.extra, rejected: done.rejected, canceled: done.canceled,
+  const sum = receivedSummary_(items), poName = String(body.poName || '').slice(0, 50);
+  logActivity_('Orders', 'receive', poName, done.accepted + done.extra, { extra: done.extra, rejected: done.rejected, canceled: done.canceled,
+    products: sum.products, weightKg: sum.weightKg, noWeight: sum.noWeight });
+  const out = { ok: true, received: done.accepted + done.extra, accepted: done.accepted, extra: done.extra, rejected: done.rejected, canceled: done.canceled,
     products: sum.products, weightKg: sum.weightKg, noWeight: sum.noWeight };
+  if (poName) { try { out.total = poReceivedTotal_(poName); } catch (e) { console.warn('poReceivedTotal_', e.message); } }
+  if (sum.bonus && sum.bonus.pieces) {           // unloading bonus (owner, 2026-12-16): worked out at once
+    out.bonus = { amount: sum.bonus.bonus, kg: sum.bonus.kg, packs: sum.bonus.packs, small: sum.bonus.small, noWeight: sum.bonus.noWeight };
+    try { out.bonus.month = bonusRecord_(poName, String(body.supplier || '').slice(0, 80), sum.bonus, rid); }
+    catch (e) { console.warn('bonusRecord_', e.message); logError_('Orders', 'bonus', e); }
+  }
+  receiveNotify_(poName, String(body.supplier || '').slice(0, 80), out);
+  return out;
+}
+/* Everything received so far from one purchase order (owner, 2026-12-16), added up from the Activity log ("receive"
+ * lines of that PO, this one included; kept 60 days): receives, pieces, kg. weightKg is null when no receive had
+ * weights; partial = some receive had no weights from Shopify (its pieces are not in the kg). */
+function poReceivedTotal_(poName) {
+  const s = logSheet_('Activity'), n = s.getLastRow(), t = { receives: 0, pieces: 0, weightKg: null, noWeight: 0, partial: false };
+  if (n < 2) return t;
+  let kg = 0, anyKg = false;
+  s.getRange(2, 3, n - 1, 4).getValues().forEach(function (r) {
+    if (r[0] !== 'receive' || String(r[1]).replace(/^'/, '') !== poName) return;
+    let d = {};
+    try { d = JSON.parse(String(r[3] || '{}').replace(/^'/, '')) || {}; } catch (e) { d = {}; }
+    const q = Number(r[2]) || 0;
+    if (!q) return;                                  // only rejected / cancelled: nothing came into stock
+    t.receives++; t.pieces += q;
+    if (d.weightKg == null) t.partial = true;
+    else { anyKg = true; kg += Number(d.weightKg) || 0; t.noWeight += Number(d.noWeight) || 0; }
+  });
+  t.weightKg = anyKg ? Math.round(kg * 1000) / 1000 : null;
+  return t;
+}
+function kgAr_(kg) {
+  if (kg == null) return 'غير معروف (تعذرت قراءة الأوزان من شوبيفاي)';
+  if (kg < 1) return Math.round(kg * 1000) + ' جم';
+  return (Math.round(kg * 100) / 100) + ' كجم';
+}
+/* Telegram (kind `receive`, owner 2026-12-16): after each receive, the pieces received into stock and their total
+ * weight, + what came from the same PO so far when it was received more than once. Never fails the receive. */
+function receiveNotify_(poName, supplier, d) {
+  try {
+    if (!d.received && !d.rejected && !d.canceled) return;
+    const L = ['📦 استلام أمر الشراء ' + (poName || '')];
+    if (supplier) L.push('المورد: ' + supplier);
+    L.push('عدد القطع المستلمة: ' + (d.received || 0) + (d.extra ? ' (منها ' + d.extra + ' زيادة على المطلوب)' : ''));
+    if (d.products) L.push('عدد الأصناف: ' + d.products);
+    if (d.received) L.push('الوزن الإجمالي: ' + kgAr_(d.weightKg));
+    if (d.received && d.weightKg != null && d.noWeight) L.push('⚠️ ' + d.noWeight + ' قطعة بلا وزن في شوبيفاي (لم تُحسب في الوزن)');
+    if (d.rejected) L.push('المرفوض: ' + d.rejected);
+    if (d.canceled) L.push('الملغى: ' + d.canceled);
+    const b = d.bonus;
+    if (b) {
+      L.push('', '💰 بونص التعتيق لهذا الاستلام: ' + b.amount + ' جنيه (' + kgAr_(b.kg) + '، ' + b.packs + ' عبوة كبيرة' +
+        (b.small ? '، ' + b.small + ' قطعة صغيرة أو علب لا تدخل في العدد' : '') + ')');
+      if (b.month != null) L.push('مجموع بونص التعتيق هذا الشهر: ' + b.month + ' جنيه');
+      if (b.noWeight) L.push('⚠️ ' + b.noWeight + ' قطعة بلا وزن لم تُحسب في البونص');
+    } else if (d.received && d.weightKg == null) L.push('', '⚠️ تعذر حساب بونص التعتيق (لم تُقرأ الأوزان من شوبيفاي)');
+    const t = d.total;
+    if (t && t.receives > 1) L.push('', 'الإجمالي المستلم من هذا الأمر حتى الآن (' + t.receives + ' مرات): ' + t.pieces + ' قطعة، ' + kgAr_(t.weightKg) +
+      (t.partial ? ' (بعض الاستلامات بلا أوزان)' : ''));
+    tgNotify_('receive', L.join('\n'));
+  } catch (e) { console.warn('receiveNotify_', e.message); }
 }
 /* After each receive (owner, 2026-12-02): the total weight and the number of items received into stock from the
  * purchase order this time (accepted + extra; rejected / cancelled not counted). Weights are read fresh from Shopify
@@ -1149,17 +1208,18 @@ function receivedSummary_(items) {
     if (n > 0) units[id || ('?' + Object.keys(units).length)] = (units[id] || 0) + n;
   });
   const ids = Object.keys(units).filter(function (id) { return id.charAt(0) !== '?'; });
-  const kg = {};
+  const info = {};
   let failed = false;
   try {
     for (let k = 0; k < ids.length; k += 100) {
-      shopifyAt_(RECEIVE_API, 'query($ids: [ID!]!) { nodes(ids: $ids) { ... on InventoryItem { id measurement { weight { unit value } } } } }',
-        { ids: ids.slice(k, k + 100) }).nodes.forEach(function (n) { if (n && n.id) kg[n.id] = weightKg_(n.measurement); });
+      shopifyAt_(RECEIVE_API, 'query($ids: [ID!]!) { nodes(ids: $ids) { ... on InventoryItem { id measurement { weight { unit value } } ' + BONUS_ITEM_FIELDS + ' } } }',
+        { ids: ids.slice(k, k + 100) }).nodes.forEach(function (n) { if (n && n.id) info[n.id] = bonusItemInfo_(n); });
     }
   } catch (e) { failed = true; console.warn('receivedSummary_', e.message); }
   let total = 0, noWeight = 0;
-  Object.keys(units).forEach(function (id) { if (kg[id] != null) total += kg[id] * units[id]; else noWeight += units[id]; });
-  return { products: Object.keys(units).length, weightKg: failed ? null : Math.round(total * 1000) / 1000, noWeight: failed ? 0 : noWeight };
+  Object.keys(units).forEach(function (id) { const kg = info[id] && info[id].kg; if (kg != null) total += kg * units[id]; else noWeight += units[id]; });
+  return { products: Object.keys(units).length, weightKg: failed ? null : Math.round(total * 1000) / 1000, noWeight: failed ? 0 : noWeight,
+    bonus: failed ? null : bonusCalc_(Object.keys(units).map(function (id) { return Object.assign({ units: units[id] }, info[id] || { kg: null }); })) };
 }
 
 /** The forms a code may be stored in: as typed, and for numbers also without / with leading zeros (UPC-A 12 digits =
@@ -2022,9 +2082,9 @@ function watchSecrets_(why) {
  * Telegram notifications to the store's group
  * Script Properties: TELEGRAM_BOT_TOKEN (from @BotFather, secret: never in the code), TELEGRAM_CHAT_ID (the group,
  * found with telegramFindChat), TELEGRAM_OFF (optional, comma list of kinds to silence: picklist, bulky, errors,
- * daily, tasks, requests, expiry, returns). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
+ * daily, tasks, requests, expiry, returns, receive). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
  * ===================================================================================== */
-const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests', 'expiry', 'returns'];
+const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests', 'expiry', 'returns', 'receive'];
 function tgNotify_(kind, text) {
   const off = String(P.getProperty('TELEGRAM_OFF') || '').toLowerCase().split(/[\s,]+/);
   if (off.indexOf(kind) !== -1) return false;
@@ -3260,6 +3320,153 @@ function evalReminder_(ymd) {
   });
   sendTask_(t, emp, '📊 موعد التقييم الشهري');
   return true;
+}
+
+/* =====================================================================================
+ * Unloading bonus (owner, 2026-12-16; Tasks tab "Bonus"): the worker who unloads the goods (تعتيق) earns a bonus at
+ * once on every purchase-order receive: perKg EGP for every kg received (all pieces, cans / pouches / small packs
+ * included) + perPack EGP for every BIG package (one unit of at least minPackKg kg that is not a can or pouch).
+ * Can / pouch: a word of `words` in the product title, type or tags; tag `bonus-no-count` leaves a product out of the
+ * count, `bonus-count` counts it. Only pieces taken into stock (accepted + extra) count, never rejected / cancelled.
+ * Weights are Shopify's (inventoryItem.measurement.weight); a piece without one counts for nothing (listed).
+ * Each receive is one row of the sheet UnloadBonus (kept). Previous POs: bonusHistory works the same out of the
+ * accepted quantities Shopify keeps on each received shipment (current weights and rates; extras not included).
+ * Settings in the Script Property BONUS_CONFIG (manager, in the app).
+ * ===================================================================================== */
+TASK_SHEETS.UnloadBonus = ['Id', 'At', 'PO', 'Supplier', 'Pieces', 'Kg', 'Packs', 'Small', 'NoWeight', 'Bonus', 'Rates', 'Key'];
+const BONUS_DEFAULT = { employeeId: '', perKg: 0.1, perPack: 1, minPackKg: 2,
+  words: 'can, cans, canned, tin, tins, pouch, pouches, wet, علبة, علب, معلب, معلبات, باوتش, بوتش' };
+const BONUS_ITEM_FIELDS = 'variants(first: 1) { nodes { displayName product { title productType tags } } }';
+Object.assign(TASK_ACTIONS, {
+  bonusInit: function (r, who) { return bonusInit_(who); },
+  bonusConfig: function (r, who) { return bonusConfigSave_(r, who); },
+  bonusHistory: function (r, who) { return bonusHistory_(r, who); }
+});
+function bonusConfig_() {
+  let c = null;
+  try { c = JSON.parse(P.getProperty('BONUS_CONFIG') || 'null'); } catch (e) { c = null; }
+  return Object.assign({}, BONUS_DEFAULT, c || {});
+}
+/** One inventory item (InventoryItem node with measurement + BONUS_ITEM_FIELDS) -> {kg, title, type, tags}. */
+function bonusItemInfo_(n) {
+  const v = (n && n.variants && n.variants.nodes && n.variants.nodes[0]) || {}, p = v.product || {};
+  return { kg: weightKg_(n && n.measurement), title: v.displayName || p.title || '', type: p.productType || '', tags: p.tags || [] };
+}
+/** Does one unit count as a big package? (>= minPackKg and not a can / pouch) */
+function bonusIsPack_(it, cfg) {
+  const tags = (it.tags || []).map(function (t) { return String(t).trim().toLowerCase(); });
+  if (tags.indexOf('bonus-no-count') !== -1) return false;
+  if (tags.indexOf('bonus-count') !== -1) return true;
+  if (!(it.kg >= Number(cfg.minPackKg || 2))) return false;
+  const text = (String(it.title || '') + ' ' + String(it.type || '') + ' ' + tags.join(' ')).toLowerCase();
+  return !String(cfg.words || '').split(/[,،\n]+/).some(function (w) {
+    w = w.trim().toLowerCase();
+    if (!w) return false;
+    if (/^[a-z0-9 ]+$/.test(w)) return new RegExp('(^|[^a-z0-9])' + w + '($|[^a-z0-9])').test(text);
+    return text.indexOf(w) !== -1;
+  });
+}
+/** list of {units, kg, title, type, tags} -> {pieces, kg, packs, small, noWeight, bonus} with the rates of cfg. */
+function bonusCalc_(list, cfg) {
+  cfg = cfg || bonusConfig_();
+  const o = { pieces: 0, kg: 0, packs: 0, small: 0, noWeight: 0, bonus: 0, perKg: Number(cfg.perKg) || 0, perPack: Number(cfg.perPack) || 0 };
+  list.forEach(function (it) {
+    const u = Number(it.units) || 0;
+    if (!u) return;
+    o.pieces += u;
+    if (it.kg == null) { o.noWeight += u; return; }
+    o.kg += it.kg * u;
+    if (bonusIsPack_(it, cfg)) o.packs += u; else o.small += u;
+  });
+  o.kg = Math.round(o.kg * 1000) / 1000;
+  o.bonus = Math.round((o.kg * o.perKg + o.packs * o.perPack) * 100) / 100;
+  return o;
+}
+/** After a receive: one UnloadBonus row (once per requestId), + this month's total so far. Never fails the receive. */
+function bonusRecord_(poName, supplier, b, key) {
+  const month = taskToday_().slice(0, 7);
+  return withTaskLock_(function () {
+    const rows = tRows_('UnloadBonus');
+    if (!(key && rows.some(function (x) { return x.Key === key; }))) {
+      const x = { Id: tId_('B'), At: taskNow_(), PO: poName, Supplier: supplier, Pieces: b.pieces, Kg: b.kg, Packs: b.packs, Small: b.small,
+        NoWeight: b.noWeight, Bonus: b.bonus, Rates: JSON.stringify({ perKg: b.perKg, perPack: b.perPack }), Key: key || '' };
+      tPut_('UnloadBonus', x); rows.push(x);
+    }
+    return Math.round(rows.filter(function (x) { return String(x.At).slice(0, 7) === month; })
+      .reduce(function (t, x) { return t + (Number(x.Bonus) || 0); }, 0) * 100) / 100;
+  });
+}
+function bonusRowOut_(x) {
+  return { at: String(x.At), po: String(x.PO || ''), supplier: String(x.Supplier || ''), pieces: Number(x.Pieces) || 0, kg: Number(x.Kg) || 0,
+    packs: Number(x.Packs) || 0, small: Number(x.Small) || 0, noWeight: Number(x.NoWeight) || 0, bonus: Number(x.Bonus) || 0 };
+}
+function bonusAllowed_(who, cfg) { return who.manager || (!!cfg.employeeId && cfg.employeeId === who.id); }
+function bonusInit_(who) {
+  const cfg = bonusConfig_();
+  if (!bonusAllowed_(who, cfg)) return { ok: true, allowed: false };
+  const rows = tRows_('UnloadBonus').map(bonusRowOut_).sort(function (a, b) { return b.at.localeCompare(a.at); });
+  const months = {};
+  rows.forEach(function (x) {
+    const m = x.at.slice(0, 7), t = months[m] = months[m] || { month: m, receives: 0, pieces: 0, kg: 0, packs: 0, small: 0, noWeight: 0, bonus: 0 };
+    t.receives++; ['pieces', 'kg', 'packs', 'small', 'noWeight', 'bonus'].forEach(function (k) { t[k] += x[k]; });
+  });
+  const list = Object.keys(months).sort().reverse().slice(0, 12).map(function (m) {
+    const t = months[m]; t.kg = Math.round(t.kg * 1000) / 1000; t.bonus = Math.round(t.bonus * 100) / 100; return t;
+  });
+  const emp = cfg.employeeId ? tRows_('TaskStaff').filter(function (e) { return e.Id === cfg.employeeId; })[0] : null;
+  return { ok: true, allowed: true, role: who.manager ? 'manager' : 'employee', config: cfg, worker: emp ? emp.Name : '',
+    month: taskToday_().slice(0, 7), today: taskToday_(), months: list, rows: rows.slice(0, 150) };
+}
+function bonusConfigSave_(r, who) {
+  needManager_(who);
+  const c = r.config || {}, num = function (v) { const n = Number(String(v == null ? '' : v).replace(',', '.').trim()); return String(v == null ? '' : v).trim() === '' ? NaN : n; };
+  const emp = c.employeeId ? tRows_('TaskStaff').filter(function (e) { return e.Id === c.employeeId && e.Active !== false; })[0] : null;
+  if (c.employeeId && !emp) throw uerr_('Choose the employee');
+  const perKg = num(c.perKg), perPack = num(c.perPack), minPackKg = num(c.minPackKg);
+  if (!(perKg >= 0 && perKg <= 100)) throw uerr_('Bonus per kg: a number from 0 to 100');
+  if (!(perPack >= 0 && perPack <= 1000)) throw uerr_('Bonus per big package: a number from 0 to 1000');
+  if (!(minPackKg > 0 && minPackKg <= 100)) throw uerr_('Big package from (kg): a number above 0');
+  const cfg = { employeeId: emp ? emp.Id : '', perKg: perKg, perPack: perPack, minPackKg: minPackKg,
+    words: String(c.words == null ? bonusConfig_().words : c.words).slice(0, 600) };
+  P.setProperty('BONUS_CONFIG', JSON.stringify(cfg));
+  logActivity_('Tasks', 'bonus settings', emp ? emp.Name : '-', 0, { perKg: perKg, perPack: perPack, minPackKg: minPackKg });
+  return { ok: true, config: cfg };
+}
+/* Previous purchase orders (owner, 2026-12-16): every shipment of a PO received between from and to (Cairo days, at
+ * most 93 days), worked out from Shopify's accepted quantities with today's rates and weights. Read-only. */
+const BONUS_HISTORY_MAX = 120;
+function bonusHistory_(r, who) {
+  const cfg = bonusConfig_();
+  if (!bonusAllowed_(who, cfg)) throw uerr_('Only the manager can do this');
+  const from = String(r.from || ''), to = String(r.to || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw uerr_('Choose the dates (from, to)');
+  if ((Date.parse(to) - Date.parse(from)) / 864e5 > 93) throw uerr_('At most 3 months at a time');
+  const tz = Session.getScriptTimeZone();
+  const pos = allPOs_('id name origin { supplierName } transfers(first: 3) { nodes { shipments(first: 5) { nodes { id dateReceived dateCreated totalAcceptedQuantity } } } }', 25, 40);
+  const ships = [];
+  pos.forEach(function (po) {
+    ((po.transfers && po.transfers.nodes) || []).forEach(function (t) {
+      ((t.shipments && t.shipments.nodes) || []).forEach(function (sh) {
+        const when = sh.dateReceived || sh.dateCreated;
+        if (!(sh.totalAcceptedQuantity > 0) || !when) return;
+        const at = Utilities.formatDate(new Date(when), tz, 'yyyy-MM-dd HH:mm');
+        if (at.slice(0, 10) >= from && at.slice(0, 10) <= to) ships.push({ id: sh.id, at: at, po: po.name, supplier: po.origin && po.origin.supplierName || '' });
+      });
+    });
+  });
+  ships.sort(function (a, b) { return b.at.localeCompare(a.at); });
+  const more = ships.length > BONUS_HISTORY_MAX, rows = [];
+  ships.slice(0, BONUS_HISTORY_MAX).forEach(function (sh) {
+    const lines = shopifyAt_(RECEIVE_API, 'query($id: ID!) { inventoryShipment(id: $id) { lineItems(first: 250) { nodes { acceptedQuantity' +
+      ' inventoryItem { id measurement { weight { unit value } } ' + BONUS_ITEM_FIELDS + ' } } } } }', { id: sh.id }).inventoryShipment.lineItems.nodes;
+    const b = bonusCalc_(lines.filter(function (l) { return l.acceptedQuantity > 0; })
+      .map(function (l) { return Object.assign({ units: l.acceptedQuantity }, bonusItemInfo_(l.inventoryItem)); }), cfg);
+    rows.push({ at: sh.at, po: sh.po, supplier: sh.supplier, pieces: b.pieces, kg: b.kg, packs: b.packs, small: b.small, noWeight: b.noWeight, bonus: b.bonus });
+  });
+  const total = { receives: rows.length, pieces: 0, kg: 0, packs: 0, small: 0, noWeight: 0, bonus: 0 };
+  rows.forEach(function (x) { ['pieces', 'kg', 'packs', 'small', 'noWeight', 'bonus'].forEach(function (k) { total[k] += x[k]; }); });
+  total.kg = Math.round(total.kg * 1000) / 1000; total.bonus = Math.round(total.bonus * 100) / 100;
+  return { ok: true, from: from, to: to, rows: rows, total: total, more: more, perKg: Number(cfg.perKg) || 0, perPack: Number(cfg.perPack) || 0 };
 }
 
 /* =====================================================================================

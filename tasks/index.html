@@ -83,6 +83,10 @@
   .ev .row.no .v { color: var(--bad); } .ev .row.yes .v { color: var(--ok); }
   .ev .row small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
   .ev .big { font-size: 30px; font-weight: 900; line-height: 1; }
+  .ev .row .v.money { color: var(--ok); }
+  .bn .big { color: var(--ok); }
+  .ev .row small.bl { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+  .seg { flex-wrap: wrap; } .seg button { min-width: 0; font-size: 15px; }
   .ev .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
   .tform .err { color: var(--bad); font-weight: 600; font-size: 14px; min-height: 1em; }
   .tform .b { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
@@ -107,6 +111,7 @@
     <button data-v="repeats">Recurring</button>
     <button data-v="staff">Staff</button>
     <button data-v="eval" hidden>Evaluation</button>
+    <button data-v="bonus" hidden>Bonus</button>
   </div>
 
   <section id="vTasks" hidden>
@@ -128,6 +133,10 @@
 
   <section id="vEval" hidden>
     <div id="evalBox"></div>
+  </section>
+
+  <section id="vBonus" hidden>
+    <div id="bonusBox"></div>
   </section>
 
   <section id="vStaff" hidden>
@@ -178,14 +187,16 @@
     $('noPass').hidden = !on;
     if (on) pfEmpty($('noPass'), { icon: '🔑', text: 'Enter the Tasks pass to start.\nThe manager has it, or gives each employee their own.', button: 'Enter the pass', onClick: openSettings });
   }
-  function apply(d, ev) {
-    state.data = d; state.ev = ev;
+  function apply(d, ev, bn) {
+    state.data = d; state.ev = ev; state.bn = bn || { allowed: false };
     $('who').textContent = d.role === 'manager' ? T('Manager') : d.me;
     $('who').toggleAttribute('data-no-i18n', d.role !== 'manager');
-    $('seg').hidden = d.role !== 'manager' && !ev.allowed;
+    $('seg').hidden = d.role !== 'manager' && !ev.allowed && !state.bn.allowed;
     document.querySelectorAll('#seg button[data-v=repeats], #seg button[data-v=staff]').forEach((b) => { b.hidden = d.role !== 'manager'; });
     document.querySelector('#seg button[data-v=eval]').hidden = !ev.allowed;
     if (state.view === 'eval' && !ev.allowed) state.view = 'tasks';
+    document.querySelector('#seg button[data-v=bonus]').hidden = !state.bn.allowed;
+    if (state.view === 'bonus' && !state.bn.allowed) state.view = 'tasks';
     render();
   }
   async function load(quiet) {
@@ -193,12 +204,13 @@
     if (!store.get('pf_tpin')) { say(''); return; }   // the card says it
     // shown at once from the copy saved on this phone, then refreshed (owner, 2026-11-30)
     const saved = !state.data ? pfCache.get('tasks', store.get('pf_tpin')) : null;
-    if (saved && saved.data && saved.data.d) { apply(saved.data.d, saved.data.ev); say('Updating...'); }
+    if (saved && saved.data && saved.data.d) { apply(saved.data.d, saved.data.ev, saved.data.bn); say('Updating...'); }
     else if (!quiet) say('Loading...');
     try {
-      const [d, ev] = await Promise.all([api({ action: 'tasksInit' }), api({ action: 'evalInit' }).catch(() => ({ allowed: false }))]);
-      pfCache.set('tasks', store.get('pf_tpin'), { d: d, ev: ev });
-      apply(d, ev);
+      const [d, ev, bn] = await Promise.all([api({ action: 'tasksInit' }), api({ action: 'evalInit' }).catch(() => ({ allowed: false })),
+        api({ action: 'bonusInit' }).catch(() => ({ allowed: false }))]);
+      pfCache.set('tasks', store.get('pf_tpin'), { d: d, ev: ev, bn: bn });
+      apply(d, ev, bn);
       const open = d.tasks.filter((t) => t.status === 'open'), late = open.filter((t) => t.late).length;
       if (d.role === 'manager' && !d.telegram) say('Telegram is not set up yet (TELEGRAM_BOT_TOKEN): tasks are saved, but not sent.', 'bad');
       else if (d.role === 'manager' && d.staff && !d.staff.length) say('Start by adding your employees (Staff).', '');
@@ -213,6 +225,7 @@
     const mgr = d.role === 'manager';
     $('vTasks').hidden = state.view !== 'tasks';
     $('vEval').hidden = state.view !== 'eval';
+    $('vBonus').hidden = state.view !== 'bonus';
     $('vRepeats').hidden = !(mgr && state.view === 'repeats');
     $('vStaff').hidden = !(mgr && state.view === 'staff');
     $('newTask').hidden = !mgr;
@@ -220,6 +233,7 @@
     renderTasks();
     if (mgr) { renderRepeats(); renderStaff(); }
     if (state.ev && state.ev.allowed) renderEval();
+    if (state.bn && state.bn.allowed) renderBonus();
   }
   function el(tag, cls, text, noI18n) {
     const e = document.createElement(tag);
@@ -408,6 +422,122 @@
     if (!v) return;
     await run('Saving...', async function () {
       await api({ action: 'evalConfig', config: { employeeId: v.employeeId, day: v.day, pass: v.pass, items: cfg.items.map((it) => ({ key: it.key, target: v['t_' + it.key], sanction: v['s_' + it.key] })) } });
+      await load(true); say('Saved.', 'ok');
+    });
+  }
+
+  // ---------- unloading bonus (owner, 2026-12-16): worked out at once on every purchase-order receive ----------
+  const num = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const kgText = (kg) => (Number(kg) || 0) < 1 && kg > 0 ? Math.round(kg * 1000) + ' g' : num(kg) + ' kg';
+  function kvRow(box, label, value, cls) {
+    const row = el('div', 'row'), n = el('div', 'n');
+    n.appendChild(el('span', '', label)); row.appendChild(n);
+    row.appendChild(el('div', 'v' + (cls ? ' ' + cls : ''), value, true));
+    box.appendChild(row);
+  }
+  function bonusTotals(c, t) {
+    kvRow(c, 'Total weight', kgText(t.kg));
+    kvRow(c, 'Big packages (2 kg and over)', String(t.packs));
+    if (t.small) kvRow(c, 'Small pieces, cans and pouches (weight only)', String(t.small));
+    if (t.noWeight) kvRow(c, 'Pieces without a weight in Shopify (not counted)', String(t.noWeight), 'warn');
+  }
+  function bonusCard(title, t, noI18nTitle) {
+    const c = el('div', 'card ev bn'), h = el('div', 'head'), l = el('div');
+    l.appendChild(el('div', 't', title, noI18nTitle));
+    const w = el('div', 'who'); w.appendChild(el('span', '', T('Receives') + ': ')); w.appendChild(el('span', '', String(t.receives || 0), true)); l.appendChild(w);
+    h.appendChild(l);
+    const r = el('div'); r.style.textAlign = 'end';
+    r.appendChild(el('div', 'big', num(t.bonus), true)); r.appendChild(el('div', 'who', 'EGP'));
+    h.appendChild(r); c.appendChild(h);
+    bonusTotals(c, t);
+    return c;
+  }
+  function bonusRowsCard(rows) {
+    const c = el('div', 'card ev');
+    rows.forEach(function (x) {
+      const row = el('div', 'row'), n = el('div', 'n');
+      const top = el('div'); top.appendChild(el('b', '', x.po || '–', true)); top.appendChild(document.createTextNode(' ')); top.appendChild(el('span', '', x.at, true));
+      n.appendChild(top);
+      const sm = el('small', 'bl');
+      sm.appendChild(el('span', '', kgText(x.kg), true)); sm.appendChild(el('span', '', String(x.packs) + ' ' + T('big packages'), true));
+      if (x.supplier) sm.appendChild(el('span', '', x.supplier, true));
+      n.appendChild(sm); row.appendChild(n);
+      row.appendChild(el('div', 'v money', num(x.bonus), true));
+      c.appendChild(row);
+    });
+    return c;
+  }
+  function renderBonus() {
+    const bn = state.bn, cfg = bn.config, box = $('bonusBox'), mgr = bn.role === 'manager';
+    box.innerHTML = '';
+    const s = el('div', 'card');
+    s.appendChild(el('div', 't', 'Unloading bonus'));
+    const w = el('div', 'who');
+    w.appendChild(el('span', '', T('Worker') + ': ')); w.appendChild(el('span', bn.worker ? '' : 'tag warn', bn.worker || T('Not chosen yet'), !!bn.worker));
+    s.appendChild(w);
+    const r1 = el('div', 'who');
+    r1.appendChild(el('span', '', String(cfg.perKg), true)); r1.appendChild(el('span', '', T('EGP per kg (everything)')));
+    r1.appendChild(el('span', '', String(cfg.perPack), true)); r1.appendChild(el('span', '', T('EGP per big package')));
+    s.appendChild(r1);
+    const ar = window.pfLang && window.pfLang.get() === 'ar';
+    s.appendChild(el('div', 'who', T('Big package: one piece of') + ' ' + cfg.minPackKg + (ar ? ' كجم ' : ' kg ') + T('or more, not a can or pouch.'), true));
+    const a = el('div', 'acts');
+    if (mgr) a.appendChild(btn('Edit settings', '', editBonusConfig));
+    a.appendChild(btn('Previous purchase orders', '', bonusHistory));
+    s.appendChild(a);
+    box.appendChild(s);
+    const hist = el('div'); hist.id = 'bonusHist'; box.appendChild(hist);
+    if (state.bnHist) showBonusHistory(state.bnHist);
+    const cur = bn.months.filter((m) => m.month === bn.month)[0] || { receives: 0, kg: 0, packs: 0, small: 0, noWeight: 0, bonus: 0 };
+    box.appendChild(el('h2', 'sec', monthName(bn.month)));
+    box.appendChild(bonusCard('This month so far', cur));
+    const rows = bn.rows.filter((x) => x.at.slice(0, 7) === bn.month);
+    if (rows.length) box.appendChild(bonusRowsCard(rows));
+    const past = bn.months.filter((m) => m.month !== bn.month);
+    if (past.length) {
+      box.appendChild(el('h2', 'sec', 'Previous months'));
+      past.forEach((m) => box.appendChild(bonusCard(monthName(m.month), m, true)));
+    }
+  }
+  function showBonusHistory(h) {
+    const box = $('bonusHist'); if (!box) return;
+    box.innerHTML = '';
+    const title = el('h2', 'sec'); title.appendChild(el('span', '', T('Previous purchase orders') + ': ')); title.appendChild(el('span', '', h.from + ' → ' + h.to, true));
+    box.appendChild(title);
+    box.appendChild(bonusCard('Total', h.total));
+    if (h.rows.length) box.appendChild(bonusRowsCard(h.rows));
+    else { const c = el('div', 'card'); c.appendChild(el('div', 't', 'No purchase orders were received in these dates.')); box.appendChild(c); }
+    const note = el('div', 'empty'); note.style.textAlign = 'start'; note.style.padding = '0 2px 10px';
+    note.textContent = T('Worked out from Shopify with today\'s weights and rates. Pieces received above the purchase order are not included.');
+    box.appendChild(note);
+    if (h.more) { const m = el('div', 'tag warn', 'Only the newest 120 receives are shown. Choose fewer days.'); box.appendChild(m); }
+    const a = el('div', 'bar'); a.appendChild(btn('Close', '', () => { state.bnHist = null; box.innerHTML = ''; })); box.appendChild(a);
+  }
+  async function bonusHistory() {
+    const today = state.bn.today, from = today.slice(0, 8) + '01';
+    const v = await form(T('Previous purchase orders'), [
+      { key: 'from', label: 'From', type: 'date', value: from, half: true, required: true },
+      { key: 'to', label: 'To', type: 'date', value: today, half: true, required: true }]);
+    if (!v) return;
+    await run('Working out the bonus from Shopify...', async function () {
+      const r = await api({ action: 'bonusHistory', from: v.from, to: v.to });
+      state.bnHist = r; showBonusHistory(r);
+      say(T('Bonus for these dates') + ': ' + num(r.total.bonus) + ' EGP', 'ok');
+      pfReveal && pfReveal($('bonusHist'), 'ok', 'start');
+    });
+  }
+  async function editBonusConfig() {
+    const cfg = state.bn.config;
+    const v = await form(T('Unloading bonus settings'), [
+      { key: 'employeeId', label: 'Worker', type: 'select', options: [['', T('Not chosen yet')]].concat(staffOpts()), value: cfg.employeeId || '' },
+      { key: 'perKg', label: 'EGP per kg', value: String(cfg.perKg), half: true, data: true },
+      { key: 'perPack', label: 'EGP per big package', value: String(cfg.perPack), half: true, data: true },
+      { key: 'minPackKg', label: 'Big package from (kg)', value: String(cfg.minPackKg), data: true },
+      { key: 'words', label: 'Words that mark cans and pouches', type: 'textarea', value: cfg.words, data: true,
+        hint: T('In the product name, type or tags, separated by commas. Tag bonus-no-count leaves a product out of the count, bonus-count counts it.') }]);
+    if (!v) return;
+    await run('Saving...', async function () {
+      await api({ action: 'bonusConfig', config: v });
       await load(true); say('Saved.', 'ok');
     });
   }
