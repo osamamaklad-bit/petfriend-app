@@ -1671,5 +1671,13 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   ctx.__dayFail = false; delete ctx.__dayOrders; delete ctx.__openAt; ctx.Utilities.formatDate = realFmt;
 }
 
+// ---- Row ids made in the same millisecond never match (the Tasks reminder checks once failed on that)
+{
+  const realNow = Date.now; Date.now = () => 1765900000000;
+  const ids = Array.from({ length: 1000 }, () => ctx.tId_('T'));
+  Date.now = realNow;
+  check('Ids: 1000 ids in the same millisecond are all different', new Set(ids).size, new Set(ids).size === 1000);
+}
+
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));
 process.exit(failed ? 1 : 0);

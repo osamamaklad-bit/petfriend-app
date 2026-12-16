@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-16.3';
+const SERVER_VERSION = '2026-12-16.4';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -2381,7 +2381,14 @@ function tPut_(name, o) {
   else { s.getRange(s.getLastRow() + 1, 1, 1, head.length).setValues([row]); o._row = s.getLastRow(); }
   return o;
 }
-function tId_(prefix) { return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+/* A new row id. Two ids made in the same millisecond (one run saving several rows, e.g. the morning tasks) once matched
+ * (1 in 1296): a counter for this run + 4 random characters keep them apart. */
+let tIdSeq_ = 0;
+function tId_(prefix) {
+  tIdSeq_ = (tIdSeq_ + 1) % 1296;
+  return prefix + Date.now().toString(36) + ('0' + tIdSeq_.toString(36)).slice(-2) +
+    ('000' + Math.floor(Math.random() * 1679616).toString(36)).slice(-4);
+}
 function withTaskLock_(fn) {
   const lock = LockService.getScriptLock();
   try { lock.waitLock(20000); } catch (e) { throw uerr_('The app is busy right now. Try again in a minute.'); }
