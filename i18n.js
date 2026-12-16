@@ -795,6 +795,7 @@
 
   // Text with names / numbers in it. First match wins, so specific ones come before general ones.
   var PATTERNS = [
+    [/^⚠ Possible duplicate order: the same customer also ordered (.+) on the same day$/, '⚠ قد يكون هذا الطلب مكررًا: العميل نفسه طلب أيضًا $1 في اليوم نفسه'],
     [/^On a finished pick list, but not fulfilled yet \((\d+)\)$/, 'في قائمة تجميع منتهية، ولم يُجهَّز بعد ($1)'],
     [/^Already on an open pick list \((\d+)\)$/, 'في قائمة تجميع مفتوحة بالفعل ($1)'],
     [/^Waiting: a cancel or change request is still open \((\d+)\)$/, 'في الانتظار: يوجد طلب إلغاء أو تعديل مفتوح ($1)'],
