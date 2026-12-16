@@ -126,6 +126,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     extra, not rejected / cancelled), the number of products and their total weight (`receivedSummary_`: weights read
     fresh from `inventoryItem.measurement.weight`, converted to kg; `noWeight` = units without a weight; `weightKg`
     null if Shopify fails, never failing the receive). `getPO` items also carry `weightKg` per unit.
+    Running total + Telegram (owner, 2026-12-16): the reply carries `total` (`poReceivedTotal_`: receives, pieces, kg of
+    every "receive" line of that PO in Activity, so 60 days; `partial` when a receive had no weights); the card adds
+    "Pieces received so far" / "Weight received so far" when the PO was received more than once. Each receive is sent to
+    the group (`receiveNotify_`, kind `receive`: PO, supplier, pieces, products, weight, pieces without weight,
+    rejected / cancelled, running total); a failed send never fails the receive.
   - Rejected and Cancelled counts per item; Rejected needs the item scanned.
   - Draft shipments are marked in transit, then received.
   - Every inventory mutation sends an `@idempotent` key.
@@ -271,7 +276,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
 - Telegram group notifications (server only): `tgNotify_` sends to `TELEGRAM_CHAT_ID` with `TELEGRAM_BOT_TOKEN` (Script
   Properties, never in code): new pick list, new bulky shipment, errors (once per part/action per 30 min; wrong passes
   excluded) and the 21:00 daily report (`dailyTelegramReport`, trigger from `installTelegramTrigger`). Setup helpers:
-  `telegramFindChat`, `testTelegram`. `TELEGRAM_OFF` silences kinds (picklist, bulky, errors, daily, tasks, requests, expiry, returns). A failed send
+  `telegramFindChat`, `testTelegram`. `TELEGRAM_OFF` silences kinds (picklist, bulky, errors, daily, tasks, requests, expiry, returns, receive). A failed send
   never breaks an action and is never logged to Errors (it would notify again).
 - Secrets: the Apps Script Project Settings page saves ALL Script Properties at once, so a stale page / second tab puts
   old secrets back (seen with CLIENT_SECRET, also in the owner's other projects; the live project only has Code.js and

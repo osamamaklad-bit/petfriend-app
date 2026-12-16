@@ -1401,7 +1401,7 @@
       const data = await api({
         action: 'receivePO',
         requestId: state.requestId + '-' + hashOf(rcvItems),
-        locationId: state.order.locationId || '', poName: name,
+        locationId: state.order.locationId || '', poName: name, supplier: state.order.supplier || '',
         items: rcvItems
       });
       feedback('ok');
@@ -1431,9 +1431,16 @@
       const v = document.createElement('b'); v.textContent = value; v.dir = 'ltr'; v.setAttribute('data-no-i18n', ''); if (cls) v.className = cls;
       rows.appendChild(k); rows.appendChild(v);
     };
-    row('Items received:', String(d.received || 0));
+    row('Pieces received:', String(d.received || 0));
     if (d.products) row('Products:', String(d.products));
     row('Total weight:', d.weightKg == null ? '–' : fmtKg(d.weightKg));
+    // Received more than once (owner, 2026-12-16): everything received from this purchase order so far
+    const t = d.total;
+    if (t && t.receives > 1) {
+      row('All receives of this PO:', String(t.receives));
+      row('Pieces received so far:', String(t.pieces));
+      row('Weight received so far:', t.weightKg == null ? '–' : fmtKg(t.weightKg) + (t.partial ? ' +' : ''));
+    }
     const note = $('rcvDoneNote');
     note.textContent = d.weightKg == null ? 'The weights could not be read from Shopify.'
       : d.noWeight ? d.noWeight + (d.noWeight === 1 ? ' item has no weight in Shopify (not counted in the weight).' : ' items have no weight in Shopify (not counted in the weight).') : '';

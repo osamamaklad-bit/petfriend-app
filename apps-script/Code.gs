@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-14.1';
+const SERVER_VERSION = '2026-12-16.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1132,11 +1132,58 @@ function receivePO_(body) {
     if (got) throw new Error(got + ' items were recorded, then it stopped: ' + e.message + '. Load the purchase order again to see what is left.');
     throw e;
   }
-  const sum = receivedSummary_(items);
-  logActivity_('Orders', 'receive', body.poName || '', done.accepted + done.extra, { extra: done.extra, rejected: done.rejected, canceled: done.canceled,
-    products: sum.products, weightKg: sum.weightKg });
-  return { ok: true, received: done.accepted + done.extra, accepted: done.accepted, extra: done.extra, rejected: done.rejected, canceled: done.canceled,
+  const sum = receivedSummary_(items), poName = String(body.poName || '').slice(0, 50);
+  logActivity_('Orders', 'receive', poName, done.accepted + done.extra, { extra: done.extra, rejected: done.rejected, canceled: done.canceled,
+    products: sum.products, weightKg: sum.weightKg, noWeight: sum.noWeight });
+  const out = { ok: true, received: done.accepted + done.extra, accepted: done.accepted, extra: done.extra, rejected: done.rejected, canceled: done.canceled,
     products: sum.products, weightKg: sum.weightKg, noWeight: sum.noWeight };
+  if (poName) { try { out.total = poReceivedTotal_(poName); } catch (e) { console.warn('poReceivedTotal_', e.message); } }
+  receiveNotify_(poName, String(body.supplier || '').slice(0, 80), out);
+  return out;
+}
+/* Everything received so far from one purchase order (owner, 2026-12-16), added up from the Activity log ("receive"
+ * lines of that PO, this one included; kept 60 days): receives, pieces, kg. weightKg is null when no receive had
+ * weights; partial = some receive had no weights from Shopify (its pieces are not in the kg). */
+function poReceivedTotal_(poName) {
+  const s = logSheet_('Activity'), n = s.getLastRow(), t = { receives: 0, pieces: 0, weightKg: null, noWeight: 0, partial: false };
+  if (n < 2) return t;
+  let kg = 0, anyKg = false;
+  s.getRange(2, 3, n - 1, 4).getValues().forEach(function (r) {
+    if (r[0] !== 'receive' || String(r[1]).replace(/^'/, '') !== poName) return;
+    let d = {};
+    try { d = JSON.parse(String(r[3] || '{}').replace(/^'/, '')) || {}; } catch (e) { d = {}; }
+    const q = Number(r[2]) || 0;
+    if (!q) return;                                  // only rejected / cancelled: nothing came into stock
+    t.receives++; t.pieces += q;
+    if (d.weightKg == null) t.partial = true;
+    else { anyKg = true; kg += Number(d.weightKg) || 0; t.noWeight += Number(d.noWeight) || 0; }
+  });
+  t.weightKg = anyKg ? Math.round(kg * 1000) / 1000 : null;
+  return t;
+}
+function kgAr_(kg) {
+  if (kg == null) return 'غير معروف (تعذرت قراءة الأوزان من شوبيفاي)';
+  if (kg < 1) return Math.round(kg * 1000) + ' جم';
+  return (Math.round(kg * 100) / 100) + ' كجم';
+}
+/* Telegram (kind `receive`, owner 2026-12-16): after each receive, the pieces received into stock and their total
+ * weight, + what came from the same PO so far when it was received more than once. Never fails the receive. */
+function receiveNotify_(poName, supplier, d) {
+  try {
+    if (!d.received && !d.rejected && !d.canceled) return;
+    const L = ['📦 استلام أمر الشراء ' + (poName || '')];
+    if (supplier) L.push('المورد: ' + supplier);
+    L.push('عدد القطع المستلمة: ' + (d.received || 0) + (d.extra ? ' (منها ' + d.extra + ' زيادة على المطلوب)' : ''));
+    if (d.products) L.push('عدد الأصناف: ' + d.products);
+    if (d.received) L.push('الوزن الإجمالي: ' + kgAr_(d.weightKg));
+    if (d.received && d.weightKg != null && d.noWeight) L.push('⚠️ ' + d.noWeight + ' قطعة بلا وزن في شوبيفاي (لم تُحسب في الوزن)');
+    if (d.rejected) L.push('المرفوض: ' + d.rejected);
+    if (d.canceled) L.push('الملغى: ' + d.canceled);
+    const t = d.total;
+    if (t && t.receives > 1) L.push('', 'الإجمالي المستلم من هذا الأمر حتى الآن (' + t.receives + ' مرات): ' + t.pieces + ' قطعة، ' + kgAr_(t.weightKg) +
+      (t.partial ? ' (بعض الاستلامات بلا أوزان)' : ''));
+    tgNotify_('receive', L.join('\n'));
+  } catch (e) { console.warn('receiveNotify_', e.message); }
 }
 /* After each receive (owner, 2026-12-02): the total weight and the number of items received into stock from the
  * purchase order this time (accepted + extra; rejected / cancelled not counted). Weights are read fresh from Shopify
@@ -2022,9 +2069,9 @@ function watchSecrets_(why) {
  * Telegram notifications to the store's group
  * Script Properties: TELEGRAM_BOT_TOKEN (from @BotFather, secret: never in the code), TELEGRAM_CHAT_ID (the group,
  * found with telegramFindChat), TELEGRAM_OFF (optional, comma list of kinds to silence: picklist, bulky, errors,
- * daily, tasks, requests, expiry, returns). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
+ * daily, tasks, requests, expiry, returns, receive). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
  * ===================================================================================== */
-const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests', 'expiry', 'returns'];
+const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests', 'expiry', 'returns', 'receive'];
 function tgNotify_(kind, text) {
   const off = String(P.getProperty('TELEGRAM_OFF') || '').toLowerCase().split(/[\s,]+/);
   if (off.indexOf(kind) !== -1) return false;

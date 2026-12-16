@@ -784,6 +784,25 @@ check('Telegram: a wrong pass is not reported', ctx.__tg.length, ctx.__tg.length
 ctx.__tg = []; props.TELEGRAM_OFF = 'picklist, errors'; sheets.PickLists.rows.length = 1;
 post({ action: 'createPickList', key: 'kkk' });
 check('Telegram: TELEGRAM_OFF silences chosen kinds', ctx.__tg.length, ctx.__tg.length === 0);
+// receive notice (owner, 2026-12-16): pieces + total weight after each receive, + the running total of the same PO
+ctx.__tg = []; ctx.__received = []; ctx.__adjust = null;
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr1', locationId: 'LOC1', poName: 'PO-7001', supplier: 'Royal Supplier', items: [
+  { shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 3, rejected: 1 },
+  { shipmentId: 'S1', sliId: 'SL2', inventoryItemId: 'I2', need: 2, qty: 1 } ] });
+const tgR1 = ctx.__tg.map(x => x.body.text).filter(t => /استلام أمر الشراء/.test(t));
+check('Receive notice: Telegram message with pieces, products, weight, rejected, supplier', tgR1, r.ok && tgR1.length === 1
+  && /PO-7001/.test(tgR1[0]) && /المورد: Royal Supplier/.test(tgR1[0]) && /عدد القطع المستلمة: 4/.test(tgR1[0]) && /عدد الأصناف: 2/.test(tgR1[0])
+  && /الوزن الإجمالي: 6 كجم/.test(tgR1[0]) && /1 قطعة بلا وزن/.test(tgR1[0]) && /المرفوض: 1/.test(tgR1[0]) && !/حتى الآن/.test(tgR1[0]));
+check('Receive notice: first receive -> total = this receive', r.total, r.total && r.total.receives === 1 && r.total.pieces === 4 && r.total.weightKg === 6);
+ctx.__tg = [];
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr2', locationId: 'LOC1', poName: 'PO-7001', items: [
+  { shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 2 } ] });
+const tgR2 = ctx.__tg.map(x => x.body.text).filter(t => /استلام أمر الشراء/.test(t));
+check('Receive notice: second receive -> running total of the PO (2 receives, 6 pieces, 10 kg)', { total: r.total, tg: tgR2 }, r.total && r.total.receives === 2
+  && r.total.pieces === 6 && r.total.weightKg === 10 && tgR2.length === 1 && /حتى الآن \(2 مرات\): 6 قطعة، 10 كجم/.test(tgR2[0]));
+ctx.__tg = []; props.TELEGRAM_OFF = 'receive';
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr3', locationId: 'LOC1', poName: 'PO-7001', items: [{ shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 1 }] });
+check('Receive notice: TELEGRAM_OFF receive silences it, the receive still works', ctx.__tg.length, r.ok && ctx.__tg.length === 0 && r.total.receives === 3);
 delete props.TELEGRAM_OFF; ctx.__tg = [];
 check('Telegram: daily report sent', ctx.dailyTelegramReport(), ctx.__tg.length === 1 && /ملخص اليوم/.test(ctx.__tg[0].body.text) && /طلبات تم تجهيزها/.test(ctx.__tg[0].body.text));
 check('Telegram: daily report lists stock expired or expiring within 7 days', ctx.__tg[0].body.text, /منتهي الصلاحية وموجود بالمخزون: 1[\s\S]*Expired/.test(ctx.__tg[0].body.text));
