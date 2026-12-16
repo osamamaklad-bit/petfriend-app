@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-16.2';
+const SERVER_VERSION = '2026-12-16.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -375,7 +375,65 @@ function listOrders_() {
         city: o.shippingAddress ? o.shippingAddress.city : ''
       };
     });
+  try {                                           // possible duplicates: same customer, same day (owner, 2026-12-16)
+    const dup = dupOrders_(orders.map(function (o) { return o.createdAt; }));
+    orders.forEach(function (o) { if (dup[o.name]) o.dup = dup[o.name]; });
+  } catch (err) { /* never stops the list */ }
   return { ok: true, orders: orders };
+}
+
+/* Possible duplicate orders (owner, 2026-12-16): the same customer ordering again on the same day (Cairo time). Every
+ * order of that customer on that day is flagged, the first one too. Same customer = same Shopify customer, or the
+ * same phone (last 10 digits, so 01xx / +201xx match) or e-mail. Cancelled orders do not count. Read in a separate
+ * light query, so a failure never stops the order list or Fulfill. Returns { '#1234': [{ name, at }, ...] }. */
+function cairoDay_(t) { return Utilities.formatDate(new Date(t), 'Africa/Cairo', 'yyyy-MM-dd'); }
+function custKeys_(o) {
+  const keys = [];
+  if (o.customer && o.customer.id) keys.push('c:' + o.customer.id);
+  [o.phone, o.shippingAddress && o.shippingAddress.phone, o.customer && o.customer.phone].forEach(function (p) {
+    const d = String(p || '').replace(/\D/g, '');
+    if (d.length >= 8) keys.push('p:' + d.slice(-10));
+  });
+  [o.email, o.customer && o.customer.email].forEach(function (e) {
+    e = String(e || '').trim().toLowerCase();
+    if (/@/.test(e)) keys.push('e:' + e);
+  });
+  return keys;
+}
+function dupOrders_(times) {
+  const ms = (times || []).map(function (t) { return new Date(t).getTime(); }).filter(function (n) { return !isNaN(n); });
+  if (!ms.length) return {};
+  // from the start of the oldest day (Cairo is UTC+2 / +3: start 3 h early, the day is checked below), at most 14 days back
+  const from = Math.max(Math.min.apply(null, ms), Date.now() - 14 * 864e5);
+  const since = new Date(Date.UTC(new Date(from).getUTCFullYear(), new Date(from).getUTCMonth(), new Date(from).getUTCDate()) - 3 * 3600e3);
+  const nodes = shopify_(
+    `query OrdersSameDay($q: String!) {
+      orders(first: 250, sortKey: CREATED_AT, reverse: true, query: $q) {
+        nodes { name createdAt cancelledAt email phone customer { id } shippingAddress { phone } }
+      }
+    }`,
+    { q: "created_at:>='" + since.toISOString().replace(/\.\d+Z$/, 'Z') + "'" }
+  ).orders.nodes.filter(function (o) { return !o.cancelledAt; });
+  const list = nodes.map(function (o) { return { name: o.name, at: o.createdAt, day: cairoDay_(o.createdAt), keys: custKeys_(o) }; });
+  // group per day; orders sharing any key are one customer, also through a third order (account + phone on one,
+  // phone only on another)
+  const group = list.map(function (a, i) { return i; });
+  const root = function (i) { while (group[i] !== i) i = group[i] = group[group[i]]; return i; };
+  const seen = {};
+  list.forEach(function (a, i) {
+    a.keys.forEach(function (k) {
+      const id = a.day + '|' + k;
+      if (seen[id] === undefined) seen[id] = i; else group[root(i)] = root(seen[id]);
+    });
+  });
+  const out = {};
+  list.forEach(function (a, i) {
+    if (!a.keys.length) return;
+    const same = list.filter(function (b, j) { return j !== i && b.keys.length && root(j) === root(i); });
+    if (same.length) out[a.name] = same.sort(function (x, y) { return String(x.at).localeCompare(String(y.at)); })
+      .map(function (b) { return { name: b.name, at: b.at }; });
+  });
+  return out;
 }
 
 function getOrder_(raw, allowDone) {
@@ -386,7 +444,7 @@ function getOrder_(raw, allowDone) {
     `query($q: String!) {
       orders(first: 1, query: $q) {
         edges { node {
-          id name cancelledAt displayFulfillmentStatus
+          id name createdAt cancelledAt displayFulfillmentStatus
           fulfillmentOrders(first: 10) { edges { node {
             id status
             assignedLocation { name }
@@ -450,7 +508,9 @@ function getOrder_(raw, allowDone) {
     return { ok: false, error: 'Order ' + order.name + ' has nothing left to fulfill (' + order.displayFulfillmentStatus + ')' };
   }
   addBarcodes_(items);
-  return { ok: true, order: { id: order.id, name: order.name }, items: items };
+  const out = { id: order.id, name: order.name };
+  try { const dup = dupOrders_([order.createdAt])[order.name]; if (dup) out.dup = dup; } catch (err) { /* never stops Fulfill */ }
+  return { ok: true, order: out, items: items };
 }
 
 /** Fulfill: is this scanned code a Bosta waybill, and is it for this order? Bosta keeps the Shopify order with the

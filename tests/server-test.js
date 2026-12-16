@@ -19,6 +19,7 @@ function sheet(name) { return sheets[name] || (sheets[name] = { rows: [], name,
   getParent: () => ({ getName: () => 'Test sheet' }) }); }
 function shopifyAnswer(url, body, headers) {
   const q = body.query;
+  if (/OrdersSameDay/.test(q)) { ctx.__dayQ = body.variables.q; return ctx.__dayFail ? { errors: [{ message: 'boom' }] } : { data: { orders: { nodes: ctx.__dayOrders || [] } } }; }
   if (/\blast:\s*\d+/.test(q || '') && !/\bbefore:/.test(q || '')) return { errors: [{ message: 'using last without before is not supported' }] };
   if (/oauth\/access_token/.test(url)) return { access_token: url.includes('pf.myshopify.com/admin/oauth') && !url.includes('/admin/api') ? (url.startsWith('https://pf.myshopify') ? 'tok' : 'tok') : 'x' };
   if (/inventoryPurchaseOrders\(first: 100, after: \$after/.test(q)) { const all = [
@@ -66,7 +67,7 @@ function shopifyAnswer(url, body, headers) {
   if (/fulfillmentOrders\(first: 10\)/.test(q)) {
     const li = (id, title, bc, vb, pb) => ({ node: { id, remainingQuantity: 1, lineItem: { title, variantTitle: null, sku: id, image: null,
       variant: { id: 'V' + id, barcode: bc, vBin: vb ? { value: vb } : null, product: { pBin: pb ? { value: pb } : null, pExp: { value: '2027-01-01' } } } } } });
-    return { data: { orders: { edges: [{ node: { id: 'gid://Order/7', name: '#1007', cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED',
+    return { data: { orders: { edges: [{ node: { id: 'gid://Order/7', name: '#1007', createdAt: ctx.__openAt, cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED',
       fulfillmentOrders: { edges: [{ node: { id: 'FO7', status: 'OPEN', assignedLocation: { name: 'Main' }, lineItems: { edges: [
         li('L1', 'No bin', '1', '', ''), li('L2', 'Shelf B-2', '2', '', 'B-2'), li('L3', 'Shelf A-10', '3', 'A-10', 'A-1'), li('L4', 'Shelf A-2', '4', 'A-2', '') ] } } }] } } }] } } };
   }
@@ -137,7 +138,7 @@ function shopifyAnswer(url, body, headers) {
   if (/orders\(first: 1, query: \$q\) \{ nodes/.test(q)) return { data: { orders: { nodes: [{ id: 'gid://Order/1', name: '#1001' }] } } };
   if (/returnCreate/.test(q)) return { data: { returnCreate: { return: { id: 'R', name: '#1001-R1', reverseFulfillmentOrders: { nodes: [{ lineItems: { nodes: [{ id: 'RLI1', totalQuantity: 1, fulfillmentLineItem: { id: 'FLI1' } }] } }] } }, userErrors: [] } } };
   if (/reverseFulfillmentOrderDispose/.test(q)) return { data: { reverseFulfillmentOrderDispose: { userErrors: [] } } };
-  if (/status:open/.test(q)) return { data: { orders: { edges: [{ node: { name: '#1002', createdAt: 'x', cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', currentSubtotalLineItemsQuantity: 3, shippingAddress: { name: 'Mona', city: 'Cairo' } } }] } } };
+  if (/status:open/.test(q)) return { data: { orders: { edges: [{ node: { name: '#1002', createdAt: ctx.__openAt || 'x', cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', currentSubtotalLineItemsQuantity: 3, shippingAddress: { name: 'Mona', city: 'Cairo' } } }] } } };
   if (/barcodes\(first: 5\)/.test(q)) { ctx.__lookQ = (ctx.__lookQ || []).concat([body.variables.q]);
     const hit = /"012345678905"|"6723085"|"0911062"/.test(body.variables.q) || body.variables.q === 'royal kitten' || body.variables.q === 'sku:6723*';
     return { data: { shop: { currencyCode: 'EGP' }, productVariants: { nodes: hit ? [{ id: 'V1', title: '2kg', displayName: 'Royal Canin Kitten - 2kg', sku: '6723085', barcode: '12345678905',
@@ -1633,6 +1634,41 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = post({ action: 'reqStatus', tpin: '1234', id: nid, status: 'closed' });
   check('Notes: closed without a group message', [r.item && r.item.status, ctx.__tg.length], r.ok && r.item.status === 'closed' && ctx.__tg.length === 0);
   delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
+}
+
+// ---- Possible duplicate orders: same customer, same day in Cairo (owner, 2026-12-16)
+{
+  const realFmt = ctx.Utilities.formatDate;
+  const pad = n => String(n).padStart(2, '0');
+  ctx.Utilities.formatDate = (d, tz, f) => { const c = new Date(d.getTime() + 2 * 3600e3);   // Cairo = UTC+2 for the test
+    return f === 'yyyy-MM-dd' ? c.getUTCFullYear() + '-' + pad(c.getUTCMonth() + 1) + '-' + pad(c.getUTCDate()) : realFmt(d, tz, f); };
+  const day = new Date(Date.now() - 864e5).toISOString().slice(0, 10);       // yesterday (UTC date)
+  const at = (h, m) => day + 'T' + pad(h) + ':' + pad(m || 0) + ':00Z';
+  ctx.__openAt = at(9);
+  ctx.__dayOrders = [
+    { name: '#1002', createdAt: at(9), cancelledAt: null, email: null, phone: null, customer: { id: 'C1' }, shippingAddress: { phone: '01001234567' } },
+    { name: '#1007', createdAt: at(15), cancelledAt: null, email: null, phone: '+201001234567', customer: null, shippingAddress: null },      // same phone, no account
+    { name: '#1010', createdAt: at(12), cancelledAt: null, email: 'a@b.com', phone: null, customer: { id: 'C1' }, shippingAddress: null },     // same customer
+    { name: '#1011', createdAt: at(11), cancelledAt: '2026-12-01', email: null, phone: null, customer: { id: 'C1' }, shippingAddress: null },   // cancelled: not counted
+    { name: '#1012', createdAt: at(23), cancelledAt: null, email: null, phone: null, customer: { id: 'C1' }, shippingAddress: null },          // 01:00 next day in Cairo
+    { name: '#1013', createdAt: at(10), cancelledAt: null, email: 'A@B.com ', phone: null, customer: { id: 'C9' }, shippingAddress: null },    // same e-mail
+    { name: '#1020', createdAt: at(10), cancelledAt: null, email: 'x@y.com', phone: '01112223334', customer: { id: 'C2' }, shippingAddress: null } ];
+  let r = post({ action: 'listOrders', key: 'kkk' });
+  const o = r.orders && r.orders[0];
+  check('Duplicates: the open order lists the same customer\'s other orders that day (account, phone), not cancelled ones or the next Cairo day',
+    o && o.dup, r.ok && o.dup && o.dup.map(d => d.name).join() === '#1013,#1010,#1007' && /created_at:>=/.test(ctx.__dayQ));
+  const all = ctx.dupOrders_([at(9)]);
+  check('Duplicates: EVERY order of that customer that day is flagged, the first one too; another customer is not', Object.keys(all).sort(),
+    all['#1007'] && all['#1007'].some(d => d.name === '#1002') && all['#1010'] && all['#1013'] && !all['#1020'] && !all['#1011'] && !all['#1012']);
+  r = post({ action: 'getOrder', key: 'kkk', query: '1007' });
+  check('Duplicates: Fulfill gets the note with the order', r.order, r.ok && r.order.dup && r.order.dup.map(d => d.name).join() === '#1002,#1013,#1010');
+  ctx.__dayOrders = ctx.__dayOrders.filter(x => x.name === '#1002' || x.name === '#1020');
+  r = post({ action: 'listOrders', key: 'kkk' });
+  check('Duplicates: one order a day = no note', r.orders[0], r.ok && !r.orders[0].dup);
+  ctx.__dayFail = true; const errs = sheets.Errors ? sheets.Errors.rows.length : 0;
+  r = post({ action: 'listOrders', key: 'kkk' }); const r2 = post({ action: 'getOrder', key: 'kkk', query: '1007' });
+  check('Duplicates: a failed check never stops the list or Fulfill', [r.ok, r2.ok], r.ok && r.orders.length && r2.ok && r2.items.length && !r2.order.dup);
+  ctx.__dayFail = false; delete ctx.__dayOrders; delete ctx.__openAt; ctx.Utilities.formatDate = realFmt;
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));

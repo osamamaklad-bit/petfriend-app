@@ -194,6 +194,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   tells the group once a day (kind `errors`), stops the check at once (`st.keyBad`, no per-shipment failures, a fee-feed
   401 is not logged as a second problem) and the Dashboard shows a red bar + the Bosta tile says so (`bostaStatus_().keyBad`).
   The first accepted lookup clears it and tells the group.
+- Possible duplicate orders (owner, 2026-12-16; `dupOrders_`): when the same customer orders more than once on the same
+  day (Cairo time), EVERY one of those orders shows a red note "Possible duplicate order: the same customer also ordered
+  #… on the same day" in the open-orders list (`listOrders` → `dup`) and in Fulfill (`getOrder` → `order.dup`, `#dupNote`,
+  refreshed by `syncOrder`). Same customer = same Shopify customer id, phone (last 10 digits) or e-mail, also through a
+  third order; cancelled orders do not count. One light separate query (`OrdersSameDay`, 250 newest, ≤14 days back); a
+  failure never stops the list or Fulfill. Shown in the app only, nothing is written to Shopify.
 - Fulfill: the waybill scan and the photo are OPTIONAL (owner, 2026-11-28): Fulfill works with neither; a scanned waybill
   is still checked and saved, a photo (only after a waybill) still saved. Panel shows "Optional: ..." (`optSteps()`).
 - Returns (Orders tab) are NOT tied to return shipments (owner, 2026-12-05): no shipment barcode, no shipment photo;

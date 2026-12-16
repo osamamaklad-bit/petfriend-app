@@ -198,6 +198,8 @@
     background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 8px; color: var(--ink); font: inherit; }
   .ord .a { font-weight: 800; font-size: 18px; }
   .ord .b { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .ord .dup, #dupNote { color: var(--bad); font-weight: 700; font-size: 13px; margin-top: 4px; }
+  #dupNote { background: var(--bad-bg); border: 1px solid var(--bad); border-radius: 10px; padding: 8px 10px; margin: 0 0 8px; font-size: 14px; }
   .ord .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
   .pill.u { background: var(--bad-bg); color: var(--bad); }
   .pill.p { background: var(--warn-bg); color: var(--warn); }
@@ -326,6 +328,7 @@
   <div id="orderTitle" class="ordertitle" hidden>
     <strong id="orderName"></strong><span id="orderSummary"></span>
   </div>
+  <div id="dupNote" role="alert" hidden></div>
   <button class="ghost" id="orderSync" type="button" hidden>↻ Update from Shopify</button>
   <button class="ghost" id="labelsBtn" hidden>Print labels</button>
   <div id="trackLine" class="steps" hidden></div>
@@ -520,6 +523,11 @@
     return d.toLocaleString(loc, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
 
+  // possible duplicate: the same customer ordered again the same day (every one of those orders shows it)
+  function dupText(dup) {
+    return '⚠ Possible duplicate order: the same customer also ordered \u2066' + dup.map((d) => d.name).join(', ') + '\u2069 on the same day';
+  }
+
   function renderOrders() {
     const box = $('orderList');
     const term = $('orderInput').value.replace(/[^0-9a-z]/gi, '').toLowerCase();
@@ -547,6 +555,10 @@
       b.querySelector('.a').textContent = o.name;
       b.querySelector('.b').textContent = [o.customer, o.city, o.createdAt && fmtDate(o.createdAt)].filter(Boolean).join(' · ');
       b.querySelector('.q b').textContent = o.qty;
+      if (!isRcv() && o.dup && o.dup.length) {        // same customer, same day: may be a duplicate (owner, 2026-12-16)
+        const d = document.createElement('div'); d.className = 'dup'; d.textContent = dupText(o.dup);
+        b.querySelector('.b').after(d);
+      }
       b.addEventListener('click', function () {
         if (Date.now() - (state.lpAt || 0) < 800) return;                 // the tap that ended a long press
         if (state.selPO) { state.selPO = null; renderOrders(); return; }  // a tap elsewhere cancels the selection
@@ -804,8 +816,12 @@
   function render() {
     if (state.bcArm && !(isChk() ? state.check : state.order)) disarmBarcode();   // its product / order is gone
     const list = $('list');
+    $('dupNote').hidden = true;
     if (isChk()) { renderCheck(); return; }
     $('orderTitle').hidden = !state.order;
+    const dup = state.order && !isRcv() && !isRet() && state.order.dup;
+    $('dupNote').hidden = !(dup && dup.length);   // a done order (Save tracking) has none from the server
+    if (dup && dup.length) $('dupNote').textContent = dupText(dup);
     $('labelsBtn').hidden = !(state.order && isRcv());
     $('orderSync').hidden = !(state.order && !isRcv() && !isRet() && !state.order.done);
     $('orderInput').placeholder = state.order ? 'Item barcode or SKU' : isRcv() ? 'PO number' : 'Order number';
@@ -1212,7 +1228,7 @@
   }
   function renderCheck() {
     const list = $('list');
-    $('orderTitle').hidden = true; $('labelsBtn').hidden = true; $('openOrders').hidden = true;
+    $('orderTitle').hidden = true; $('dupNote').hidden = true; $('labelsBtn').hidden = true; $('openOrders').hidden = true;
     $('orderInput').placeholder = 'Barcode, SKU or name';
     $('orderInput').inputMode = 'text';
     $('loadBtn').textContent = 'Check';
@@ -1509,6 +1525,7 @@
       say('Order ' + name + ' was fulfilled meanwhile (in Shopify or on another phone).', 'warn'); feedback('warn'); loadList();
       return false;
     }
+    state.order.dup = data.order && data.order.dup;   // another order of the customer may have come (or been cancelled)
     const key = (i) => i.variantId || i.foliId, was = {}, now = {}, title = {};
     state.items.forEach((i) => { was[key(i)] = (was[key(i)] || 0) + i.need; title[key(i)] = i.title; });
     data.items.forEach((i) => { now[key(i)] = (now[key(i)] || 0) + i.need; title[key(i)] = i.title; });
