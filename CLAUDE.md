@@ -131,6 +131,17 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     "Pieces received so far" / "Weight received so far" when the PO was received more than once. Each receive is sent to
     the group (`receiveNotify_`, kind `receive`: PO, supplier, pieces, products, weight, pieces without weight,
     rejected / cancelled, running total); a failed send never fails the receive.
+  - Unloading bonus (owner, 2026-12-16; the تعتيق worker): worked out AT ONCE on every receive (not monthly):
+    `perKg` EGP per kg of every piece taken into stock (accepted + extra; cans, pouches, small packs included) +
+    `perPack` EGP per BIG package (one unit >= `minPackKg`, 2 kg, and not a can / pouch: a word of `words` in the
+    product title / type / tags; tags `bonus-no-count` / `bonus-count` override). Defaults 0.10 / 1 / 2 kg, set by the
+    manager in the Tasks tab (Script Property `BONUS_CONFIG`, `bonusConfig`). `receivedSummary_` reads weights + product
+    data and returns `bonus` (`bonusCalc_`); `receivePO` replies `bonus` {amount, kg, packs, small, noWeight, month}, saves
+    one `UnloadBonus` row per requestId (`bonusRecord_`, kept), and the Telegram receive message adds the bonus and the
+    month total. Rejected / cancelled never count; pieces without a weight count for nothing (listed). Tasks tab
+    "Bonus" (`bonusInit`: the manager + the chosen worker only): this month, its receives, previous months, and
+    "Previous purchase orders" (`bonusHistory`, from / to ≤ 93 days): the same sum from the accepted quantities Shopify
+    keeps on each received shipment (dated `dateReceived`), with today's weights and rates; extras are not included.
   - Rejected and Cancelled counts per item; Rejected needs the item scanned.
   - Draft shipments are marked in transit, then received.
   - Every inventory mutation sends an `@idempotent` key.
