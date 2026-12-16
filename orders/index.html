@@ -233,6 +233,7 @@
   .rcvdone .hd button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 18px; cursor: pointer; padding: 2px 6px; }
   .rcvdone .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 6px; font-size: 16px; align-items: baseline; }
   .rcvdone .kv b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .rcvdone .kv b.bonus { font-size: 24px; color: var(--ok); }
   .rcvdone .note { margin-top: 6px; font-size: 13px; color: var(--muted); }
   /* Check a product */
   :root { --chk: #4338ca; }
@@ -1417,7 +1418,7 @@
       const data = await api({
         action: 'receivePO',
         requestId: state.requestId + '-' + hashOf(rcvItems),
-        locationId: state.order.locationId || '', poName: name,
+        locationId: state.order.locationId || '', poName: name, supplier: state.order.supplier || '',
         items: rcvItems
       });
       feedback('ok');
@@ -1447,9 +1448,24 @@
       const v = document.createElement('b'); v.textContent = value; v.dir = 'ltr'; v.setAttribute('data-no-i18n', ''); if (cls) v.className = cls;
       rows.appendChild(k); rows.appendChild(v);
     };
-    row('Items received:', String(d.received || 0));
+    row('Pieces received:', String(d.received || 0));
     if (d.products) row('Products:', String(d.products));
     row('Total weight:', d.weightKg == null ? '–' : fmtKg(d.weightKg));
+    // Received more than once (owner, 2026-12-16): everything received from this purchase order so far
+    const t = d.total;
+    if (t && t.receives > 1) {
+      row('All receives of this PO:', String(t.receives));
+      row('Pieces received so far:', String(t.pieces));
+      row('Weight received so far:', t.weightKg == null ? '–' : fmtKg(t.weightKg) + (t.partial ? ' +' : ''));
+    }
+    // Unloading bonus (owner, 2026-12-16): worked out at once on every receive
+    const b = d.bonus;
+    if (b) {
+      row('Big packages (2 kg and over):', String(b.packs));
+      if (b.small) row('Small pieces, cans and pouches (weight only):', String(b.small));
+      row('Unloading bonus (EGP):', String(b.amount), 'bonus');
+      if (b.month != null) row('Unloading bonus this month (EGP):', String(b.month));
+    }
     const note = $('rcvDoneNote');
     note.textContent = d.weightKg == null ? 'The weights could not be read from Shopify.'
       : d.noWeight ? d.noWeight + (d.noWeight === 1 ? ' item has no weight in Shopify (not counted in the weight).' : ' items have no weight in Shopify (not counted in the weight).') : '';

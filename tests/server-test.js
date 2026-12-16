@@ -33,6 +33,16 @@ function shopifyAnswer(url, body, headers) {
   if (/inventoryPurchaseOrder\(id/.test(q)) return { data: { inventoryPurchaseOrder: body.variables.id === 'PO1'
     ? { id: 'PO1', name: 'PO-1003', origin: { supplierName: 'Royal Canin' }, destination: { name: 'Main store', location: { id: 'LOC1' } }, transfers: { nodes: [{ id: 'T1', status: 'IN_PROGRESS', shipments: { nodes: [{ id: 'S1', status: (ctx.__s1draft ? 'DRAFT' : 'IN_TRANSIT') }, { id: 'S0', status: 'RECEIVED' }] } }] } }
     : { id: 'PO5', name: 'PO-1005', origin: { supplierName: 'Whiskas' }, destination: { name: 'Main store' }, transfers: { nodes: [{ id: 'T5', status: 'READY_TO_SHIP', shipments: { nodes: [] } }] } } } };
+  if (/inventoryPurchaseOrders\(first: 25, after/.test(q)) return { data: { inventoryPurchaseOrders: { nodes: [
+    { id: 'PH1', name: 'PO-2001', origin: { supplierName: 'Royal Canin' }, transfers: { nodes: [{ shipments: { nodes: [
+      { id: 'SH1', dateReceived: '2026-12-10T10:00:00Z', dateCreated: '2026-12-01T10:00:00Z', totalAcceptedQuantity: 10 },
+      { id: 'SH2', dateReceived: '2026-10-01T10:00:00Z', dateCreated: '2026-09-30T10:00:00Z', totalAcceptedQuantity: 3 },
+      { id: 'SH3', dateReceived: null, dateCreated: '2026-12-05T10:00:00Z', totalAcceptedQuantity: 0 } ] } }] } } ],
+    pageInfo: { hasNextPage: false, endCursor: null } } } };
+  if (/inventoryShipment\(id/.test(q) && /acceptedQuantity/.test(q)) { ctx.__histShip = (ctx.__histShip || []).concat([body.variables.id]); return { data: { inventoryShipment: { lineItems: { nodes: [
+    { acceptedQuantity: 4, inventoryItem: { id: 'I1', measurement: { weight: { unit: 'GRAMS', value: 2000 } }, variants: { nodes: [{ displayName: 'Royal Canin Kitten 2kg', product: { title: 'Royal Canin Kitten', productType: 'Dry food', tags: [] } }] } } },
+    { acceptedQuantity: 6, inventoryItem: { id: 'IP', measurement: { weight: { unit: 'KILOGRAMS', value: 2.5 } }, variants: { nodes: [{ displayName: 'Felix Pouch box 30 x 85g', product: { title: 'Felix', productType: 'Wet food', tags: [] } }] } } },
+    { acceptedQuantity: 0, inventoryItem: { id: 'I2', measurement: { weight: null }, variants: { nodes: [] } } } ] } } } }; }
   if (/inventoryShipment\(id/.test(q)) return { data: { inventoryShipment: { lineItems: { nodes: [
     { id: 'SL1', unreceivedQuantity: 4, inventoryItem: { id: 'I1', sku: 'RC2', measurement: { weight: { unit: 'GRAMS', value: 2000 } }, variants: { nodes: [{ id: 'VR1', displayName: 'Royal Canin Kitten 2kg', barcode: '111', sku: 'RC2', vBin: { value: 'A-12' }, media: { nodes: [] }, product: { pBin: { value: 'A-10' }, featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/p.jpg' } } } } }] } } },
     { id: 'SL2', unreceivedQuantity: 2, inventoryItem: { id: 'I2', sku: 'RC4', variants: { nodes: [{ id: 'VR2', displayName: 'Royal Canin Adult 4kg', barcode: '222', sku: 'RC4', vBin: null, product: { pBin: { value: '["B-3","B-4"]' } } }] } } },
@@ -785,6 +795,32 @@ check('Telegram: a wrong pass is not reported', ctx.__tg.length, ctx.__tg.length
 ctx.__tg = []; props.TELEGRAM_OFF = 'picklist, errors'; sheets.PickLists.rows.length = 1;
 post({ action: 'createPickList', key: 'kkk' });
 check('Telegram: TELEGRAM_OFF silences chosen kinds', ctx.__tg.length, ctx.__tg.length === 0);
+// receive notice (owner, 2026-12-16): pieces + total weight after each receive, + the running total of the same PO
+ctx.__tg = []; ctx.__received = []; ctx.__adjust = null;
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr1', locationId: 'LOC1', poName: 'PO-7001', supplier: 'Royal Supplier', items: [
+  { shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 3, rejected: 1 },
+  { shipmentId: 'S1', sliId: 'SL2', inventoryItemId: 'I2', need: 2, qty: 1 } ] });
+const tgR1 = ctx.__tg.map(x => x.body.text).filter(t => /استلام أمر الشراء/.test(t));
+check('Receive notice: Telegram message with pieces, products, weight, rejected, supplier', tgR1, r.ok && tgR1.length === 1
+  && /PO-7001/.test(tgR1[0]) && /المورد: Royal Supplier/.test(tgR1[0]) && /عدد القطع المستلمة: 4/.test(tgR1[0]) && /عدد الأصناف: 2/.test(tgR1[0])
+  && /الوزن الإجمالي: 6 كجم/.test(tgR1[0]) && /1 قطعة بلا وزن/.test(tgR1[0]) && /المرفوض: 1/.test(tgR1[0]) && !/حتى الآن/.test(tgR1[0]));
+check('Receive notice: first receive -> total = this receive', r.total, r.total && r.total.receives === 1 && r.total.pieces === 4 && r.total.weightKg === 6);
+ctx.__tg = [];
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr2', locationId: 'LOC1', poName: 'PO-7001', items: [
+  { shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 2 } ] });
+const tgR2 = ctx.__tg.map(x => x.body.text).filter(t => /استلام أمر الشراء/.test(t));
+check('Receive notice: second receive -> running total of the PO (2 receives, 6 pieces, 10 kg)', { total: r.total, tg: tgR2 }, r.total && r.total.receives === 2
+  && r.total.pieces === 6 && r.total.weightKg === 10 && tgR2.length === 1 && /حتى الآن \(2 مرات\): 6 قطعة، 10 كجم/.test(tgR2[0]));
+check('Unloading bonus: worked out at once (6 kg x 0.10 + 3 big packages x 1 = 3.6; the piece without a weight left out) and in the message',
+  { b1: tgR1[0], b2: r.bonus }, /💰 بونص التعتيق لهذا الاستلام: 3.6 جنيه \(6 كجم، 3 عبوة كبيرة\)/.test(tgR1[0]) && /1 قطعة بلا وزن لم تُحسب في البونص/.test(tgR1[0])
+  && r.bonus && r.bonus.amount === 2.4 && r.bonus.packs === 2 && r.bonus.kg === 4 && r.bonus.month > 6 && new RegExp('مجموع بونص التعتيق هذا الشهر: ' + r.bonus.month + ' جنيه').test(tgR2[0]));
+const ubRows = sheets.UnloadBonus.rows.filter(x => x[2] === "'PO-7001" || x[2] === 'PO-7001');
+check('Unloading bonus: one UnloadBonus row per receive', ubRows.map(x => x[9] + ':' + x[11]), ubRows.length === 2 && ubRows[0][9] === 3.6 && ubRows[1][9] === 2.4 && /tgr2/.test(ubRows[1][11]));
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr2', locationId: 'LOC1', poName: 'PO-7001', items: [{ shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 2 }] });
+check('Unloading bonus: the same receive sent again (same requestId) is not counted twice', sheets.UnloadBonus.rows.filter(x => /PO-7001/.test(x[2])).length, sheets.UnloadBonus.rows.filter(x => /PO-7001/.test(x[2])).length === 2);
+ctx.__tg = []; props.TELEGRAM_OFF = 'receive';
+r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr3', locationId: 'LOC1', poName: 'PO-7001', items: [{ shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 1 }] });
+check('Receive notice: TELEGRAM_OFF receive silences it, the receive still works', ctx.__tg.length, r.ok && ctx.__tg.length === 0 && r.total.receives === 4);   // 4: tgr2 was sent twice above
 delete props.TELEGRAM_OFF; ctx.__tg = [];
 check('Telegram: daily report sent', ctx.dailyTelegramReport(), ctx.__tg.length === 1 && /ملخص اليوم/.test(ctx.__tg[0].body.text) && /طلبات تم تجهيزها/.test(ctx.__tg[0].body.text));
 check('Telegram: daily report lists stock expired or expiring within 7 days', ctx.__tg[0].body.text, /منتهي الصلاحية وموجود بالمخزون: 1[\s\S]*Expired/.test(ctx.__tg[0].body.text));
@@ -1301,6 +1337,37 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
     r.evaluation, r.ok && r.evaluation.pct === 67 && r.evaluation.met === true && r.evaluation.sanctions.join() === 'posts,time' && sheets.Evaluations.rows.length === 2);
   r = post({ action: 'evalInit', tpin: '1234' });
   check('Evaluation: she sees this month and her history', r, r.ok && r.allowed && r.current && r.current.pct === 67 && r.history.length === 1);
+
+  // ---- Unloading bonus (owner, 2026-12-16): weight of everything + count of big packages (>= 2 kg, not cans / pouches)
+  const bc = (it) => ctx.bonusCalc_([Object.assign({ units: 1, tags: [], type: '' }, it)], ctx.bonusConfig_());
+  check('Bonus: a 4 kg bag is a big package', bc({ kg: 4, title: 'Royal Canin Adult 4kg' }).packs, bc({ kg: 4, title: 'Royal Canin Adult 4kg' }).packs === 1);
+  check('Bonus: under 2 kg -> weight only', bc({ kg: 1.5, title: 'Dry food 1.5kg' }), bc({ kg: 1.5, title: 'Dry food 1.5kg' }).packs === 0 && bc({ kg: 1.5, title: 'x' }).kg === 1.5);
+  check('Bonus: a can / pouch box over 2 kg -> weight only (English and Arabic words, type, tags)',
+    [bc({ kg: 3, title: 'Whiskas Pouch 24 x 85g' }).packs, bc({ kg: 3, title: 'كرتونة علب تونة' }).packs, bc({ kg: 3, title: 'X', type: 'Canned food' }).packs, bc({ kg: 3, title: 'X', tags: ['bonus-no-count'] }).packs],
+    bc({ kg: 3, title: 'Whiskas Pouch 24 x 85g' }).packs + bc({ kg: 3, title: 'كرتونة علب تونة' }).packs + bc({ kg: 3, title: 'X', type: 'Canned food' }).packs + bc({ kg: 3, title: 'X', tags: ['bonus-no-count'] }).packs === 0);
+  check('Bonus: "can" only as a whole word (Cantina 3 kg counts); tag bonus-count counts a small one', [bc({ kg: 3, title: 'Cantina 3kg' }).packs, bc({ kg: 1, title: 'Litter', tags: ['bonus-count'] }).packs],
+    bc({ kg: 3, title: 'Cantina 3kg' }).packs === 1 && bc({ kg: 1, title: 'Litter', tags: ['bonus-count'] }).packs === 1);
+  r = post({ action: 'bonusInit', tpin: '1234' });
+  check('Bonus: hidden from employees who are not the worker', r, r.ok && r.allowed === false);
+  r = post({ action: 'bonusConfig', tpin: '1234', config: { employeeId: mona.id, perKg: 1, perPack: 1, minPackKg: 2 } });
+  check('Bonus: only the manager sets the rates', r, r.ok === false && /Only the manager/.test(r.error));
+  r = tp({ action: 'bonusConfig', config: { employeeId: mona.id, perKg: 'abc', perPack: 1, minPackKg: 2 } });
+  check('Bonus: a wrong rate is refused', r, r.ok === false && /per kg/.test(r.error));
+  r = tp({ action: 'bonusConfig', config: { employeeId: mona.id, perKg: '0,10', perPack: '1', minPackKg: '2' } });
+  check('Bonus: the manager chooses the worker and the rates (0,10 accepted)', r, r.ok && r.config.employeeId === mona.id && r.config.perKg === 0.1 && /pouch/.test(r.config.words));
+  r = post({ action: 'bonusInit', tpin: '1234' });
+  check('Bonus: the worker sees every receive and the month total', r, r.ok && r.allowed && r.role === 'employee' && r.rows.some(x => x.po === 'PO-7001' && x.bonus === 3.6) && r.months.length === 1 && r.months[0].receives === r.rows.length
+    && r.months[0].bonus === Math.round(r.rows.reduce((t, x) => t + x.bonus, 0) * 100) / 100);
+  r = post({ action: 'bonusHistory', tpin: '1234', from: '2026-12-01', to: '2026-10-01' });
+  check('Bonus: previous POs need a real date range', r, r.ok === false);
+  r = tp({ action: 'bonusHistory', from: '2026-01-01', to: '2026-12-31' });
+  check('Bonus: previous POs at most 3 months at a time', r, r.ok === false && /3 months/.test(r.error));
+  ctx.__histShip = []; const fmt0 = ctx.Utilities.formatDate;
+  ctx.Utilities.formatDate = (d, tz, f) => f === 'yyyy-MM-dd HH:mm' ? new Date(d.getTime() + 2 * 3600e3).toISOString().slice(0, 16).replace('T', ' ') : fmt0(d, tz, f);
+  r = tp({ action: 'bonusHistory', from: '2026-12-01', to: '2026-12-16' }); ctx.Utilities.formatDate = fmt0;
+  check('Bonus: previous POs from Shopify\'s accepted quantities: 4 x 2 kg bags + 6 x 2.5 kg pouch boxes = 23 kg x 0.10 + 4 packages = 6.3 (shipments out of range / empty skipped)',
+    [r.rows, ctx.__histShip], r.ok && r.rows.length === 1 && r.rows[0].po === 'PO-2001' && r.rows[0].kg === 23 && r.rows[0].packs === 4 && r.rows[0].small === 6
+    && r.rows[0].bonus === 6.3 && r.total.bonus === 6.3 && ctx.__histShip.join() === 'SH1');
   ctx.__today = undefined;
   delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
 }
