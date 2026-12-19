@@ -4,7 +4,7 @@
 // Runs apps-script/Code.gs in Node with fake Google services, to check routing and logic.
 const fs = require('fs'), vm = require('vm');
 const code = fs.readFileSync(process.argv[2], 'utf8');
-const props = { POS_PIN: '1111', APP_KEY: 'kkk', APP_PIN: '2222', SHOP: 'pf', CLIENT_ID: 'c', CLIENT_SECRET: 's',
+const props = { SAVE_REQUESTS: 'off', POS_PIN: '1111', APP_KEY: 'kkk', APP_PIN: '2222', SHOP: 'pf', CLIENT_ID: 'c', CLIENT_SECRET: 's',
   SHOPIFY_STORE: 'pf.myshopify.com', SHOPIFY_CLIENT_ID: 'oc', SHOPIFY_CLIENT_SECRET: 'os', SHOPIFY_TOKEN: 'shpat_ship_only', BOSTA_API_KEY: 'b' };
 const fetches = [];
 const sheets = {};
@@ -1677,6 +1677,23 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   const ids = Array.from({ length: 1000 }, () => ctx.tId_('T'));
   Date.now = realNow;
   check('Ids: 1000 ids in the same millisecond are all different', new Set(ids).size, new Set(ids).size === 1000);
+}
+
+// ---- Fewer daily requests (2026-12-19): timed runs slow themselves down; direct calls and SAVE_REQUESTS=off do not
+{
+  props.TELEGRAM_BOT_TOKEN = '123:abc'; props.TELEGRAM_CHAT_ID = '-100777'; delete props.SAVE_REQUESTS;
+  ctx.__cache = ctx.__cache || {}; delete ctx.__cache.thr_tgpoll; delete ctx.__cache.thr_picklist;
+  ctx.__tgUpdates = []; ctx.__tgOffsets = [];
+  ctx.tgPoll({ triggerUid: 't' }); ctx.tgPoll({ triggerUid: 't' }); ctx.tgPoll({ triggerUid: 't' });
+  check('Saving: three timed Telegram polls in a row ask Telegram once', ctx.__tgOffsets, (ctx.__tgOffsets || []).length <= 1 && !!ctx.__cache.thr_tgpoll);
+  ctx.__tgUpdates = [{ update_id: 99, message: { chat: { id: 5, type: 'private' }, text: 'x' } }]; ctx.__tgOffsets = [];
+  ctx.tgPoll();
+  check('Saving: a direct call (not a timer) still polls at once', ctx.__tgOffsets.length, ctx.__tgOffsets.length === 1);
+  props.SAVE_REQUESTS = 'off'; ctx.__tgUpdates = []; ctx.__tgOffsets = [];
+  ctx.tgPoll({ triggerUid: 't' }); ctx.tgPoll({ triggerUid: 't' });
+  check('Saving: SAVE_REQUESTS=off polls every time', ctx.__tgOffsets.length, ctx.__tgOffsets.length === 2);
+  check('Saving: quiet hours are 23:00-08:00', [0, 7, 8, 22, 23].map(ctx.quietHour_), JSON.stringify([0, 7, 8, 22, 23].map(ctx.quietHour_)) === '[true,true,false,false,true]');
+  delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; props.SAVE_REQUESTS = 'off';
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));

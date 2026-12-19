@@ -371,6 +371,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   sheet records server errors (wrong PIN or app key excluded; scanning / typing mistakes are `uerr_` in every API,
   Shipments too: short barcode, not in Bosta, no photo, unknown purchase order, nothing left to receive). Both are kept for 60 days and summed up in the Today tab.
 
+## Fewer daily requests (owner, 2026-12-19)
+
+Timed triggers slow themselves down in code (`saveOn_`; Script Property `SAVE_REQUESTS=off` turns it all off; direct calls and tests are never slowed): `tgPoll` asks Telegram every 3 min by day, every 15 min 23:00-08:00 Cairo; `scheduledPicklistCheck` every 20 min (inside 10:00-14:00); `syncBosta` runs only 08:00-23:00, reads 2 fee pages and 2 days of Shopify fulfillments, and re-asks Bosta about shipments it already answered for only every 3rd hour (`lazy`). Screens: Pick list refreshes every 3 min, Dashboard every 5 min. The triggers themselves are unchanged (no reinstall needed).
+
 ## Security rules (review 2026-11-29)
 
 - The web-app URL is public (config.js): every action checks its pass on the server. An unset pass never matches
