@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-16.4';
+const SERVER_VERSION = '2026-12-19.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1838,11 +1838,27 @@ function createPickListNow() {
 }
 
 /** Time trigger: every 10 minutes, 10:00 to before 14:00, not on Fridays (script time zone). */
-function scheduledPicklistCheck() {
+/* Fewer daily requests (owner, 2026-12-19). Time triggers (a trigger passes an event object) slow themselves down:
+ * the Telegram inbox every 3 min by day and every 15 min at night (23:00-08:00 Cairo), the automatic pick list check every
+ * 20 min, the Bosta check only 08:00-23:00 with a lighter read (2 fee pages, 2 days of Shopify fulfillments, and a shipment
+ * Bosta already answered for is asked again only every 3rd hour). Script Property SAVE_REQUESTS = off turns all of this off. */
+function saveOn_() { return String(P.getProperty('SAVE_REQUESTS') || '').toLowerCase() !== 'off'; }
+function cairoHour_() { return Number(Utilities.formatDate(new Date(), 'Africa/Cairo', 'H')); }
+function quietHour_(h) { return h >= 23 || h < 8; }
+function isTrigger_(e) { return !!(e && typeof e === 'object' && e.triggerUid); }
+/** True when this timed run should be skipped: the last one was less than `seconds` ago (one cache flag per name). */
+function throttled_(name, seconds) {
+  const c = CacheService.getScriptCache();
+  if (c.get('thr_' + name)) return true;
+  c.put('thr_' + name, '1', seconds);
+  return false;
+}
+function scheduledPicklistCheck(e) {
   const tz = Session.getScriptTimeZone(), now = new Date();
   const day = Number(Utilities.formatDate(now, tz, 'u')), hour = Number(Utilities.formatDate(now, tz, 'H'));
   if (day === 5) { Logger.log('Friday - Picklist is disabled.'); return; }
   if (hour < 10 || hour >= 14) { Logger.log('Outside Picklist working hours.'); return; }
+  if (isTrigger_(e) && saveOn_() && throttled_('picklist', 15 * 60)) return;   // every 20 min instead of 10
   pruneLogs_();
   let r;
   try { r = createPickList_('auto'); } catch (e) { logError_('Pick list', 'auto', e); throw e; }
@@ -2696,9 +2712,10 @@ function sendOpenList_(emp, head) {
     text: ((head ? head + '\n\n' : '') + shown.map(taskLine_).join('\n') + (open.length > 25 ? '\n… و' + (open.length - 25) + ' مهام أخرى في التطبيق' : '')).slice(0, 4000),
     reply_markup: { inline_keyboard: shown.map(function (t) { return [doneButton_(t)]; }) } });
 }
-/** Time trigger, every minute: the bot's new messages (employees linking with /start <code>, /tasks) and "done" taps. */
-function tgPoll() {
+/** Time trigger, every minute (it skips itself, see saveOn_): the bot's new messages (employees linking with /start <code>, /tasks) and "done" taps. */
+function tgPoll(e) {
   if (!P.getProperty('TELEGRAM_BOT_TOKEN')) return;
+  if (isTrigger_(e) && saveOn_() && throttled_('tgpoll', quietHour_(cairoHour_()) ? 14 * 60 : 150)) return;   // 3 min by day, 15 min at night
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(2000)) return;                       // the previous run is still busy
   let ups;
@@ -3942,8 +3959,14 @@ function importFromShopify_(days) {
   return { found: found.length, added: addTracking_(found) };
 }
 function syncBosta(only, opts) {
-  if (typeof only !== 'string') only = '';        // a time trigger passes an event object here
+  const fromTrigger = isTrigger_(only);           // a time trigger passes an event object here
+  if (typeof only !== 'string') only = '';
   opts = opts && typeof opts === 'object' && !opts.triggerUid ? opts : {};
+  if (fromTrigger && saveOn_()) {
+    const h = cairoHour_();
+    if (quietHour_(h)) return { skipped: 'night' };
+    opts = Object.assign({ feePages: 2, days: 2, lazy: h % 3 !== 0 }, opts);
+  }
   if (!only) { try { ensureExpiryTrigger_(); } catch (e) { console.error('expiry trigger', e.message); } }   // weekly expiry alert, no setup step
   // finished pick lists close by themselves (all their orders fulfilled or cancelled); not part of the Bosta check
   if (!only && !opts.skipImport) { try { plAutoFinish_(); } catch (e) { logError_('Pick list', 'auto finish', e); } }
@@ -3968,6 +3991,7 @@ function syncBostaRun_(only, opts) {
   for (let i = from; i >= 1; i--) {
     if (Date.now() - t0 >= limit) { lastI = i; break; }
     if (data[i][5] === true && !only) continue;
+    if (opts.lazy && !only && String(data[i][3] || '') !== '') continue;   // already answered by Bosta: asked again every 3rd hour
     const tn = String(data[i][0]);
     if (only && tn !== only) continue;
     try {

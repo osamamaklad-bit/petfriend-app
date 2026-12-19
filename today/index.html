@@ -385,7 +385,7 @@
     if (e.data === 'pf-hide') shown = false;
     if (e.data === 'pf-show') { shown = true; if (DASH) { load(true); loadExp(); loadBulky(); } }
   });
-  setInterval(function () { if (DASH && shown && !document.hidden && store.get('appKey')) load(true); }, 120000);
+  setInterval(function () { if (DASH && shown && !document.hidden && store.get('appKey')) load(true); }, 300000);
   if (DASH) { load(); loadExp(); loadBulky(); }
 })();
 </script>
