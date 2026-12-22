@@ -108,7 +108,7 @@
     'Barcode, SKU or name': 'باركود أو SKU أو اسم',
     'In stock:': 'المخزون:',
     'not tracked': 'غير متتبَّع',
-    'Bin:': 'الرف:',
+    'Bin:': 'الرف:', 'Other bin:': 'رف آخر:',
     'Print label': 'طباعة ملصق',
     'Draft': 'مسودة',
     'Archived': 'مؤرشف',
@@ -330,7 +330,7 @@
     'Color': 'اللون',
     'Other': 'أخرى',
     'Restock': 'إرجاع للمخزون',
-    'Clear': 'مسح',
+    'Clear': 'إفراغ',   // not مسح: in this app مسح means scanning (owner, 2026-12-23)
     'Email customer': 'إبلاغ العميل بالبريد',
     'Return': 'إرجاع',
     'Receive': 'استلام',
