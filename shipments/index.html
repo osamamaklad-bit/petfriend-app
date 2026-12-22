@@ -20,14 +20,12 @@ button.far{display:block;width:100%;margin:8px 0;padding:16px;font-size:18px;fon
 .lg .h{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.lg .h b{font-size:17px;letter-spacing:.5px}
 .lg .s{color:var(--mut);font-size:13px;margin-top:2px}.lg .n{font-weight:700;color:var(--acc);white-space:nowrap;font-size:13px}
 .lg .ims{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}.lg .ims img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;display:block}
-.retnote{background:#fff7ed;border:2px solid #c2410c;color:#9a3412;border-radius:10px;padding:10px 12px;font-weight:600;margin-bottom:8px}
 body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{background:#c2410c;border-color:#c2410c}
 .kinds{display:flex;gap:8px;margin:0 0 8px}.kinds.hide{display:none}.kinds button{flex:1;padding:14px 8px;font-size:17px;font-weight:800;border-width:2px;border-radius:12px}
 .kinds #kRec.on{background:#15803d;border-color:#15803d;color:#fff}.kinds #kRej.on{background:#b91c1c;border-color:#b91c1c;color:#fff}
 .kinds.need button{border-color:#c2410c;animation:pfPulse 1s ease-in-out 2}@keyframes pfPulse{50%{transform:scale(1.03)}}
 .rtag.rej{background:#b91c1c}
 .rtag{display:inline-block;background:#c2410c;color:#fff;border-radius:99px;padding:1px 8px;font-size:12px;font-weight:700;margin-inline-end:6px}
-@media (prefers-color-scheme:dark){.retnote{background:#2a1508;color:#fdba74;border-color:#fb923c}}
 @media (min-width:900px){
   body{max-width:1100px;padding:20px}
   #login{max-width:420px;margin:40px auto}
@@ -46,7 +44,6 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
 <div id="app">
 <div class="tabs"><button id="t1" class="on" onclick="tab(1)">Save</button><button id="t3" class="hide" onclick="tab(3)">Save return</button><button id="t2" onclick="tab(2)">Search</button><button id="t4" onclick="tab(4)">Log</button></div>
 <div id="v1">
-  <div id="retNote" class="retnote hide">Return shipment: choose Received or Rejected first. Every return needs the label and a photo of the whole shipment from a distance; a rejected one also a photo of its contents.</div>
   <div id="kinds" class="kinds hide"><button id="kRec" type="button" onclick="setKind('received')">✅ Received return</button><button id="kRej" type="button" onclick="setKind('rejected')">⛔ Rejected return</button></div>
   <div class="row"><button id="oBtn" style="flex:1;font-size:14px;padding:8px" onclick="setOther(!other)">Other carrier / no tracking</button></div>
   <div id="oRow" class="hide">
@@ -97,7 +94,7 @@ function lock(){pin='';try{localStorage.removeItem('pfs_pin')}catch(e){}}
 async function settings(){ const v=await pfSettings({title:'Settings',fields:[{key:'pin',label:'Shipments pass',hint:'The same pass opens Shipments and Return shipments.',secret:true,numeric:true,value:pin}]}); if(!v) return;
   pin=v.pin; try{localStorage.setItem('pfs_pin',pin)}catch(e){} say(''); boot(); autoCam() }
 // 1 = Save (outgoing), 3 = Returns (same screen, saved as a return), 2 = Search, 4 = Log (photos of a period)
-function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggle('ret',ret); $('retNote').classList.toggle('hide',n!==3); $('kinds').classList.toggle('hide',n!==3);
+function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggle('ret',ret); $('kinds').classList.toggle('hide',n!==3);
   $('v1').classList.toggle('hide',n===2||n===4); $('v2').classList.toggle('hide',n!==2); $('v4').classList.toggle('hide',n!==4);
   [1,2,3,4].forEach(i=>$('t'+i).classList.toggle('on',i===n));
   if(n===4) loadLog();
@@ -257,7 +254,7 @@ document.addEventListener('pf-lang',drawLog);
 let camStarting=false;
 function camRunning(){ try{ return !!qr&&qr.getState()===2 }catch(e){ return false } }   // 2 = scanning
 function autoCam(){
-  if(!pfMobile()||!pin||document.hidden||busy||other||camStarting||camRunning()) return;
+  if(!pfAutoCam()||!pin||document.hidden||busy||other||camStarting||camRunning()) return;
   if($('v1').classList.contains('hide')||held.length||(ret&&!rkind)) return;
   camStarting=true; Promise.resolve(scan()).finally(()=>{ camStarting=false });
 }
@@ -280,6 +277,7 @@ pfOnScan(code=>{
 // (shipments/index.html?only=returns: Return + Search). Each keeps to its own kind.
 const ONLY_RETURNS=/[?&]only=returns\b/.test(location.search);
 if(ONLY_RETURNS){ $('t1').classList.add('hide'); $('t3').classList.remove('hide'); $('pageTitle').textContent='Return shipments'; document.title='PFOP Return Shipments'; tab(3) }
+pfFold($('lList'),'shiplog');
 boot();
 autoCam();
 </script></body></html>

@@ -388,7 +388,7 @@
     if (isChk()) return 'Check a product: scan its barcode, or type a SKU or name.';
     if (isRcv()) return 'Receive: pick a purchase order, or scan or type its number.';
     return isRet()
-      ? 'Returns: scan the order barcode on the packing slip, or type the number.'
+      ? ''   // no instructions line in Returns (owner, 2026-12-22): the empty list says how to start
       : 'Pick an order, scan its barcode, or type the number.';
   }
   // Short fingerprint of what is being sent: a retry with the same counts reuses the same Shopify
@@ -424,7 +424,7 @@
     b.hidden = !msg;   // nothing to say (e.g. a card in the list already says it)
     // while the camera is open, show the same message on the camera view, where staff are looking
     const c = $('camMsg');
-    if (c) { c.className = kind || ''; c.textContent = (kind === 'ok' ? '✓ ' : kind === 'bad' ? '✗ ' : '') + msg; c.hidden = !state.camOn; }
+    if (c) { c.className = kind || ''; c.textContent = (kind === 'ok' ? '✓ ' : kind === 'bad' ? '✗ ' : '') + msg; c.hidden = !state.camOn || !msg; }
     // the result of a scan or an action is always seen (owner, 2026-12-02): a floating message when this one is off screen
     if (msg && kind && window.pfToast && !pfInView(b) && !(state.camOn && pfInView($('camwrap')))) pfToast(msg, kind);
   }
@@ -470,6 +470,7 @@
       state.requestId = newRequestId(); // same id if Receive is tapped twice, so stock is never added twice
       state.loadedAt = Date.now();      // Fulfill checks Shopify again before sending an order opened a while ago
       $('orderInput').value = '';
+      pfUnfold($('list'));   // every order opens with all its items in sight
       render();
       if (!state.camOn) pfReveal($('orderTitle'), 'ok', 'start');   // the order just opened, from its top
       if (isRcv()) say(data.order.name + (data.order.supplier ? ' from ' + data.order.supplier : '') + ': scan each item that arrived.', 'ok');
@@ -835,6 +836,7 @@
       ? (totalGot() ? 'Return ' + totalGot() + (totalGot() === 1 ? ' item' : ' items') : totalDmg() ? 'Report damaged' : 'Return')
       : state.order && state.order.done ? 'Save tracking' : 'Fulfill';
     if (!state.order) {
+      $('trackLine').hidden = true;   // the steps of the order just closed must not stay (e.g. in Returns)
       list.innerHTML = isRet() ? '<div class="empty">Scan or type an order number to start a return.</div>' : '';
       $('fulfillBtn').disabled = true; return;
     }
@@ -1648,7 +1650,7 @@
   // Check on a phone: the camera opens by itself (owner, 2026-12-02), when the tab is shown and the pass is set
   let autoCamBusy = false;
   function autoCam() {
-    if (!pfMobile() || !isChk() || !ready() || state.camOn || autoCamBusy || document.hidden) return;
+    if (!pfAutoCam() || !isChk() || !ready() || state.camOn || autoCamBusy || document.hidden) return;
     autoCamBusy = true;
     toggleCamera().finally(function () { autoCamBusy = false; });
   }
@@ -1680,6 +1682,9 @@
     if (state.mode !== 'fulfill') setMode('fulfill', true); else render();
     loadOrder(String(e.data.order || ''));
   });
+
+  pfFold($('orderList'), ONLY === 'receive' ? 'pos' : 'orders');
+  pfFold($('list'));   // the items of an order / the products found
 
   if (ONLY) {
     $('modes').hidden = true;

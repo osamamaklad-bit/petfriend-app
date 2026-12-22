@@ -213,7 +213,7 @@ async function startCam() {
   } catch (e) { stopCam(); say('Camera blocked: ' + (e.message || e)); }
 }
 // On a phone the camera opens by itself when the POS is shown and its pass is set (owner, 2026-12-02)
-function autoCam() { if (pfMobile() && pin && !stream && !qr && !camStarting && !document.hidden) $('cam').onclick(); }
+function autoCam() { if (pfAutoCam() && pin && !stream && !qr && !camStarting && !document.hidden) $('cam').onclick(); }
 // A barcode scanner gun works without clicking the search box first (settings.js; owner, 2026-12-02)
 pfOnScan(code => { $('q').value = code; find(code); });
 // ---------- settings (PIN) ----------
