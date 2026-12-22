@@ -1100,6 +1100,19 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Requests: a complaint without an order is fine; category and channel shown in the group', [r.item, grp().map(x => x.body.text)],
     r.ok && r.item.order === '' && r.item.phone === '01012345678' && /شكوى عميل جديدة[\s\S]*تأخر التوصيل · واتساب/.test(grp()[0].body.text));
   const comp = r.item.id;
+  // the "already fulfilled" warning: only when the order really is (UNFULFILLED contains the word); the order's phone is for the app only
+  { const real = ctx.shopify_, order = (st) => ({ orders: { nodes: [{ id: 'gid://Order/1', name: '#1001', displayFulfillmentStatus: st, phone: null, shippingAddress: { name: 'Mona', city: 'Cairo', phone: '+20 100 123 4567' } }] } });
+    const isOrd = (q) => /orders\(first: 1, query: \$q\) \{ nodes/.test(q);
+    const ask = (st, noPhone) => { ctx.shopify_ = function (q) { if (!isOrd(q)) return real.apply(this, arguments); if (noPhone && /phone/.test(q)) throw new Error('Access denied for phone field'); return order(st); };
+      ctx.__tg = []; const x = post({ action: 'reqSave', tpin: '1234', req: { kind: 'cancel', order: '1001' } }); ctx.shopify_ = real; return { x: x, text: grp().map(m => m.body.text).join('\n') }; };
+    const keep = sheets.Requests.rows.length;
+    let a = ask('UNFULFILLED');
+    check('Requests: cancel on an order not fulfilled -> no "already fulfilled" warning, in the app or the group', a, a.x.ok && a.x.warn === '' && !/جُهِّز بالفعل/.test(a.text));
+    check('Requests: the phone of the order is returned to the app, not sent to the group', a, a.x.item.info.phone === '+201001234567' && !/1001234567/.test(a.text));
+    for (const st of ['FULFILLED', 'PARTIALLY_FULFILLED']) { a = ask(st); check('Requests: cancel on a ' + st + ' order is flagged', a, a.x.ok && a.x.warn === 'fulfilled' && /جُهِّز بالفعل/.test(a.text)); }
+    a = ask('UNFULFILLED', true);
+    check('Requests: Shopify refuses the phone -> the order is still checked', a, a.x.ok && !a.x.item.info.unchecked && a.x.item.info.fulfillment === 'UNFULFILLED' && a.x.item.info.phone === '+201001234567');
+    sheets.Requests.rows.length = keep; }
   ctx.__tg = [];
   r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'inspect', order: '1001', details: 'Customer wants to open the box' } });
   const iq = r.item.id, msg = grp()[0];

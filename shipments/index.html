@@ -15,6 +15,13 @@ button.far{display:block;width:100%;margin:8px 0;padding:16px;font-size:18px;fon
 .thumbs img,.ph img{width:100%;border-radius:6px;display:block}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0}
 .msg{margin:8px 0;color:var(--mut)}.bad{color:var(--warn)}.tag{font-weight:700;color:var(--warn)}pre{white-space:pre-wrap;margin:6px 0;font:inherit}
 .hide{display:none}
+.steps{display:flex;gap:6px;margin:0 0 10px;padding:0;list-style:none}
+.steps li{flex:1;min-width:0;position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;font-size:13px;font-weight:600;color:var(--mut)}
+.steps li+li::before{content:"";position:absolute;top:14px;inset-inline-end:calc(50% + 20px);width:calc(100% - 34px);height:2px;background:var(--line)}
+.steps b{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--line);background:var(--card)}
+.steps .now{color:var(--ink)}.steps .now b{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.steps .ok{color:#15803d}.steps .ok b{background:#15803d;border-color:#15803d;color:#fff}
+@media (prefers-color-scheme:dark){.steps .ok{color:#4ade80}}
 .lchips{display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap}.lchips button{padding:6px 12px;border-radius:99px;font-size:14px}.lchips .on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .lg{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;cursor:pointer}
 .lg .h{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.lg .h b{font-size:17px;letter-spacing:.5px}
@@ -45,6 +52,7 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
 <div class="tabs"><button id="t1" class="on" onclick="tab(1)">Save</button><button id="t3" class="hide" onclick="tab(3)">Save return</button><button id="t2" onclick="tab(2)">Search</button><button id="t4" onclick="tab(4)">Log</button></div>
 <div id="v1">
   <div id="kinds" class="kinds hide"><button id="kRec" type="button" onclick="setKind('received')">✅ Received return</button><button id="kRej" type="button" onclick="setKind('rejected')">⛔ Rejected return</button></div>
+  <ol id="steps" class="steps"></ol>
   <div class="row"><button id="oBtn" style="flex:1;font-size:14px;padding:8px" onclick="setOther(!other)">Other carrier / no tracking</button></div>
   <div id="oRow" class="hide">
     <div class="row"><input id="car" list="cars" placeholder="Carrier (Aramex, J&amp;T, courier...)"><datalist id="cars"><option>Aramex</option><option>J&amp;T</option><option>Mylerz</option><option>R2S</option><option>Private courier</option></datalist></div>
@@ -91,7 +99,7 @@ function boot(){ noPass(!pin); if(pin) google.script.run.withFailureHandler(fail
 // no pass yet (or a wrong one): a clear card with a button at the top, instead of a message at the bottom of the page
 function noPass(on,wrong){ $('noPass').hidden=!on; if(on) pfEmpty($('noPass'),{icon:'🔑',text:wrong?'Wrong Shipments pass. Enter it again.':'Enter the Shipments pass to save shipment photos.',button:'Enter the pass',onClick:settings,kind:wrong?'err':''}) }
 function lock(){pin='';try{localStorage.removeItem('pfs_pin')}catch(e){}}
-async function settings(){ const v=await pfSettings({title:'Settings',fields:[{key:'pin',label:'Shipments pass',hint:'The same pass opens Shipments and Return shipments.',secret:true,numeric:true,value:pin}]}); if(!v) return;
+async function settings(){ const v=await pfSettings({title:'Settings',fields:[{key:'pin',pass:'pfs_pin'}]}); if(!v) return;
   pin=v.pin; try{localStorage.setItem('pfs_pin',pin)}catch(e){} say(''); boot(); autoCam() }
 // 1 = Save (outgoing), 3 = Returns (same screen, saved as a return), 2 = Search, 4 = Log (photos of a period)
 function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggle('ret',ret); $('kinds').classList.toggle('hide',n!==3);
@@ -117,10 +125,15 @@ function setKind(k){ rkind=k; $('kRec').classList.toggle('on',k==='received'); $
   resetFar(); $('th').innerHTML=''; $('force').classList.add('hide'); noMore();
   say(k==='rejected'?'Rejected return: scan the label, then photograph the whole shipment and its contents.':'Received return: scan the label, then photograph the whole shipment.'); autoCam() }
 function kindOk(){ if(!ret||rkind) return true; $('kinds').classList.add('need'); say('Choose first: received return or rejected return.',true); return false }
-function resetFar(){ held=[]; const b=$('farBtn'); if(b) b.classList.add('hide') }
+function resetFar(){ held=[]; const b=$('farBtn'); if(b) b.classList.add('hide'); drawSteps(0) }
+/* The photos needed, seen from the start (owner, 2026-12-23): n are taken (✓), the next one is marked. Return shipments:
+ * nothing is marked until Received / Rejected is chosen. */
+function drawSteps(n){
+  $('steps').innerHTML=['Label','Whole shipment','Contents'].slice(0,needMin()).map((t,i)=>{ const now=i===n&&(!ret||rkind);
+    return '<li class="'+(i<n?'ok':now?'now':'')+'"'+(now?' aria-current="step"':'')+'><b data-no-i18n>'+(i<n?'✓':i+1)+'</b><span>'+t+'</span></li>' }).join('') }
 // the next photo: 2nd = the whole shipment from a distance, 3rd (rejected returns) = the contents
 function askFar(){ $('th').innerHTML=held.map(p=>'<img src="'+p+'">').join('');
-  const cont=held.length>=2;
+  const cont=held.length>=2; drawSteps(held.length);
   $('farBtn').textContent=cont?'📷 Photo of the contents (open the shipment)':'📷 Photo of the whole shipment (from a distance)';
   $('farBtn').classList.remove('hide');
   say(cont?'Step 3: open the shipment and take a photo of its contents.':'Step 2: step back and take a photo of the whole shipment.') }
@@ -131,7 +144,7 @@ async function farPhoto(){
   const list=held.concat([f]);
   if(list.length<needMin()){ held=list; return askFar() }   // camera stays open for the next photo
   try{ await qr.stop(); qr.clear() }catch(e){}
-  resetFar(); $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join(''); if(other) saveOther(list); else autoSave(list);
+  resetFar(); drawSteps(list.length); $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join(''); if(other) saveOther(list); else autoSave(list);
 }
 async function morePhoto(){ if(!lastSaved||busy) return; try{ if(qr) await qr.stop() }catch(e){} moreMode=true; $('snap').click() }
 function saveMore(list){
@@ -140,7 +153,7 @@ function saveMore(list){
   if(s.ref) google.script.run.withSuccessHandler(ok).withFailureHandler(fail).saveOther(pin,s.car,s.ref,list,$('note').value,s.ret,s.kind||'',true);
   else google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[s.ret?'saveReturn':'saveShipment'](pin,s.tn,list,$('note').value,true,s.kind||'');
 }
-function fail(e){say(e.message||String(e),true);busy=false;if(/PIN/.test(e.message||'')){lock();say('');noPass(true,true)}}
+function fail(e){say(e.message||String(e),true);busy=false;drawSteps(held.length);if(/PIN/.test(e.message||'')){lock();say('');noPass(true,true)}}
 function shrink(file){return new Promise(ok=>{const im=new Image();im.onload=()=>{const s=Math.min(1,1280/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.7))};im.src=URL.createObjectURL(file)})}
 async function addPhotos(fs){
   const list=[];
@@ -153,8 +166,8 @@ async function addPhotos(fs){
   if(other&&!$('car').value.trim()) return say('Choose the carrier first',true);
   const all=held.concat(list);
   if(all.length<needMin()){ held=all; return askFar() }       // still missing: the whole shipment from a distance (/ the contents)
-  if(other){ resetFar(); $('th').innerHTML=all.map(p=>'<img src="'+p+'">').join(''); return saveOther(all) }
-  resetFar(); $('th').innerHTML=all.map(p=>'<img src="'+p+'">').join(''); autoSave(all);
+  if(other){ resetFar(); drawSteps(all.length); $('th').innerHTML=all.map(p=>'<img src="'+p+'">').join(''); return saveOther(all) }
+  resetFar(); drawSteps(all.length); $('th').innerHTML=all.map(p=>'<img src="'+p+'">').join(''); autoSave(all);
 }
 function frame(){
   const v=document.querySelector('#reader video'); if(!v||!v.videoWidth) return null;
@@ -193,7 +206,7 @@ function saveOther(list){
   const car=$('car').value.trim(); if(busy) return; if(!car) return say('Choose the carrier first',true);
   try{localStorage.setItem('pfs_car',car)}catch(e){}
   busy=true; say('Saving...');
-  google.script.run.withSuccessHandler(r=>{ busy=false; $('ref').value=''; $('note').value=''; $('th').innerHTML='';
+  google.script.run.withSuccessHandler(r=>{ busy=false; $('ref').value=''; $('note').value=''; $('th').innerHTML=''; drawSteps(0);
     $('msg').innerHTML=(ret?'Return saved: ':'Saved ')+r.saved+' photo(s) · '+car+'<br><b style="font-size:22px;color:var(--ink)">'+esc(r.ref)+'</b>'; $('msg').className='msg';
     if(window.pfToast){ pfToast((ret?(rkind==='rejected'?'Rejected return saved: ':'Received return saved: '):'Saved ')+r.ref,'ok'); pfReveal($('msg'),'ok','nearest') } if(navigator.vibrate) navigator.vibrate(60);
     showMore({ref:r.ref,car:car,ret:ret,kind:ret?rkind:''});
@@ -205,7 +218,7 @@ function autoSave(list,force){
   google.script.run.withSuccessHandler(r=>{ busy=false; lastTn=tn; lastAt=Date.now();
     const n=r.tn||tn;   // the number really used: the last 10 digits, or the last 9 when Bosta knows only those
     if(r.duplicate){ say((ret?'Return '+n+' is already saved (':n+' is already saved (')+r.at+'). Not duplicated.',true); $('force').classList.remove('hide') }
-    else { savedOk((ret?(rkind==='rejected'?'Rejected return saved: ':'Received return saved: '):'Saved ')+n+(camMode?'. Scan the next one...':'')); showMore({tn:n,ret:ret,kind:ret?rkind:''}); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; if(camMode) scan() }
+    else { savedOk((ret?(rkind==='rejected'?'Rejected return saved: ':'Received return saved: '):'Saved ')+n+(camMode?'. Scan the next one...':'')); showMore({tn:n,ret:ret,kind:ret?rkind:''}); pending=[]; $('tn').value=''; $('note').value=''; $('th').innerHTML=''; drawSteps(0); if(camMode) scan() }
   }).withFailureHandler(fail)[ret?'saveReturn':'saveShipment'](pin,tn,list,$('note').value,!!force,ret?rkind:'')
 }
 function find(){
@@ -259,6 +272,11 @@ function autoCam(){
   camStarting=true; Promise.resolve(scan()).finally(()=>{ camStarting=false });
 }
 window.autoCam=autoCam;
+// From the Dashboard's "Shipment photos" tile (through the main page): the Log. It comes before 'pf-show' (or as #log when
+// the page is opened), so the camera does not open by itself: stopping it while it is still starting leaves it stuck.
+window.addEventListener('message',e=>{
+  if(!ONLY_RETURNS&&e.origin===location.origin&&e.data&&e.data.type==='pf-view'&&e.data.view==='log'&&!busy&&!held.length&&$('v4').classList.contains('hide')) tab(4)
+});
 /* A barcode scanner gun works without clicking a box first (settings.js; owner, 2026-12-02): the code goes to the
  * box of the open screen (Save: the tracking number, or the reference for another carrier; Search; Log). */
 pfOnScan(code=>{
@@ -277,7 +295,10 @@ pfOnScan(code=>{
 // (shipments/index.html?only=returns: Return + Search). Each keeps to its own kind.
 const ONLY_RETURNS=/[?&]only=returns\b/.test(location.search);
 if(ONLY_RETURNS){ $('t1').classList.add('hide'); $('t3').classList.remove('hide'); $('pageTitle').textContent='Return shipments'; document.title='PFOP Return Shipments'; tab(3) }
+pfOnPass('pfs_pin',v=>{ pin=v; boot() });   // changed in another section's Settings
 pfFold($('lList'),'shiplog');
+drawSteps(0);
+if(!ONLY_RETURNS&&location.hash==='#log') tab(4);
 boot();
 autoCam();
 </script></body></html>

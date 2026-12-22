@@ -7,6 +7,9 @@
  * Also pfConfirm(message, { ok, cancel, title, danger }) -> Promise<boolean> and pfAlert(message): branded
  * replacements for the browser's confirm() / alert().
  *
+ * In the window titled 'Settings' a page gives only its own pass, { key, pass: 'appKey' } (a name of PASSES); the passes
+ * of the other sections are added and saved here (owner, 2026-12-23). Other loaded pages hear of a change: pfOnPass.
+ *
  * Secret fields show as dots with a Show/Hide button. Text is in English and is
  * translated by i18n.js like the rest of the page.
  */
@@ -24,7 +27,8 @@
     '.pfset input{flex:1;min-width:0;font:inherit;font-size:18px;padding:11px 12px;border:2px solid #b9ecf1;border-radius:10px;background:#fff;color:inherit}' +
     '.pfset input:focus{outline:none;border-color:#e3031b}' +
     '.pfset .eye{font:inherit;font-size:13px;padding:0 12px;border:2px solid #b9ecf1;border-radius:10px;background:#fff;color:inherit;cursor:pointer}' +
-    '.pfset .b{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}' +
+    '.pfset .b{display:flex;gap:8px;justify-content:flex-end;margin:12px -18px -18px;padding:10px 18px 14px;position:sticky;bottom:0;background:inherit}' +
+    '.pfset form,.pfset{background:#fff}' +
     '.pfset .b button{font:inherit;font-weight:600;padding:11px 18px;border-radius:10px;cursor:pointer}' +
     '.pfset .c{background:#fff;color:inherit;border:2px solid #b9ecf1}' +
     '.pfset .ok{background:#e3031b;color:#fff;border:2px solid #e3031b}' +
@@ -45,7 +49,7 @@
     '.pfset .lang button{flex:1;font:inherit;font-size:16px;font-weight:600;padding:10px;border:2px solid #b9ecf1;border-radius:10px;background:#fff;color:inherit;cursor:pointer}' +
     '.pfset .lang button.on{background:#e3031b;border-color:#e3031b;color:#fff}' +
     '@media (prefers-color-scheme:dark){.pfconf h2{color:#ff4a5c}' +
-    '.pfset{background:#17282b;color:#eaf7f8}.pfset label,.pfset .fld{color:#8fb0b3}' +
+    '.pfset,.pfset form{background:#17282b;color:#eaf7f8}.pfset label,.pfset .fld{color:#8fb0b3}' +
     '.pfset input,.pfset .eye,.pfset .c{background:#0f1c1e;border-color:#27403f}' +
     '.pfset input:focus{border-color:#ff4a5c}.pfset .ok{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}' +
     '.pfset .ver{color:#8fb0b3}.pfempty{border-color:#27403f;color:#8fb0b3}.pfempty button{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}' +
@@ -60,8 +64,27 @@
     document.head.appendChild(s);
   }
 
+  // The passes of every section, in one Settings window (owner, 2026-12-23), by their name in localStorage
+  var PASSES = {
+    pin: { label: 'POS pass', numeric: true },
+    appKey: { label: 'Orders pass', hint: 'The same pass opens Orders, Check, Purchase orders, Pick list and Today.' },
+    pfs_pin: { label: 'Shipments pass', hint: 'The same pass opens Shipments and Return shipments.', numeric: true },
+    pf_tpin: { label: 'Tasks pass', hint: 'The manager\'s pass, or your own pass from the manager.' }
+  };
+  function savedPass(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  /** Another page of the app saved a new pass: fn(new pass). (The page that saved it is not told: it knows.) */
+  window.pfOnPass = function (name, fn) {
+    window.addEventListener('storage', function (e) { if (e.key === name && (e.newValue || '') !== (e.oldValue || '')) fn(e.newValue || ''); });
+  };
+
   function pfSettings(opts) {
     addStyle();
+    var fields = (opts.fields || []).map(function (f) {
+      return f.pass ? Object.assign({ secret: true, value: savedPass(f.pass) }, PASSES[f.pass], f) : f;
+    });
+    if (opts.title === 'Settings') Object.keys(PASSES).forEach(function (k) {   // the other sections' passes, after the page's own
+      if (!fields.some(function (f) { return f.pass === k; })) fields.push(Object.assign({ key: 'other:' + k, other: k, secret: true, value: savedPass(k) }, PASSES[k]));
+    });
     return new Promise(function (resolve) {
       var d = document.createElement('dialog');
       d.className = 'pfset';
@@ -75,7 +98,7 @@
       form.appendChild(h);
 
       var inputs = {};
-      (opts.fields || []).forEach(function (f) {
+      fields.forEach(function (f) {
         var lab = document.createElement('label');
         lab.appendChild(document.createTextNode(f.label));
         var row = document.createElement('div');
@@ -198,7 +221,11 @@
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         result = {};
-        Object.keys(inputs).forEach(function (k) { result[k] = inputs[k].value.trim(); });
+        fields.forEach(function (f) {
+          var v = inputs[f.key].value.trim();
+          if (!f.other) result[f.key] = v;
+          else if (v !== savedPass(f.other)) { try { localStorage.setItem(f.other, v); } catch (x) {} }
+        });
         d.close();
       });
       cancel.addEventListener('click', function () { d.close(); });
@@ -206,8 +233,8 @@
 
       document.body.appendChild(d);
       d.showModal();
-      var first = Object.keys(inputs).map(function (k) { return inputs[k]; }).filter(function (i) { return !i.value; })[0];
-      (first || inputs[Object.keys(inputs)[0]] || ok).focus();
+      var own = fields.filter(function (f) { return !f.other; }).map(function (f) { return inputs[f.key]; });
+      (own.filter(function (i) { return !i.value; })[0] || own[0] || ok).focus();
     });
   }
 
@@ -479,6 +506,18 @@
     new MutationObserver(paint).observe(list, { childList: true, attributes: true, attributeFilter: ['hidden'] });
     paint();
   };
+  /* Searching typed names (owner, 2026-12-23): the same letters written differently match (أ إ آ ا, ة ه, ى ي, Arabic
+   * digits, tashkeel, capitals). pfFind(what was typed, [texts]): every word typed is in the texts, in any order. */
+  window.pfNorm = function (s) {
+    return String(s == null ? '' : s).toLowerCase().replace(/[\u0660-\u0669]/g, function (d) { return d.charCodeAt(0) - 0x660; })
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/[ىئ]/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و')
+      .replace(/[\s\-_,.#]+/g, ' ').trim();
+  };
+  window.pfFind = function (typed, texts) {
+    var hay = window.pfNorm(texts.join(' '));
+    return window.pfNorm(typed).split(' ').every(function (w) { return hay.indexOf(w) !== -1; });
+  };
+
   window.pfUnfold = function (list) { if (list && list.pfUnfold) list.pfUnfold(); };
 
   window.pfSettings = pfSettings;

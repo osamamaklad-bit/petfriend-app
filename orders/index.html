@@ -164,6 +164,13 @@
   .item .rc button.locked { opacity: .35; }
   .item .rc b { min-width: 14px; text-align: center; color: var(--ink); }
   .item .rc b.on { color: var(--bad); }
+  .item .cnt { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .item .cnt span { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--bad-bg); color: var(--bad); }
+  #orderSync { margin-bottom: 10px; }
+  .item .bin .edit { min-height: 40px; }
+  .item .moreBtn { min-height: 40px; margin-top: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 4px 14px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .item .moreBtn::after { content: "\25BE"; margin-inline-start: 6px; } .item .moreBtn[aria-expanded=true]::after { content: "\25B4"; }
+  #findOrder { display: block; width: 100%; margin: 0 0 8px; min-height: 44px; font: inherit; padding: 9px 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+  #findOrder:focus { outline: none; border-color: var(--accent); }
   .item .nobc { color: var(--bad); font-weight: 700; font-size: 12px; margin-top: 3px; }
   .item .bin .edit { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 2px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
   .count { text-align: center; }
@@ -315,6 +322,7 @@
 
   <div id="openOrders">
     <div class="ordertitle"><strong id="listTitle">Open orders</strong><span id="ordersCount"></span><span id="syncNote" class="sync" hidden></span></div>
+    <input id="findOrder" type="search" placeholder="Search by customer name or city" autocomplete="off" enterkeyhint="search" hidden>
     <div class="chips" id="chips">
       <button data-f="all" class="on">All</button>
       <button data-f="UNFULFILLED">Unfulfilled</button>
@@ -333,9 +341,11 @@
   <button class="ghost" id="orderSync" type="button" hidden>↻ Update from Shopify</button>
   <button class="ghost" id="labelsBtn" hidden>Print labels</button>
   <div id="trackLine" class="steps" hidden></div>
+  <span id="stepsTop" hidden></span>
   <input type="file" id="photoIn" accept="image/*" capture="environment" multiple hidden>
   <input type="file" id="dmgIn" accept="image/*" capture="environment" multiple hidden>
   <div id="list"></div>
+  <span id="stepsEnd" hidden></span>
 </main>
 
 <footer>
@@ -468,6 +478,7 @@
       if (data.done) { state.order.done = true; state.order.status = data.status; state.order.existing = data.tracking || []; }
       state.items = data.items.map((i) => customItem(Object.assign({ got: 0, rej: 0, can: 0, dmg: 0, verified: false }, i))); // verified = its code was scanned; rej / can = rejected / cancelled (Receive); dmg = damaged (Returns)
       state.requestId = newRequestId(); // same id if Receive is tapped twice, so stock is never added twice
+      $('findOrder').value = '';
       state.loadedAt = Date.now();      // Fulfill checks Shopify again before sending an order opened a while ago
       $('orderInput').value = '';
       pfUnfold($('list'));   // every order opens with all its items in sight
@@ -508,11 +519,12 @@
   function syncNote(text, old) { const n = $('syncNote'); n.hidden = !text; n.textContent = text; n.className = 'sync' + (old ? ' old' : ''); }
 
   // what the list says when it has nothing to show: no pass yet, loading, could not load, or really empty
-  function emptyList(box, term) {
+  function emptyList(box, term, who) {
     box = box || $('orderList');
     if (!ready()) return pfEmpty(box, { icon: '🔑', text: isRcv() ? 'Enter the Orders pass to see the purchase orders.' : 'Enter the Orders pass to see the open orders.', button: 'Enter the pass', onClick: openSettings });
     if (state.listLoading) return pfEmpty(box, { icon: '⏳', text: isRcv() ? 'Loading purchase orders...' : 'Loading open orders...' });
     if (state.listErr) return pfEmpty(box, { icon: '⚠️', kind: 'err', text: 'The list could not be loaded.', button: 'Try again', onClick: function () { loadList(); } });
+    if (who) return pfEmpty(box, { icon: '🔎', text: 'No open order matches this search.', button: 'Clear the search', onClick: function () { $('findOrder').value = ''; renderOrders(); } });
     if (term) return pfEmpty(box, { icon: '🔎', text: isRcv() ? 'No purchase order has this number.\nPress Load to look it up.' : 'No open order has this number.\nPress Load to look it up.' });
     if (isRcv()) return pfEmpty(box, { icon: '📦', text: 'No purchase orders waiting for stock.' });
     if (state.filter !== 'all') return pfEmpty(box, { icon: '🔎', text: 'No orders with this status.', button: 'Show all orders', onClick: function () { document.querySelector('#chips button[data-f=all]').click(); } });
@@ -530,13 +542,27 @@
     return '⚠ Possible duplicate order: the same customer also ordered \u2066' + dup.map((d) => d.name).join(', ') + '\u2069 on the same day';
   }
 
+  // Search by customer name or city (owner, 2026-12-23): cities are written in English or Arabic, so either finds the other
+  const CITIES = [['cairo', 'القاهرة'], ['giza', 'الجيزة'], ['alexandria', 'الإسكندرية'], ['new cairo', 'القاهرة الجديدة'], ['nasr city', 'مدينة نصر'], ['maadi', 'المعادي'],
+    ['6th of october', '6 أكتوبر'], ['sheikh zayed', 'الشيخ زايد'], ['heliopolis', 'مصر الجديدة'], ['qalyubia', 'القليوبية'], ['sharqia', 'الشرقية'], ['dakahlia', 'الدقهلية'],
+    ['gharbia', 'الغربية'], ['monufia', 'المنوفية'], ['beheira', 'البحيرة'], ['port said', 'بورسعيد'], ['suez', 'السويس'], ['ismailia', 'الإسماعيلية'], ['damietta', 'دمياط'],
+    ['fayoum', 'الفيوم'], ['beni suef', 'بني سويف'], ['minya', 'المنيا'], ['assiut', 'أسيوط'], ['sohag', 'سوهاج'], ['qena', 'قنا'], ['luxor', 'الأقصر'], ['aswan', 'أسوان'], ['red sea', 'البحر الأحمر']]
+    .map((c) => c.map(pfNorm));
+  function cityAlias(city) {
+    const c = pfNorm(city);
+    return c ? CITIES.filter((x) => c.indexOf(x[0]) !== -1 || c.indexOf(x[1]) !== -1).map((x) => x.join(' ')).join(' ') : '';
+  }
+
   function renderOrders() {
     const box = $('orderList');
     const term = $('orderInput').value.replace(/[^0-9a-z]/gi, '').toLowerCase();
+    const who = isRcv() ? '' : pfNorm($('findOrder').value);
+    $('findOrder').hidden = isRcv() || !ready();
     const nHidden = isRcv() ? state.orders.filter((o) => o.hidden).length : 0;
     const rows = state.orders.filter(function (o) {
       if (isRcv() && o.hidden && !state.showHidden) return false;     // removed from the app (still in Shopify)
       if (!isRcv() && state.filter !== 'all' && o.status !== state.filter) return false;
+      if (who && !pfFind(who, [o.name, o.customer, o.city, cityAlias(o.city)])) return false;
       return !term || o.name.replace(/[^0-9a-z]/gi, '').toLowerCase().indexOf(term) !== -1;
     });
     $('listTitle').textContent = isRcv() ? 'Purchase orders' : 'Open orders';
@@ -546,7 +572,7 @@
     hb.hidden = !nHidden;
     $('poHint').hidden = !isRcv() || !rows.some((o) => !o.hidden);
     hb.textContent = state.showHidden ? 'Hide removed purchase orders' : 'Show removed purchase orders (' + nHidden + ')';
-    if (!rows.length) { emptyList(box, term); return; }
+    if (!rows.length) { emptyList(box, term, who); return; }
     rows.forEach(function (o) {
       const b = document.createElement('button');
       b.className = 'ord';
@@ -627,6 +653,7 @@
   $('refreshBtn').addEventListener('click', loadList);
   document.addEventListener('pf-lang', renderOrders); // dates follow the language
   $('orderInput').addEventListener('input', renderOrders);
+  $('findOrder').addEventListener('input', renderOrders);
 
   // ---------- scanning ----------
   // Code matching (barcode or SKU): exact match first (ignoring spaces, dashes, case and leading zeros);
@@ -693,7 +720,7 @@
       if (looksLikeWaybill(code)) { checkWaybill(code); return; }
       // not a product of this order and not a Bosta-like number: maybe another carrier's label (offer it)
       if (/^[A-Za-z0-9-]{5,40}$/.test(code) && !(/^\d{12,14}$/.test(code) && gtinValid(code))) {
-        state.pendingRef = code; render();
+        state.pendingRef = code; render(); pfReveal($('trackLine'), 'warn', 'nearest');
         say(T('Not a product of this order:') + ' ' + code + '\n' + T('If it is another carrier\'s label, tap Other carrier.'), 'warn'); feedback('warn'); return;
       }
     }
@@ -705,7 +732,7 @@
       if (isRcv() && (!typed || gun)) state.newCode = code;   // scanned (never typed): "＋ Barcode" on an item offers it
       say((isRcv() ? 'Not on this purchase order: ' : isRet() ? 'Not returnable on this order: ' : 'Not in this order: ') + code +
         (expected.length ? '\nShopify barcode / SKU: ' + expected.slice(0, 4).join(', ') + (expected.length > 4 ? ' (+' + (expected.length - 4) + ')' : '') : '') +
-        (isRcv() ? '\n' + T('A new barcode of an item? Tap ＋ Barcode on that item to save it.') : ''), 'bad');
+        (isRcv() ? '\n' + T('A new barcode of an item? Tap More on that item, then ＋ Barcode.') : ''), 'bad');
       feedback('bad'); return;
     }
     // The same product can be on more than one line (e.g. shipped in two parcels): fill the first line with room left
@@ -722,8 +749,9 @@
     }
     item.got++;
     render();
-    const row = $('list').children[state.items.indexOf(item)];
-    if (row) pfReveal(row, isRcv() && extraOf(item) > 0 ? 'warn' : 'ok', 'nearest');
+    const row = rowOf(item);
+    // Fulfill: a finished product goes to the end of the list; stay at the top, with the ones still to be collected
+    if (row && !(optSteps() && item.got === item.need && totalGot() < totalNeed())) pfReveal(row, isRcv() && extraOf(item) > 0 ? 'warn' : 'ok', 'nearest');
     const left = totalNeed() - totalGot();
     if (isRcv()) {
       const x = extraOf(item);
@@ -770,7 +798,7 @@
       // a return can come back on its own waybill, so only Fulfill checks that the waybill is this order's
       if (!w.matches && !isRet()) { say('Waybill ' + w.tn + ' is for order ' + w.refOrder + ' in Bosta, not ' + order.name, 'bad'); feedback('bad'); return; }
       state.tracking = { number: w.tn, state: w.state }; state.pendingRef = '';
-      render(); feedback('ok');
+      render(); feedback('ok'); pfReveal($('trackLine'), 'ok', 'nearest');
       say(T('Bosta waybill scanned:') + ' ' + w.tn + '\n' + T(readyMsg()), 'ok');
     } catch (e) { say(e.message, 'bad'); feedback('bad'); }
     finally { state.busy = false; }
@@ -815,6 +843,8 @@
   const sumOf = (f) => state.items.reduce((s, i) => s + f(i), 0);
   const totalDmg = () => sumOf((i) => i.dmg || 0);   // Returns: damaged pieces (not returned, told in the group)
 
+  const rowOf = (it) => $('list').querySelector('.item[data-idx="' + state.items.indexOf(it) + '"]');   // the card of an item (the list is not in the items' order)
+
   function render() {
     if (state.bcArm && !(isChk() ? state.check : state.order)) disarmBarcode();   // its product / order is gone
     const list = $('list');
@@ -848,6 +878,7 @@
       ? [totalGot() + ' to return', totalDmg() && totalDmg() + ' damaged', totalNeed() + ' returnable'].filter(Boolean).join(' · ')
       : totalGot() + ' of ' + totalNeed() + ' items';
     list.innerHTML = '';
+    const rows = [];
     state.items.forEach(function (it, idx) {
       const cls = isRcv() && extraOf(it) > 0 ? 'over' : (isRcv() ? openOf(it) === 0 : it.got + (it.dmg || 0) >= it.need) ? 'done' : (it.got > 0 || it.rej || it.can || it.dmg) ? 'part' : '';
       const el = document.createElement('div');
@@ -864,7 +895,15 @@
       codes.dir = 'ltr'; // keep SKU / barcode as written, also in Arabic
       codes.textContent = [it.sku && 'SKU ' + it.sku, codesOf(it).length ? codesOf(it).join(' · ') : it.custom ? '' : 'no barcode'].filter(Boolean).join('  ');
       el.querySelector('.m').appendChild(codes);
-      if (isRcv() || isRet()) {   // Receive: Rejected (needs the item scanned: it is physically here) and Cancelled (not coming)
+      // Receive: Rejected, Cancelled, Edit and ＋ Barcode are behind "More" (owner, 2026-12-23); what was counted stays in sight
+      if (isRcv() && !it.more && (it.rej || it.can)) {
+        const cnt = document.createElement('div'); cnt.className = 'cnt';
+        [[it.rej, ' rejected'], [it.can, ' cancelled']].forEach(function (f) {
+          if (f[0]) { const s = document.createElement('span'); s.textContent = f[0] + f[1]; cnt.appendChild(s); }
+        });
+        el.querySelector('.m').after(cnt);
+      }
+      if ((isRcv() && it.more) || isRet()) {   // Receive: Rejected (needs the item scanned: it is physically here) and Cancelled (not coming)
         const rc = document.createElement('div');   // Returns: Damaged (needs the item scanned; not returned, told in the group)
         rc.className = 'rc';
         (isRet() ? [['dmg', 'Damaged', !it.verified]] : [['rej', 'Rejected', !it.verified], ['can', 'Cancelled', false]]).forEach(function (f) {
@@ -920,7 +959,7 @@
         if (b[2]) { val.className = 'expired'; const x = document.createElement('span'); x.textContent = ' (expired)'; w.appendChild(x); }
         binBox.appendChild(w);
       });
-      if (isRcv() && it.variantId) {
+      if (isRcv() && it.more && it.variantId) {
         const e = document.createElement('button');
         e.className = 'edit'; e.dataset.edit = idx; e.textContent = 'Edit bin / expiry';
         binBox.appendChild(e);
@@ -928,9 +967,16 @@
         nb.className = 'edit'; nb.dataset.bc = idx; nb.textContent = '＋ Barcode';
         binBox.appendChild(nb);
       }
+      if (isRcv()) {
+        const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'moreBtn'; mb.dataset.more = idx;
+        mb.textContent = it.more ? 'Less' : 'More'; mb.setAttribute('aria-expanded', String(!!it.more));
+        el.querySelector('.count').appendChild(mb);
+      }
       if (!binBox.childNodes.length) binBox.remove();
-      list.appendChild(el);
+      el.dataset.idx = idx; rows.push([el, cls === 'done' && optSteps()]);
     });
+    // Fulfill: what is still to be collected first, the finished products at the end (owner, 2026-12-23)
+    rows.filter((x) => !x[1]).concat(rows.filter((x) => x[1])).forEach((x) => list.appendChild(x[0]));
     if (state.order.done) {   // already fulfilled: only a Bosta tracking number can be added
       const c = document.createElement('div'); c.className = 'empty donecard';
       c.textContent = 'Already fulfilled. Scan the Bosta waybill, then tap Save tracking.';
@@ -953,6 +999,9 @@
   // ---------- the 2 required steps: 1 scan the shipment barcode, 2 take its photo (Fulfill, Returns, tracking) ----------
   function renderSteps() {
     const tl = $('trackLine');
+    // Fulfill: the steps are optional, so they come after the products (owner, 2026-12-23); required ones stay at the top
+    const spot = $(optSteps() ? 'stepsEnd' : 'stepsTop');
+    if (spot.previousElementSibling !== tl) spot.before(tl);
     // Returns: no shipment barcode / photo (owner, 2026-12-05: returned orders are not tied to return shipments;
     // those are saved in Return shipments); only the optional photo of damaged pieces
     tl.hidden = !state.order || isRcv() || isChk() || (isRet() && !totalDmg());
@@ -1100,7 +1149,7 @@
         if (x.variantId && x.variantId === it.variantId) x.binVariant = data.values.binVariant;
         if (x.productId && x.productId === it.productId) { x.binProduct = data.values.binProduct; x.expProduct = data.values.expProduct; x.expPrevProduct = data.values.expPrevProduct; }
       });
-      render(); pfReveal($('list').children[idx], 'ok', 'nearest');
+      render(); pfReveal(rowOf(it), 'ok', 'nearest');
       say(data.changed ? 'Saved for ' + it.title : 'No changes', 'ok');
       feedback('ok');
     } catch (e) {
@@ -1138,7 +1187,7 @@
       state.items.forEach(function (x) { if (x.variantId === it.variantId) { x.barcodes = r.barcodes; x.barcode = r.barcode || x.barcode; } });
       if (state.newCode && sameCode(state.newCode, code)) state.newCode = '';
       state.lastCode = '';   // the camera may read the same code right away: count it
-      render(); pfReveal($('list').children[state.items.indexOf(it)], 'ok', 'nearest');
+      render(); pfReveal(rowOf(it), 'ok', 'nearest');
       say(T('Barcode saved for') + ' ' + it.title + ': ' + code + '\n' + T('Scan it now to receive the item.'), 'ok'); feedback('ok');
     } catch (e) { say(e.message, 'bad'); feedback('bad'); }
     finally { state.busy = false; }
@@ -1175,6 +1224,12 @@
     if (arm.kind === 'po') savePOBarcode(arm.it, code); else saveChkBarcode(arm.it, code);
   }
 
+  $('list').addEventListener('click', function (e) {   // Receive: More / Less on a card
+    const b = e.target.closest('button[data-more]'), it = b && state.items[+b.dataset.more];
+    if (!it) return;
+    it.more = !it.more; render();
+    pfReveal(rowOf(it), 'ok', 'nearest');
+  });
   $('list').addEventListener('click', function (e) {
     const ed = e.target.closest('button[data-edit]');
     if (ed) { editMeta(+ed.dataset.edit); return; }
@@ -1663,7 +1718,7 @@
   async function openSettings() {
     const fields = [];
     if (!API_URL) fields.push({ key: 'apiUrl', label: 'Apps Script web app URL', value: store.get('apiUrl') }); // only if not set in the code above
-    fields.push({ key: 'appKey', label: 'Orders pass', hint: 'The same pass opens Orders, Check, Purchase orders, Pick list and Today.', secret: true, value: store.get('appKey') });
+    fields.push({ key: 'appKey', pass: 'appKey' });
     const v = await pfSettings({ title: 'Settings', fields: fields });
     if (!v) return;
     Object.keys(v).forEach(function (k) { store.set(k, v[k]); });
@@ -1671,9 +1726,18 @@
     else { say(idleMsg()); if (!state.order && !isRet()) loadList(); autoCam(); }
   }
   $('settingsBtn').addEventListener('click', openSettings);
+  pfOnPass('appKey', function () {   // changed in another section's Settings; an open order is left as it is
+    if (state.order || state.busy) return;
+    if (!ready()) { state.orders = []; renderOrders(); } else { say(idleMsg()); if (!isRet() && !isChk()) loadList(); }
+  });
 
   // Inside the PetFriend app: stop the camera when the user switches to another tab
   window.addEventListener('message', function (e) { if (e.origin === location.origin && e.data === 'pf-hide' && state.camOn) stopCamera(); });
+  // From the Dashboard's tiles (through the main page): show Fulfill or Returns
+  window.addEventListener('message', function (e) {
+    if (ONLY || e.origin !== location.origin || !e.data || e.data.type !== 'pf-view') return;
+    setMode(e.data.view === 'return' ? 'return' : 'fulfill');
+  });
   // From the Pick list (through the main page): open an order in Fulfill
   window.addEventListener('message', async function (e) {
     if (ONLY || e.origin !== location.origin || !e.data || e.data.type !== 'pf-open-order' || state.busy) return;

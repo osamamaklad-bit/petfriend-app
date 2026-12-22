@@ -113,7 +113,7 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
   // any tab (and on Today, Back leaves the app as usual), and the logo in each tab's header (or tapping the open tab
   // again) goes home too: iPhones have no Back button. History: home, then at most ONE entry for the open tab.
   const HOME = 'today';
-  function show(t) {
+  function show(t, view) {   // view: the part of the page to open first (e.g. the shipments Log), when it is opened now
     if (!PAGES[t] || t === current) return;
     if (current && frames[current]) {
       frames[current].hidden = true;
@@ -121,7 +121,7 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
     }
     if (!frames[t]) {
       const f = document.createElement('iframe');
-      f.src = PAGES[t];
+      f.src = PAGES[t] + (view ? '#' + view : '');
       f.title = t;
       f.allow = 'camera; microphone; autoplay; fullscreen';
       f.addEventListener('load', function () { f.dataset.ready = '1'; });
@@ -150,12 +150,12 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
     if (current === HOME || (history.state && history.state.tab) || !tapNow()) return;
     history.pushState({ tab: current }, '', '#' + current);
   }
-  function go(t) {
+  function go(t, view) {
     if (!PAGES[t] || t === current) return;
     if (t === HOME) { goHome(); return; }
     if (history.state && history.state.tab) history.replaceState({ tab: t }, '', '#' + t);
     else if (tapNow()) history.pushState({ tab: t }, '', '#' + t);
-    show(t);                                        // without a tap: the step is added at the next tap (ensureStep)
+    show(t, view);                                  // without a tap: the step is added at the next tap (ensureStep)
   }
   function goHome() {
     if (current === HOME) return;
@@ -187,12 +187,21 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
     if (e.data === 'pf-home') { goHome(); return; }
     if (e.data === 'pf-act') { ensureStep(); return; }
     if (e.data.type === 'pf-swipe') { swipe(e.data.dir); return; }
-    if (e.data.type === 'pf-go' && PAGES[e.data.tab]) { go(e.data.tab); return; }   // the big buttons on Today
+    if (e.data.type === 'pf-go' && PAGES[e.data.tab]) {   // the big buttons on Today, the Dashboard's tiles (view: the part of the page to show)
+      const v = e.data.view, msg = { type: 'pf-view', view: v };
+      if (v && frames[e.data.tab]) { tell(e.data.tab, msg); go(e.data.tab); }   // before its 'pf-show'
+      else { go(e.data.tab, v); if (v) tell(e.data.tab, msg); }
+      return;
+    }
     if (e.data.type !== 'pf-open-order') return;
     go('orders');
-    const f = frames.orders, send = function () { try { f.contentWindow.postMessage(e.data, location.origin); } catch (x) {} };
-    if (f.dataset.ready) send(); else f.addEventListener('load', function () { setTimeout(send, 50); }, { once: true });
+    tell('orders', e.data);
   });
+  // a message to a page just opened: once it has loaded
+  function tell(t, msg) {
+    const f = frames[t], send = function () { try { f.contentWindow.postMessage(msg, location.origin); } catch (x) {} };
+    if (f.dataset.ready) send(); else f.addEventListener('load', function () { setTimeout(send, 50); }, { once: true });
+  }
 
   // A barcode scanner gun used while the main page has the focus (e.g. after a click on the tab bar): the code goes to
   // the open page (settings.js there hands it to the page). Same rules as settings.js: fast keys, ended by Enter.

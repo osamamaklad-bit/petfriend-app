@@ -11,7 +11,7 @@
 <style>
   /* "hidden" must always win over a class that sets display */
   [hidden] { display: none !important; }
-  body.nopass #seg, body.nopass main > .bar, body.nopass #chips, body.nopass #list { display: none !important; }
+  body.nopass #seg, body.nopass main > .bar, body.nopass #chips, body.nopass #find, body.finding #chips, body.nopass #list { display: none !important; }
   :root {
     --ink: #2a1417; --paper: #e9fcfd; --card: #ffffff; --line: #b9ecf1; --muted: #6b5f62;
     --ok: #15803d; --ok-bg: #dcfce7; --bad: #c00018; --bad-bg: #ffe4e7; --accent: #e3031b; --on: #ffffff; --soft: #f1fdfe; --warn: #9a3412; --warn-bg: #fff4e5;
@@ -86,6 +86,12 @@
   .card .ord { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; margin-top: 4px; }
   .card .ord b { color: var(--ink); }
   .card .warn { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 3px 8px; font-size: 13px; font-weight: 700; margin-top: 6px; display: inline-block; }
+  #find { display: block; width: 100%; margin-bottom: 10px; font: inherit; padding: 10px 12px; min-height: 44px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+  #find:focus { outline: none; border-color: var(--accent); }
+  #found { color: var(--muted); font-size: 14px; font-weight: 600; margin: 0 2px 8px; }
+  .card .phone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+  .card .phone a { display: inline-flex; align-items: center; min-height: 40px; border: 2px solid var(--line); border-radius: 9px; padding: 4px 12px; font-size: 14px; font-weight: 700; text-decoration: none; }
+  .card .phone a.wa { color: #fff; background: #15803d; border-color: #15803d; }
   .card a.tel { color: var(--accent); font-weight: 700; text-decoration: none; }
   .tag.k { background: var(--ink); color: var(--paper); }
   .card .acts button.no { color: var(--bad); border-color: var(--bad); }
@@ -127,7 +133,9 @@
     <button class="primary" id="newBtn">＋ New</button>
     <button id="refreshBtn">↻ Refresh</button>
   </div>
+  <input id="find" type="search" placeholder="Search by order number, name or phone" autocomplete="off" enterkeyhint="search">
   <div class="chips" id="chips"></div>
+  <div id="found" hidden></div>
   <div class="list" id="list"></div>
 </main>
 <script>
@@ -218,7 +226,18 @@
       b.dataset.n = n;
     });
     $('newBtn').textContent = T({ change: '＋ New order request', inspect: '＋ New inspection request', complaint: '＋ New complaint', note: '＋ New note' }[state.view]);
+    const typed = $('find').value.trim(), finding = !!pfNorm(typed) && !!d;
+    document.body.classList.toggle('finding', finding);
+    $('found').hidden = !finding;
     if (!d) return;
+    if (finding) {
+      const hits = d.items.filter((x) => found(x, typed)), box = $('list');
+      document.querySelectorAll('#seg button').forEach((b) => b.classList.remove('on'));   // the results are from every section
+      $('found').textContent = hits.length + (hits.length === 1 ? ' result in all sections' : ' results in all sections');
+      if (!hits.length) pfEmpty(box, { icon: '🔎', text: 'Nothing found.\nOld closed entries are not in the list.', button: 'Clear the search', onClick: clearFind });
+      else { box.innerHTML = ''; hits.forEach((x) => box.appendChild(card(x))); }
+      return;
+    }
     const mine = d.items.filter((x) => KINDS[state.view].indexOf(x.kind) !== -1);
     const open = mine.filter(isOpen), closed = mine.filter((x) => !isOpen(x)), wait = mine.filter(waitOf);
     const chips = $('chips'); chips.innerHTML = '';
@@ -235,6 +254,22 @@
     if (!show.length) list.appendChild(el('div', 'empty', state.closed === 'closed' ? (state.view === 'note' || state.view === 'complaint' ? 'Nothing closed in the last 90 days.' : 'Nothing closed in the last 30 days.')
       : state.closed === 'wait' ? (state.view === 'note' ? 'No note is waiting for a reply.' : 'Nothing is waiting for approval.') : 'Nothing open.'));
     show.forEach((x) => list.appendChild(card(x)));
+  }
+
+  // the phone written on the entry, else the one on the Shopify order
+  const phoneOf = (x) => String(x.phone || x.info && x.info.phone || '').replace(/[^\d+]/g, '');
+  // the number as wa.me wants it (country code, no + or 00): Egyptian mobiles, or a full foreign number; else '' (a landline)
+  function waNumber(tel) {
+    let d = tel.replace(/^\+|^00/, '');
+    const eg = /^(?:20|0)?(1[0125]\d{8})$/.exec(d);
+    if (eg) return '20' + eg[1];
+    return d !== tel && !/^20/.test(d) && /^\d{8,15}$/.test(d) ? d : '';
+  }
+  // Search (owner, 2026-12-23): order number, customer name or phone, in every section, open and closed
+  function found(x, typed) {
+    if (pfFind(typed, [x.order, x.customer, x.info && x.info.customer])) return true;
+    const d = pfNorm(typed).replace(/[ +()]/g, '');
+    return /^\d{4,}$/.test(d) && phoneOf(x).replace(/\D/g, '').indexOf(d.replace(/^(00)?20(?=1)|^0/, '')) !== -1;
   }
 
   function card(x) {
@@ -254,17 +289,22 @@
       if (x.info.fulfillment) o.appendChild(el('span', '', FUL[x.info.fulfillment] || x.info.fulfillment));
       if (x.info.city) o.appendChild(el('span', '', x.info.city, true));
       c.appendChild(o);
-      if (isOpen(x) && (x.kind === 'cancel' || x.kind === 'edit') && /FULFILLED/.test(x.info.fulfillment || '')) c.appendChild(el('div', 'warn', 'This order is already fulfilled'));
+      if (isOpen(x) && (x.kind === 'cancel' || x.kind === 'edit') && (x.info.fulfillment === 'FULFILLED' || x.info.fulfillment === 'PARTIALLY_FULFILLED')) c.appendChild(el('div', 'warn', 'This order is already fulfilled'));
       if (isOpen(x) && x.info.cancelled) c.appendChild(el('div', 'warn', 'This order is already cancelled'));
       if (isOpen(x) && RX[x.kind] && x.info.fulfillment === 'UNFULFILLED') c.appendChild(el('div', 'warn', 'This order has not been fulfilled yet'));
     }
-    if (x.kind === 'note' && x.phone) { const o = el('div', 'ord'), a2 = el('a', 'tel', x.phone, true); a2.href = 'tel:' + x.phone; o.appendChild(a2); c.appendChild(o); }
     if (x.kind === 'complaint') {
       const o = el('div', 'ord');
       o.appendChild(el('span', '', label(CATS, x.category)));
       o.appendChild(el('span', '', label(CHANNELS, x.channel)));
-      if (x.phone) { const a = el('a', 'tel', x.phone, true); a.href = 'tel:' + x.phone; o.appendChild(a); }
       c.appendChild(o);
+    }
+    const tel = phoneOf(x);
+    if (tel) {   // call, or open the WhatsApp chat (owner, 2026-12-23)
+      const p = el('div', 'phone'), call = el('a', 'tel', '📞 ' + tel, true), wa = waNumber(tel);
+      call.dir = 'ltr'; call.href = 'tel:' + tel; p.appendChild(call);
+      if (wa) { const w = el('a', 'wa', 'WhatsApp'); w.href = 'https://wa.me/' + wa; w.target = '_blank'; w.rel = 'noopener'; p.appendChild(w); }
+      c.appendChild(p);
     }
     if (x.details) c.appendChild(el('div', 'notes', x.details, true));
     if (x.note) { const n = el('div', 'notes'); n.appendChild(el('b', '', T('Note:') + ' ')); n.appendChild(el('span', '', x.note, true)); c.appendChild(n); }
@@ -586,19 +626,22 @@
     });
   }
 
-  $('seg').addEventListener('click', function (e) { const b = e.target.closest('button[data-v]'); if (!b) return; state.view = b.dataset.v; state.closed = 'open'; render(); });
+  $('seg').addEventListener('click', function (e) { const b = e.target.closest('button[data-v]'); if (!b) return; state.view = b.dataset.v; state.closed = 'open'; clearFind(); });
+  function clearFind() { $('find').value = ''; render(); }
+  $('find').addEventListener('input', render);
   $('newBtn').addEventListener('click', newEntry);
   $('refreshBtn').addEventListener('click', () => load());
   window.addEventListener('message', function (e) { if (e.origin === location.origin && e.data === 'pf-show' && !state.busy) load(true); });
   document.addEventListener('pf-lang', render);
   async function openSettings() {
-    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'tpin', label: 'Tasks pass', hint: 'The same pass as the Tasks tab: the manager\'s, or your own.', secret: true, value: store.get('pf_tpin') }] });
+    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'tpin', pass: 'pf_tpin', hint: 'The same pass as the Tasks tab: the manager\'s, or your own.' }] });
     if (!v) return;
     store.set('pf_tpin', v.tpin);
     state.data = null;   // another pass: never keep the previous person's list
     if (v.tpin) load();
   }
   $('settingsBtn').addEventListener('click', openSettings);
+  pfOnPass('pf_tpin', function () { state.data = null; load(true); });   // changed in another section's Settings
   pfFold($('list'), 'requests');
   render();
   load();

@@ -62,7 +62,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-19.1';
+const SERVER_VERSION = '2026-12-23.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -2957,22 +2957,29 @@ function reqOrder_(raw) {
   const num = String(raw || '').replace(/[^0-9a-z-]/gi, '');
   if (!num) throw uerr_('Write the order number');
   let o;
+  const ask = function (phone) {
+    return shopify_('query($q: String!) { orders(first: 1, query: $q) { nodes { id name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus ' +
+      'totalPriceSet { shopMoney { amount currencyCode } } ' + (phone ? 'phone shippingAddress { name city phone }' : 'shippingAddress { name city }') + ' } } }',
+      { q: 'name:#' + num + ' OR name:' + num }).orders.nodes[0];
+  };
   try {
-    o = shopify_('query($q: String!) { orders(first: 1, query: $q) { nodes { id name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus ' +
-      'totalPriceSet { shopMoney { amount currencyCode } } shippingAddress { name city } } } }', { q: 'name:#' + num + ' OR name:' + num }).orders.nodes[0];
+    try { o = ask(true); } catch (e) { o = ask(false); }           // the phone refused by Shopify: the order is still checked
   } catch (e) { return { name: '#' + num, unchecked: true }; }     // Shopify unreachable: keep the request anyway
   if (!o) throw uerr_('Order ' + num + ' not found in Shopify');
   return { id: o.id, name: o.name, customer: o.shippingAddress && o.shippingAddress.name || '', city: o.shippingAddress && o.shippingAddress.city || '',
     total: o.totalPriceSet ? o.totalPriceSet.shopMoney.amount + ' ' + o.totalPriceSet.shopMoney.currencyCode : '',
+    phone: String(o.shippingAddress && o.shippingAddress.phone || o.phone || '').replace(/[^\d+]/g, '').slice(0, 20),   // shown in the app only
     paid: o.displayFinancialStatus, fulfillment: o.displayFulfillmentStatus, cancelled: !!o.cancelledAt, createdAt: o.createdAt };
 }
 const FUL_AR = { UNFULFILLED: 'لم يُجهَّز', PARTIALLY_FULFILLED: 'مُجهَّز جزئيًا', FULFILLED: 'تم تجهيزه', IN_PROGRESS: 'قيد التجهيز', ON_HOLD: 'معلّق' };
+/** Fulfilled, all or part of it ('UNFULFILLED' also contains the word FULFILLED: compare the whole status). */
+function reqShipped_(info) { return !!info && (info.fulfillment === 'FULFILLED' || info.fulfillment === 'PARTIALLY_FULFILLED'); }
 function reqText_(x, head) {
   let info = null; try { info = x.OrderInfo ? JSON.parse(x.OrderInfo) : null; } catch (e) {}
   const L = [head];
   if (x.Order) L.push('🧾 الطلب: ' + x.Order + (info && info.customer ? ' — ' + info.customer : '') + (info && info.city ? ' (' + info.city + ')' : ''));
   if (info && info.total) L.push('💰 ' + info.total + (info.fulfillment ? ' · ' + (FUL_AR[info.fulfillment] || info.fulfillment) : '') + (info.cancelled ? ' · ملغى بالفعل' : ''));
-  if (info && /FULFILLED/.test(info.fulfillment || '') && (x.Kind === 'cancel' || x.Kind === 'edit')) L.push('⚠️ تنبيه: الطلب جُهِّز بالفعل');
+  if (reqShipped_(info) && (x.Kind === 'cancel' || x.Kind === 'edit')) L.push('⚠️ تنبيه: الطلب جُهِّز بالفعل');
   if (info && info.fulfillment === 'UNFULFILLED' && (x.Kind === 'ret' || x.Kind === 'exchange')) L.push('⚠️ تنبيه: الطلب لم يُجهَّز بعد');
   if (x.Customer) L.push('👤 ' + x.Customer + (x.Phone ? ' · ' + x.Phone : ''));
   if (x.Kind === 'complaint') L.push('🏷️ ' + (COMPLAINT_CATS[x.Category] || 'أخرى') + ' · ' + (COMPLAINT_CHANNELS[x.Channel] || ''));
@@ -3010,7 +3017,7 @@ function reqSave_(r, who) {
   if (saved.blobs.length && sent) tgGroupPhotos_(saved.blobs, '📷 صور ' + (kind === 'complaint' ? 'الشكوى' : 'طلب ' + REQ_KINDS[kind]) + ' — ' + (row.Customer || '') + (row.Order ? ' — ' + row.Order : ''));
   let pick = null;   // cancel / change: the pick lists are made again without this order
   if (PL_HOLD_KINDS[kind]) { try { pick = plRevise_(info, kind); } catch (e) { logError_('Pick list', 'revise for ' + order, e); } }
-  return { ok: true, item: reqOut_(row), sent: !!sent, pick: pick, warn: info && /FULFILLED/.test(info.fulfillment || '') && (kind === 'cancel' || kind === 'edit') ? 'fulfilled'
+  return { ok: true, item: reqOut_(row), sent: !!sent, pick: pick, warn: reqShipped_(info) && (kind === 'cancel' || kind === 'edit') ? 'fulfilled'
     : info && info.fulfillment === 'UNFULFILLED' && (kind === 'ret' || kind === 'exchange') ? 'notshipped' : info && info.cancelled ? 'cancelled' : '' };
 }
 /** Change the status (and note) of an entry. Inspection answers: the manager only (or the group buttons). */
