@@ -13,6 +13,11 @@
   var KEY = 'pf_lang';
 
   var EXACT = {
+    // ---- camera choice in Settings (2026-12-22)
+    'Open the barcode camera automatically': 'فتح كاميرا الباركود تلقائيًا',
+    'On': 'نعم',
+    'Off': 'لا',
+    'For phones and tablets, in every scanning page. When off, the camera opens only with its button.': 'للهواتف والأجهزة اللوحية، في كل شاشات المسح. عند اختيار «لا» تُفتح الكاميرا بزرها فقط.',
     // ---- empty screens and the version line in Settings (2026-11-28)
     'Version:': 'الإصدار:',
     'Enter the pass': 'إدخال كلمة المرور',
@@ -220,8 +225,6 @@
     'Returned': 'مرتجعة',
     'Return photo': 'صورة مرتجع',
     // ---- Return shipments: received / rejected (2026-12-02)
-    'Return shipment: choose Received or Rejected first. Every return needs the label and a photo of the whole shipment from a distance; a rejected one also a photo of its contents.':
-      'شحنة مرتجعة: اختر أولًا «مرتجع مستلم» أو «مرتجع مرفوض». كل مرتجع يحتاج إلى صورة الملصق وصورة للشحنة كاملة من بعيد، والمرفوض يحتاج أيضًا إلى صورة لمحتوياته.',
     '✅ Received return': '✅ مرتجع مستلم',
     '⛔ Rejected return': '⛔ مرتجع مرفوض',
     'Received return': 'مرتجع مستلم',
@@ -367,7 +370,6 @@
     'All items scanned. Ready to fulfill.': 'تم مسح كل المنتجات. جاهز للتجهيز.',
     'Camera blocked. Allow camera access and use an https page.': 'الكاميرا محجوبة. اسمح بالوصول إلى الكاميرا واستخدم صفحة https.',
     'Scan or type an order number to start a return.': 'امسح أو اكتب رقم الطلب لبدء الإرجاع.',
-    'Returns: scan the order barcode on the packing slip, or type the number.': 'المرتجعات: امسح باركود الطلب من بوليصة الشحن، أو اكتب الرقم.',
     'Set the API URL and key in Settings': 'أدخل رابط الخادم والمفتاح في الإعدادات',
     'Request failed': 'فشل الطلب',
     'Open Settings and enter the API URL and app key.': 'افتح الإعدادات وأدخل رابط الخادم ومفتاح التطبيق.',
@@ -840,6 +842,8 @@
 
   // Text with names / numbers in it. First match wins, so specific ones come before general ones.
   var PATTERNS = [
+    [/^Fold the list \((\d+)\)$/, 'طي القائمة ($1)'],
+    [/^Show the whole list \((\d+)\)$/, 'عرض القائمة كاملة ($1)'],
     [/^⚠ Possible duplicate order: the same customer also ordered (.+) on the same day$/, '⚠ قد يكون هذا الطلب مكررًا: العميل نفسه طلب أيضًا $1 في اليوم نفسه'],
     [/^On a finished pick list, but not fulfilled yet \((\d+)\)$/, 'في قائمة تجميع منتهية، ولم يُجهَّز بعد ($1)'],
     [/^Already on an open pick list \((\d+)\)$/, 'في قائمة تجميع مفتوحة بالفعل ($1)'],

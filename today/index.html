@@ -386,6 +386,7 @@
     if (e.data === 'pf-show') { shown = true; if (DASH) { load(true); loadExp(); loadBulky(); } }
   });
   setInterval(function () { if (DASH && shown && !document.hidden && store.get('appKey')) load(true); }, 300000);
+  [['errors', 'errors'], ['bkList', 'bulky'], ['expList', 'expiry']].forEach(function (x) { pfFold($(x[0]), x[1]); });
   if (DASH) { load(); loadExp(); loadBulky(); }
 })();
 </script>

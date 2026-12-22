@@ -30,6 +30,7 @@
     '.pfset .ok{background:#e3031b;color:#fff;border:2px solid #e3031b}' +
     '.pfset .lang{display:flex;gap:6px;margin-top:5px}' +
     '.pfset .hint{display:block;font-weight:400;font-size:12px;color:#6b5f62;margin-top:4px}' +
+    '.pfset .fld{font-size:14px;font-weight:600;color:#6b5f62;margin:0 0 12px}' +
     '.pflangbtn{font-weight:700!important}' +
     '.pfset .ver{margin:14px 0 0;font-size:12px;color:#6b5f62;text-align:center}' +
     '.pfempty{text-align:center;padding:28px 14px;margin:8px 0;border:2px dashed #b9ecf1;border-radius:14px;color:#6b5f62;grid-column:1/-1}' +
@@ -44,7 +45,7 @@
     '.pfset .lang button{flex:1;font:inherit;font-size:16px;font-weight:600;padding:10px;border:2px solid #b9ecf1;border-radius:10px;background:#fff;color:inherit;cursor:pointer}' +
     '.pfset .lang button.on{background:#e3031b;border-color:#e3031b;color:#fff}' +
     '@media (prefers-color-scheme:dark){.pfconf h2{color:#ff4a5c}' +
-    '.pfset{background:#17282b;color:#eaf7f8}.pfset label{color:#8fb0b3}' +
+    '.pfset{background:#17282b;color:#eaf7f8}.pfset label,.pfset .fld{color:#8fb0b3}' +
     '.pfset input,.pfset .eye,.pfset .c{background:#0f1c1e;border-color:#27403f}' +
     '.pfset input:focus{border-color:#ff4a5c}.pfset .ok{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}' +
     '.pfset .ver{color:#8fb0b3}.pfempty{border-color:#27403f;color:#8fb0b3}.pfempty button{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}' +
@@ -134,6 +135,35 @@
         });
         ll.appendChild(lr);
         form.appendChild(ll);
+      }
+
+      // the scanner camera opens by itself, or only with its button (owner, 2026-12-22). Applies at once, on this
+      // device, for every tab (pfAutoCam reads it each time).
+      if (opts.title === 'Settings') {
+        var cf = document.createElement('div');
+        cf.className = 'fld';
+        cf.appendChild(document.createTextNode('Open the barcode camera automatically'));
+        var cr = document.createElement('div');
+        cr.className = 'lang';
+        var paintCam = function () {
+          cr.querySelectorAll('button').forEach(function (y) {
+            var on = y.dataset.cam === camAuto();
+            y.className = on ? 'on' : ''; y.setAttribute('aria-pressed', String(on));
+          });
+        };
+        [['on', 'On'], ['off', 'Off']].forEach(function (x) {
+          var b = document.createElement('button');
+          b.type = 'button'; b.textContent = x[1]; b.dataset.cam = x[0];
+          b.addEventListener('click', function () { try { localStorage.setItem('pf_cam_auto', x[0]); } catch (e) {} paintCam(); });
+          cr.appendChild(b);
+        });
+        paintCam();
+        cf.appendChild(cr);
+        var ch = document.createElement('small');
+        ch.className = 'hint';
+        ch.textContent = 'For phones and tablets, in every scanning page. When off, the camera opens only with its button.';
+        cf.appendChild(ch);
+        form.appendChild(cf);
       }
 
       // the version, out of the page headers (owner, 2026-11-28): shown only here
@@ -367,6 +397,7 @@
     return r.top >= 0 && r.top < h - 24 && r.bottom > 24;
   };
   window.pfReveal = function (el, kind, block) {
+    if (el && el.closest('.pf-folded') && !el.getClientRects().length) window.pfUnfold(el.closest('.pf-folded'));   // in a folded list
     if (!el || !el.getClientRects().length) return;
     var c = 'pf-flash-' + (kind === 'bad' ? 'bad' : kind === 'warn' ? 'warn' : 'ok');
     el.classList.remove('pf-flash-ok', 'pf-flash-warn', 'pf-flash-bad'); void el.offsetWidth; el.classList.add(c);
@@ -399,6 +430,56 @@
 
   /** A phone or tablet (touch screen, no mouse): the camera opens by itself on the scanning pages. */
   window.pfMobile = function () { try { return matchMedia('(hover: none) and (pointer: coarse)').matches; } catch (e) { return false; } };
+
+  function camAuto() { try { return localStorage.getItem('pf_cam_auto') === 'off' ? 'off' : 'on'; } catch (e) { return 'on'; } }
+  /** May the camera open by itself here? A phone / tablet, and not turned off in Settings (owner, 2026-12-22). */
+  window.pfAutoCam = function () { return window.pfMobile() && camAuto() === 'on'; };
+
+  /* ---------- long lists can be folded (owner, 2026-12-22) ----------
+   * pfFold(list, name): when the list has more than FOLD_LONG rows, a button above and below it folds it to its first
+   *   FOLD_KEEP rows and opens it again. Lists start open. With a name the choice is remembered on this device; without
+   *   one (the items of an open order) it is not. Follows the list by itself when the page draws it again.
+   * pfUnfold(list): opens it, without changing the remembered choice (a new order; pfReveal of a hidden row). */
+  var FOLD_LONG = 8, FOLD_KEEP = 3;
+  window.pfFold = function (list, name) {
+    if (!document.getElementById('pffold-css')) {
+      var st = document.createElement('style');
+      st.id = 'pffold-css';
+      st.textContent = '@media not print{.pf-folded>:nth-child(n+' + (FOLD_KEEP + 1) + '){display:none!important}}@media print{.pffold{display:none!important}}' +
+        '.pffold{display:block;width:100%;margin:0 0 8px;padding:9px 12px;border:2px solid #b9ecf1;border-radius:10px;background:transparent;color:inherit;font:600 14px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}' +
+        '.pffold.end{margin:8px 0}.pffold[hidden]{display:none!important}.pffold::before{content:"\\25B4";margin-inline-end:8px}.pffold[aria-expanded=false]::before{content:"\\25BE"}' +
+        '@media (prefers-color-scheme:dark){.pffold{border-color:#27403f}}';
+      document.head.appendChild(st);
+    }
+    var key = name ? 'pf_fold_' + name : '', folded = false;
+    try { folded = !!key && localStorage.getItem(key) === '1'; } catch (e) {}
+    function mk(cls) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'pffold' + cls;
+      b.addEventListener('click', function () {
+        folded = !folded;
+        try { if (key) localStorage.setItem(key, folded ? '1' : '0'); } catch (e) {}
+        paint();
+        if (folded && !window.pfInView(top)) top.scrollIntoView({ block: 'start' });   // folded from its end: back to its start
+      });
+      return b;
+    }
+    var top = mk(''), end = mk(' end');
+    list.before(top); list.after(end);
+    function paint() {
+      var n = list.children.length, long = n > FOLD_LONG && !list.hidden, shut = long && folded;
+      list.classList.toggle('pf-folded', shut);
+      top.hidden = !long; end.hidden = !long || shut;
+      [top, end].forEach(function (b) {
+        b.textContent = (shut ? 'Show the whole list (' : 'Fold the list (') + n + ')';
+        b.setAttribute('aria-expanded', String(!shut));
+      });
+    }
+    list.pfUnfold = function () { if (folded) { folded = false; paint(); } };
+    new MutationObserver(paint).observe(list, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+    paint();
+  };
+  window.pfUnfold = function (list) { if (list && list.pfUnfold) list.pfUnfold(); };
 
   window.pfSettings = pfSettings;
   window.pfEmpty = pfEmpty;

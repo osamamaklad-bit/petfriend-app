@@ -720,6 +720,7 @@
     if (v.tpin) load();
   }
   $('settingsBtn').addEventListener('click', openSettings);
+  [['openList', 'tasks'], ['doneList', 'tasksdone'], ['repeatList', 'repeats'], ['staffList', 'staff']].forEach(function (x) { pfFold($(x[0]), x[1]); });
   load();
 })();
 </script>

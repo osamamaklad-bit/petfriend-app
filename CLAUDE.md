@@ -66,6 +66,17 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   mode in Orders), Shipments (Save) and Return shipments (once Received / Rejected is chosen) open the scanner camera by
   themselves when shown (load, `pf-show`, pass just entered), never while photos of a shipment are being taken or in
   Other carrier. Fulfill, Returns and Purchase orders do not. `pf-hide` still turns it off.
+- Camera choice (owner, 2026-12-22): every Settings window has "Open the barcode camera automatically" On / Off
+  (`pf_cam_auto` on the device, all tabs, applies at once, default On). Pages ask `pfAutoCam()` (= `pfMobile()` and not
+  Off) before opening the camera by themselves; its button always works.
+- Long lists fold (owner, 2026-12-22): `pfFold(list, name)` (settings.js) puts a button above and below a list of more than
+  8 rows: "Fold the list (n)" keeps its first 3 rows, "Show the whole list (n)" opens it. Lists start open; the choice is
+  remembered per list on the device, except the items of an open order / pick list (no name; `pfUnfold` when another
+  one opens). `pfReveal` opens a folded list to show a hidden row; printing always shows every row. Used for: open orders, purchase
+  orders, order items, Check results, pick lists and their products, tasks (open, done, recurring, employees), customer
+  service, the shipment logs, Dashboard (errors, bulky, expiry).
+- No instructions message in Returns (Orders tab: no idle line in the banner) nor at the top of Return shipments (owner,
+  2026-12-22). Results, errors and step messages still show.
 - Results come into view (owner, 2026-12-02): after a scan or an action the result is never left below the screen.
   `pfReveal(el, kind, block)` (settings.js) flashes the element (ok / warn / bad) and scrolls it into view; `pfToast(text,
   kind)` shows a floating ✓ / ✗ message when the page's own message line is off screen (`pfInView`). Used for the Check
