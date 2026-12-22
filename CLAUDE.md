@@ -153,7 +153,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   from the current one), Fulfill and the Pick list show "Old batch first" (red "do not send it" when it has expired);
   clear the field (in Shopify) once the old batch is gone. Every edit is logged in the `Edits` sheet (time, where,
   product, SKU, field, old value, new value; kept 60 days). Bins are shown in Fulfill, Receive and the Pick list, and
-  Fulfill and the Pick list sort by bin.
+  Fulfill and the Pick list sort by bin. Pick list cards (owner, 2026-12-23): the bin comes first and biggest ("Bin:", the
+  variant's, else the product's; a different second one is "Other bin:").
+- Tap targets (owner, 2026-12-23): + / − buttons and the Pick list's order buttons are at least 40px high. "Clear" is
+  إفراغ in Arabic, never مسح (which means scanning here).
 - Pick list: **no email**.
   - It is published in the app only, saved in the `PickLists` sheet.
   - Automatic: 10:00–14:00, not on Fridays. The 10:00 list collects everything waiting, then a new list whenever

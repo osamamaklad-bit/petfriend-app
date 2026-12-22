@@ -160,7 +160,7 @@
   .count .xtra { color: var(--warn); font-size: 11px; font-weight: 700; }
   .item .rc { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 12px; color: var(--muted); }
   .item .rc > div { display: flex; align-items: center; gap: 5px; }
-  .item .rc button { width: 26px; height: 24px; border: 1px solid var(--line); background: var(--card); border-radius: 6px; font-size: 15px; line-height: 1; color: var(--ink); padding: 0; }
+  .item .rc button { width: 42px; height: 40px; border: 1px solid var(--line); background: var(--card); border-radius: 6px; font-size: 15px; line-height: 1; color: var(--ink); padding: 0; }
   .item .rc button.locked { opacity: .35; }
   .item .rc b { min-width: 14px; text-align: center; color: var(--ink); }
   .item .rc b.on { color: var(--bad); }
@@ -171,8 +171,9 @@
   .item.done .n { color: var(--ok); }
   .item.part .n { color: var(--warn); }
   .adj { display: flex; gap: 6px; margin-top: 4px; }
-  .adj button { width: 34px; height: 30px; border: 1px solid var(--line); background: var(--card); border-radius: 8px; font-size: 18px; line-height: 1; color: var(--ink); }
+  .adj button { width: 44px; height: 44px; border: 1px solid var(--line); background: var(--card); border-radius: 8px; font-size: 22px; line-height: 1; color: var(--ink); }
   .adj button.locked { opacity: .35; }
+  @media (max-width: 359px) { .item { grid-template-columns: 44px 1fr auto; } .item img, .item .noimg { width: 44px; height: 44px; } .adj { flex-direction: column-reverse; align-items: center; } }
   .item .bin .oldb { flex-basis: 100%; background: #fff4e5; border: 1px solid #f5c27a; border-radius: 8px; padding: 3px 8px; }
   .item .bin .oldb span, .item .bin .oldb b { color: #9a3412; font-weight: 700; }
   .item .bin .oldb.bad { background: var(--bad-bg); border-color: var(--bad); }

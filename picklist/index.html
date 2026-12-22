@@ -62,12 +62,19 @@
   .row .bins { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 13px; }
   .row .bins span { color: var(--muted); }
   .row .bins b { color: #0f766e; font-size: 15px; }
-  .row .ords { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
-  .row .ords button { font: inherit; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line);
+  /* where to walk to: the clearest thing on the card, next to the quantity (owner, 2026-12-23) */
+  .row .where { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; margin-bottom: 4px; font-size: 13px; }
+  .row .where span { color: var(--muted); }
+  .row .where b { color: #0f766e; font-size: 17px; overflow-wrap: anywhere; }
+  .row .where .main b { font-size: 26px; font-weight: 800; line-height: 1.15; }
+  @media (max-width: 359px) { .row { grid-template-columns: 26px 44px 1fr auto; } .row img, .row .noimg { width: 44px; height: 44px; } }
+  @media (prefers-color-scheme: dark) { .row .where b { color: #5eead4; } }
+  .row .ords { grid-column: 1 / -1; color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .row .ords button { font: inherit; font-size: 14px; font-weight: 600; min-height: 40px; min-width: 44px; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--line);
     background: var(--card); color: var(--ink); cursor: pointer; }
   .row .ords button.ok { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
   .fulfilledLine { color: var(--muted); font-size: 13px; margin: -4px 2px 10px; }
-  @media print { .row .ords button { border: 0; padding: 0 4px 0 0; background: none !important; color: #000 !important; } .fulfilledLine { display: none; } }
+  @media print { .row .ords button { border: 0; min-height: 0; min-width: 0; font-size: 11px; padding: 0 4px 0 0; background: none !important; color: #000 !important; } .fulfilledLine { display: none; } }
   .row .qty { text-align: center; min-width: 52px; }
   .row .qty b { display: block; font-size: 30px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .row .qty small { color: var(--muted); font-size: 11px; }
@@ -136,7 +143,9 @@
     .row .tick { width: 16px; height: 16px; border: 1px solid #000; border-radius: 2px; background: #fff !important; color: #000; }
     .row img, .row .noimg { width: 48px; height: 48px; }
     .row .qty b { font-size: 20px; }
-    .row .bins b { color: #000; }
+    .row .bins b, .row .where b { color: #000; }
+    .row .where .main b { font-size: 18px; }
+    .row .ords { gap: 4px; margin-top: 4px; }
   }
 </style>
 </head>
@@ -412,16 +421,17 @@
       el.dataset.i = idx;
       el.innerHTML = '<div class="tick">' + (isPicked ? '✓' : '') + '</div>' +
         (p.image ? '<img loading="lazy" src="' + String(p.image).replace(/"/g, '') + '" alt="">' : '<div class="noimg"></div>') +
-        '<div><div class="t" data-no-i18n></div><div class="m"></div><div class="bins"></div><div class="ords"></div></div>' +
-        '<div class="qty"><b></b><small>pcs</small></div>';
+        '<div><div class="where"></div><div class="t" data-no-i18n></div><div class="m"></div><div class="bins"></div></div>' +
+        '<div class="qty"><b></b><small>pcs</small></div><div class="ords"></div>';
       el.querySelector('.t').textContent = p.variantName ? p.title + ' - ' + p.variantName : p.title;
       const sku = document.createElement('span'); sku.dir = 'ltr'; sku.setAttribute('data-no-i18n', ''); sku.textContent = p.sku ? 'SKU ' + p.sku : '';
       el.querySelector('.m').appendChild(sku);
-      [['Variant bin:', p.variantBin], ['Product bin:', p.productBin]].forEach(function (b) {
-        if (!b[1]) return;
+      // the variant's own bin first (the list is sorted by it), else the product's; the second one only when it differs
+      [p.variantBin, p.productBin].filter(function (b, k, a) { return b && a.indexOf(b) === k; }).forEach(function (bin, k) {
         const w = document.createElement('div'), l = document.createElement('span'), v = document.createElement('b');
-        l.textContent = b[0] + ' '; v.textContent = b[1]; v.dir = 'ltr'; v.setAttribute('data-no-i18n', '');
-        w.appendChild(l); w.appendChild(v); el.querySelector('.bins').appendChild(w);
+        w.className = k ? '' : 'main';
+        l.textContent = (k ? 'Other bin:' : 'Bin:') + ' '; v.textContent = bin; v.dir = 'ltr'; v.setAttribute('data-no-i18n', '');
+        w.appendChild(l); w.appendChild(v); el.querySelector('.where').appendChild(w);
       });
       // the previous batch may still be on the shelf: take it first (unless it has expired)
       if (p.expPrev && p.expPrev !== p.expiry) {
