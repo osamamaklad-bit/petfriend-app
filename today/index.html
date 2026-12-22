@@ -38,6 +38,10 @@
   #keyBad b { display: block; font-size: 15px; }
   .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .tile { background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 12px; }
+  /* a tile opens its page, or its details below (owner, 2026-12-23) */
+  button.tile { position: relative; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; min-width: 0; font: inherit; color: inherit; text-align: start; cursor: pointer; }
+  button.tile::after { content: "\203A"; position: absolute; inset-inline-end: 12px; top: 6px; font-size: 22px; line-height: 1; font-weight: 700; color: var(--accent); }
+  button.tile .l { padding-inline-end: 20px; }
   .tile .l { color: var(--muted); font-size: 13px; font-weight: 600; }
   .tile .v { font-size: 30px; font-weight: 800; line-height: 1.1; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .tile .s { color: var(--muted); font-size: 12px; margin-top: 2px; }
@@ -113,11 +117,11 @@
   <div class="tiles" id="tiles"></div>
   <h2 id="errTitle">Errors today</h2>
   <div id="errors"></div>
-  <h2>Bulky shipments — last 14 days</h2>
+  <h2 id="bkTitle">Bulky shipments — last 14 days</h2>
   <div class="exbar"><span id="bkInfo" class="sp" style="color:var(--muted);font-size:13px"></span><button id="bkCheck">&#8635; Check with Bosta now</button></div>
   <div id="bkJob" class="empty" hidden></div>
   <div id="bkList"><div class="empty">Loading...</div></div>
-  <h2>Expiry dates</h2>
+  <h2 id="expTitle">Expiry dates</h2>
   <div class="exbar" id="exbar">
     <button data-d="0">Expired</button><button data-d="30" class="on">30 days</button><button data-d="60">60 days</button><button data-d="90">90 days</button>
     <label><input type="checkbox" id="inStock" checked> In stock only</label>
@@ -168,8 +172,11 @@
     finally { busy = false; }
   }
 
-  function tile(cls, label, value, sub) {
-    const t = document.createElement('div'); t.className = 'tile ' + cls;
+  // where a tile goes: a page of the app (view: its part), or a section of this page
+  const page = (tab, view) => function () { try { window.parent.postMessage({ type: 'pf-go', tab: tab, view: view }, location.origin); } catch (x) {} };
+  const below = (id) => function () { pfReveal($(id), 'warn', 'start'); };
+  function tile(cls, label, value, sub, onClick) {
+    const t = document.createElement('button'); t.type = 'button'; t.className = 'tile ' + cls; t.addEventListener('click', onClick);
     const l = document.createElement('div'); l.className = 'l'; l.textContent = label;
     const v = document.createElement('div'); v.className = 'v'; v.textContent = value; v.dir = 'ltr'; v.setAttribute('data-no-i18n', '');
     t.appendChild(l); t.appendChild(v);
@@ -188,19 +195,19 @@
     $('when').textContent = new Date(d.generatedAt).toLocaleDateString(isAr() ? 'ar-EG-u-nu-latn' : [], { weekday: 'long', day: 'numeric', month: 'long' });
     const box = $('tiles'); box.innerHTML = '';
     box.appendChild(d.pos && !d.pos.error
-      ? tile('pos', 'POS sales', money(d.pos.total) + ' EGP', [d.pos.count + (d.pos.count === 1 ? ' sale' : ' sales')])
-      : tile('pos', 'POS sales', '?', [d.pos && d.pos.error ? 'Could not read POS sales' : '']));
-    box.appendChild(tile('', 'Orders fulfilled', String(d.fulfilled.count), [d.fulfilled.qty + ' units']));
-    box.appendChild(tile('', 'Open orders', d.openOrders == null ? '?' : String(d.openOrders), ['waiting to be fulfilled']));
-    box.appendChild(tile('', 'Returns', String(d.returns.count), [d.returns.qty + ' units']));
+      ? tile('pos', 'POS sales', money(d.pos.total) + ' EGP', [d.pos.count + (d.pos.count === 1 ? ' sale' : ' sales')], page('pos'))
+      : tile('pos', 'POS sales', '?', [d.pos && d.pos.error ? 'Could not read POS sales' : ''], page('pos')));
+    box.appendChild(tile('', 'Orders fulfilled', String(d.fulfilled.count), [d.fulfilled.qty + ' units'], page('orders', 'fulfill')));
+    box.appendChild(tile('', 'Open orders', d.openOrders == null ? '?' : String(d.openOrders), ['waiting to be fulfilled'], page('orders', 'fulfill')));
+    box.appendChild(tile('', 'Returns', String(d.returns.count), [d.returns.qty + ' units'], page('orders', 'return')));
     const r = d.received;
     box.appendChild(tile('rcv', 'Received', String(r.qty), [r.count + (r.count === 1 ? ' purchase order' : ' purchase orders'),
-      r.extra ? r.extra + ' extra' : '', r.rejected ? r.rejected + ' rejected' : '', r.canceled ? r.canceled + ' cancelled' : '']));
-    box.appendChild(tile('', 'Pick lists', String(d.pickLists.count), [d.pickLists.qty + (d.pickLists.qty === 1 ? ' order' : ' orders')]));
+      r.extra ? r.extra + ' extra' : '', r.rejected ? r.rejected + ' rejected' : '', r.canceled ? r.canceled + ' cancelled' : ''], page('receive')));
+    box.appendChild(tile('', 'Pick lists', String(d.pickLists.count), [d.pickLists.qty + (d.pickLists.qty === 1 ? ' order' : ' orders')], page('picklist')));
     const rp = d.returnPhotos || { count: 0, qty: 0 };
     box.appendChild(tile('', 'Shipment photos', String(d.photos.qty), [d.photos.count + (d.photos.count === 1 ? ' shipment' : ' shipments'),
-      rp.qty ? rp.qty + (rp.qty === 1 ? ' return photo' : ' return photos') : '']));
-    box.appendChild(tile('err' + (d.errors.count ? ' has' : ''), 'Errors today', String(d.errors.count), [d.errors.count ? 'see the list below' : 'all good']));
+      rp.qty ? rp.qty + (rp.qty === 1 ? ' return photo' : ' return photos') : ''], page('shipments', 'log')));
+    box.appendChild(tile('err' + (d.errors.count ? ' has' : ''), 'Errors today', String(d.errors.count), [d.errors.count ? 'see the list below' : 'all good'], below('errTitle')));
     // Bosta bulky check (hourly): is it running, and what did it find today
     const bo = d.bosta || {}, lb = bo.last, bk = d.bulky || { count: 0 };
     const age = lb && lb.at ? (Date.now() - new Date(lb.at).getTime()) / 36e5 : null;
@@ -215,7 +222,7 @@
       lb && lb.at ? 'Last Bosta check ' + fmtWhen(lb.at) : 'Bosta check never ran',
       lb ? lb.checked + (lb.checked === 1 ? ' shipment checked' : ' shipments checked') : '',
       lb && lb.failed ? lb.failed + ' failed' : '',
-      bo.open != null ? bo.open + ' shipments followed' : '']));
+      bo.open != null ? bo.open + ' shipments followed' : ''], below('bkTitle')));
     expTile();
     const eb = $('errors'); eb.innerHTML = '';
     if (!d.errors.last.length) { eb.innerHTML = '<div class="empty">No errors today.</div>'; return; }
@@ -244,7 +251,7 @@
     if (!exp) return;
     const past = exp.items.filter(function (x) { return x.daysLeft < 0 && x.stock > 0; }).length;
     const soon = exp.items.filter(function (x) { return x.daysLeft >= 0 && x.daysLeft <= 30 && x.stock > 0; }).length;
-    box.appendChild(tile('exp' + (past + soon ? ' has' : ''), 'Expiring in 30 days', String(soon), [past ? past + ' expired in stock' : 'none expired in stock']));
+    box.appendChild(tile('exp' + (past + soon ? ' has' : ''), 'Expiring in 30 days', String(soon), [past ? past + ' expired in stock' : 'none expired in stock'], below('expTitle')));
   }
   function renderExp() {
     document.querySelectorAll('#exbar button[data-d]').forEach(function (b) { b.classList.toggle('on', +b.dataset.d === expDays); });
@@ -373,9 +380,10 @@
     try { window.parent.postMessage({ type: 'pf-go', tab: b.dataset.go }, location.origin); } catch (x) {}
   });
   $('settingsBtn').addEventListener('click', async function () {
-    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'appKey', label: 'Orders pass', hint: 'The same pass opens Orders, Check, Purchase orders, Pick list and Today.', secret: true, value: store.get('appKey') }] });
+    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'appKey', pass: 'appKey' }] });
     if (v) { store.set('appKey', v.appKey); load(); loadExp(); loadBulky(); }
   });
+  pfOnPass('appKey', function (v) { if (DASH && v) { load(); loadExp(); loadBulky(); } });   // changed in another section's Settings
   document.addEventListener('pf-lang', function () { render(); renderExp(); renderBulky(); });
   // refresh when the tab is opened again, and every 2 minutes while it is visible
   // (a tab hidden inside the app still counts as visible to the browser, so the main page tells us)

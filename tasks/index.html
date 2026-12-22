@@ -713,13 +713,14 @@
   document.addEventListener('pf-lang', render);
 
   async function openSettings() {
-    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'tpin', label: 'Tasks pass', hint: 'The manager\'s pass, or your own pass from the manager.', secret: true, value: store.get('pf_tpin') }] });
+    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'tpin', pass: 'pf_tpin' }] });
     if (!v) return;
     store.set('pf_tpin', v.tpin);
     state.data = null; state.emp = ''; state.view = 'tasks';
     if (v.tpin) load();
   }
   $('settingsBtn').addEventListener('click', openSettings);
+  pfOnPass('pf_tpin', function () { state.data = null; state.emp = ''; state.view = 'tasks'; load(true); });   // changed in another section's Settings
   [['openList', 'tasks'], ['doneList', 'tasksdone'], ['repeatList', 'repeats'], ['staffList', 'staff']].forEach(function (x) { pfFold($(x[0]), x[1]); });
   load();
 })();

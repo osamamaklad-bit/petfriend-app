@@ -39,6 +39,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   page follows `ORDER` = home, then the tab bar's own order (read from `#tabs`: pos, check, orders, receive, picklist,
   shipments, returns), then customers, tasks, dashboard; a swipe goes to the neighbour on the bar's side (mirrored in Arabic), with a
   slide-in. Home buttons: the one pressed LAST stays red (`.last`, remembered in `pf_home_last`), the others plain. App name: PFOP (owner, 2026-12-14), the same in English and Arabic (store-facing texts such as the POS receipt still say Pet Friend / بتفريند). The logo (icons `pfop-*.png`, renamed so installed apps fetch the new icon; Shipments' inline logo) reads "PFOP" in the original lettering above the unchanged symbol. Page headers show only the section name (e.g. "الطلبات"); the app name ("PFOP") is only in the home header (owner's rule).
+- One Settings window for every pass (owner, 2026-12-23): `pfSettings({title: 'Settings'})` shows the page's own pass first
+  (`{key, pass: 'appKey'}`, a name of `PASSES` in settings.js), then the passes of the other sections (`pin` POS, `appKey`
+  Orders, `pfs_pin` Shipments, `pf_tpin` Tasks), saved by settings.js. Pages already loaded hear of a change with
+  `pfOnPass(name, fn)` (the `storage` event); a hidden page never opens its camera then. Save / Cancel stay in sight.
+- Search by typed names: `pfFind(typed, [texts])` / `pfNorm` (settings.js): أ إ آ ا, ة ه, ى ي, Arabic digits and capitals match.
 - `labels.js`: barcode labels, always 50 mm wide x 25 mm tall (owner's paper), used by Purchase orders, Check and Today.
   Each label shows values only, no captions (no "SKU", "EXP", "V:", "P:"): the product / variant name on ONE line (when
   too long: its start + "... " + its end, the end being the variant part after " - ", e.g. "... 100 ml"), SKU and expiry
@@ -156,6 +161,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - Rejected and Cancelled counts per item; Rejected needs the item scanned.
   - Draft shipments are marked in transit, then received.
   - Every inventory mutation sends an `@idempotent` key.
+- Receive cards (owner, 2026-12-23): Rejected, Cancelled, "Edit bin / expiry" and "＋ Barcode" are behind a "More" button on
+  each item (`it.more`); counts above 0 stay in sight as tags ("1 rejected") when it is closed.
+- Fulfill order of the page (owner, 2026-12-23): products first, the two OPTIONAL steps after them (`#stepsEnd`); a finished
+  product goes to the end of the list (cards carry `data-idx`; find one with `rowOf(it)`, never by its place in the list) and
+  the page does not scroll to it. "Save tracking" (required steps) keeps the steps at the top (`#stepsTop`).
+- Open orders search (owner, 2026-12-23): `#findOrder` (Orders tab only) filters by customer name, city (English / Arabic
+  names of the main cities match each other, `CITIES`) or number; it is emptied when an order opens. The order box stays numeric.
 - Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive and Check**
   (Purchase orders tab and Check: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'` or `'check'`,
   owner 2026-12-04). The product expiry date (`custom.expiry_date`) can be edited in Receive and Check. The expiry date
@@ -178,6 +190,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   the same store (one Errors line, retried after an hour). Shopify web pages give a clear error, never "Unexpected token". POS search (`posSearch_`) looks numbers up in every stored form
   (`codeForms_`, like Check: with / without leading zeros, UPC-A 12 ↔ EAN-13; owner, 2026-12-14: label 0787269030978 found in
   Check, not in POS).
+- POS (owner, 2026-12-23): "Clear" asks before emptying a cart with products; +100 / +200 / +500 add to the cash received, ✕
+  empties that box.
 - Check (Orders tab): `lookupProduct` finds variants by barcode or SKU (numeric codes also with 12/13/14-digit
   zero padding, and with / without 1-2 leading zeros: the store's SKUs are 6-8 digit numbers, some stored as "0911062"),
   then SKUs that START with the text (4+ characters, `sku:<text>*`, `by: 'sku'`; owner, 2026-12-05), then by name; read-only except the bin locations and the expiry date. "＋ Barcode" on a Check card (owner,
@@ -231,6 +245,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   full-width Dashboard (`pf-go` message to the main page). The Dashboard is the same page with `?view=dashboard`
   (tab `dashboard`, no tab-bar button, Back returns home): today's tiles, errors, bulky shipments, expiry dates. Home
   makes no server calls.
+- Dashboard tiles are buttons with a small arrow (owner, 2026-12-23): `pf-go` with an optional `view` (`fulfill` / `return` for
+  Orders, `log` for Shipments), which the main page passes on as `pf-view` (before `pf-show`, and as `#log` when the page is
+  first opened, so the Shipments camera never starts and is then stopped half way, which leaves it stuck); Errors, Bulky and Expiring scroll to their section.
 - Fulfill + Bosta waybill: a scanned code that is not an item and looks like a waybill (9-10 digits, or longer and not a
   GTIN) is checked with `checkWaybill` (exists in Bosta, and its businessReference order matches). It is sent with
   `fulfill` (checked again on the server) as trackingInfo company `Bosta` (+ `BOSTA_TRACK_URL` if set) and added
@@ -300,6 +317,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   already saved). `saveReturn(pin, tn, photos, note, force, kind)` / `saveOther(…, isReturn, kind, force)`; carrier
   `Bosta return` / `Bosta rejected return` (`RET_LABEL`; still ends in "return", so older code keeps treating it as a
   return); no kind = received. Log and Search tag them "Rejected return" (red) / "Received return".
+- Photo steps (owner, 2026-12-23): `#steps` shows Label, Whole shipment (+ Contents for a rejected return) from the start, ✓ on
+  those taken (`drawSteps`); nothing is marked in Return shipments until Received / Rejected is chosen.
 - Photo log ("Log" in Shipments and Return shipments): `getShipmentLog(pin, period, kind, text)` reads the `Shipments`
   sheet: one entry per tracking number in the period (today / yesterday / 7 / 30 days; outgoing or returns), newest
   first, with first / last photo time (Cairo), carrier, notes ("Order #…"), photo count; search by number or note.
@@ -351,6 +370,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   gallery, ≤5 per save, ≤10 per request, shrunk to 1600 px) for complaints, returns and exchanges: Drive folder
   "Customer Service Photos" (`COMPLAINT_FOLDER_ID`), ids in the `Photos` column, thumbnails read through the server
   (`reqPhotos`), more added later (`reqAddPhotos`), sent to the group as an album (`tgGroupPhotos_`).
+- Customer service search and phone (owner, 2026-12-23): `#find` searches order number, name and phone in ALL sections, open and
+  closed. A phone shows a call link and, for a mobile number, WhatsApp (`wa.me`). Order requests show the Shopify order's phone
+  (`info.phone` from `reqOrder_`), in the app only, never in the group message. "Already fulfilled" is flagged only for
+  `FULFILLED` / `PARTIALLY_FULFILLED` (`reqShipped_`): `UNFULFILLED` also contains the word.
 - Customer service NOTES (owner, 2026-12-03; 4th section "Notes", kind `note` in `Requests`, topic in `Category`):
   customer service sends the Telegram group a note: address change, rush the shipment, change the delivery date (these 3
   need the order number), discount request, customer question, product photo request, other; optional order / customer /

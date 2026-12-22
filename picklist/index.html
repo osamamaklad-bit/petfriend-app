@@ -571,12 +571,13 @@
   setInterval(function () { if (shown && store.get('appKey') && !document.hidden) loadLists(true); }, 180000);
 
   async function openSettings() {
-    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'appKey', label: 'Orders pass', hint: 'The same pass opens Orders, Check, Purchase orders, Pick list and Today.', secret: true, value: store.get('appKey') }] });
+    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'appKey', pass: 'appKey' }] });
     if (!v) return;
     store.set('appKey', v.appKey);
     if (v.appKey) loadLists();
   }
   $('settingsBtn').addEventListener('click', openSettings);
+  pfOnPass('appKey', function (v) { if (v && !state.current) loadLists(true); });   // changed in another section's Settings
 
   pfFold($('lists'), 'picklists');
   pfFold($('list'));   // the products of the open pick list
