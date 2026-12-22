@@ -252,6 +252,7 @@
     $('selectBtn').hidden = !!sel || openN < 2;
     $('selBar').hidden = !sel;
     if (sel) {
+      pfUnfold(box);   // choosing lists to finish: all of them in sight
       const n = Object.keys(sel).length;
       $('selFinish').textContent = '✓ Finish selected (' + n + ')'; $('selFinish').disabled = !n || state.busy;
       $('selAll').textContent = n === openN ? 'Select none' : 'Select all';
@@ -300,6 +301,7 @@
       const d = await api({ action: 'getPickList', id: id });
       state.current = d.pickList;
       carryTicks(d.pickList);
+      pfUnfold($('list'));
       $('lists').hidden = true; $('showDoneBtn').hidden = true; $('waitBox').hidden = true; $('detail').hidden = false; $('createBtn').parentNode.hidden = true;
       say('Sorted by bin location. Tap a line when it is picked.', 'ok');
       render();
@@ -565,6 +567,9 @@
     if (v.appKey) loadLists();
   }
   $('settingsBtn').addEventListener('click', openSettings);
+
+  pfFold($('lists'), 'picklists');
+  pfFold($('list'));   // the products of the open pick list
 
   if (store.get('appKey')) loadLists();
   else { say(''); pfEmpty($('lists'), { icon: '🔑', text: 'Enter the Orders pass to see the pick lists.', button: 'Enter the pass', onClick: openSettings }); }
