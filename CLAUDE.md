@@ -182,11 +182,18 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   product goes to the end of the list (cards carry `data-idx`; find one with `rowOf(it)`, never by its place in the list) and
   the page does not scroll to it. "Save tracking" (required steps) keeps the steps at the top (`#stepsTop`).
 - Open orders search (owner, 2026-12-23): `#findOrder` (Orders tab only) filters by customer name, city (English / Arabic
-  names of the main cities match each other, `CITIES`) or number; it is emptied when an order opens. The order box stays numeric.
-- Noon marketplace orders (2026-12-23): they are typed into Shopify by hand for the customer "Noon FBP" (Partner SKU on Noon
-  = our SKU). The open orders list has a "Noon (n)" filter (shown only when there are any) and a yellow "Noon" tag
-  (`isNoon`, by customer name); they are checked by barcode in Fulfill like any order, and are never flagged as possible
-  duplicates (`custKeys_`: one marketplace name, many real customers).
+  names of the main cities match each other, `CITIES`), number or marketplace number; it is emptied when an order opens. The order box stays numeric.
+- Marketplace orders (owner, 2026-12-23): typed into Shopify by hand for the customers "Noon FBP" and "Amazon FBM" (Partner SKU on
+  Noon = our SKU). The open orders list has "Noon (n)" / "Amazon (n)" filters (shown only when there are any) and tags
+  (`marketKind`); they are checked by barcode in Fulfill like any order, and are never flagged as possible duplicates
+  (`custKeys_`, `marketName_`: one name, many real customers).
+  - Their marketplace number is linked to the Shopify order, so the items follow from it: `setMarketNumber` (sheet
+    `MarketOrders`, no Shopify permission) from "＋ Noon / Amazon number" on the open order, or by scanning the number while
+    the order is open; a number written in the Shopify order's note or PO number counts too (`marketNotes_`). Typing or
+    scanning it (order box, search box + Enter, camera) opens the order (`orderFor`, `findMarketOrder`: the sheet first,
+    then the 250 newest orders' notes). Digits alone (8+) match too. An order can hold several numbers; a number is on one
+    order only (moving it asks). Forms: Noon `NEGIA0030805541`, Amazon `405-1234567-1234567` (17 digits without dashes
+    only when typed: scanned, they can be a waybill). The Noon AWB is not scanned (owner declined it).
 - Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive and Check**
   (Purchase orders tab and Check: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'` or `'check'`,
   owner 2026-12-04). The product expiry date (`custom.expiry_date`) can be edited in Receive and Check. The expiry date

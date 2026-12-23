@@ -213,6 +213,12 @@
   .pill.p { background: var(--warn-bg); color: var(--warn); }
   .pill.o { background: var(--soft); color: var(--muted); }
   .pill.noon { background: #feee00; color: #1f1f1f; }
+  .pill.amazon { background: #ffd699; color: #1f1f1f; }
+  #marketLine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+  #marketLine .num { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0 0 0 10px; padding-inline: 10px 0; min-height: 40px; font-weight: 700; }
+  #marketLine .num bdi { overflow-wrap: anywhere; }
+  #marketLine .num .x { border: 0; background: transparent; color: var(--muted); min-width: 40px; min-height: 40px; padding: 0; font-size: 16px; }
+  #marketLine .num.note { padding-inline-end: 10px; }
   .ord .q { text-align: end; font-size: 13px; color: var(--muted); white-space: nowrap; }
   .ord .q b { display: block; font-size: 20px; color: var(--ink); }
 
@@ -324,12 +330,13 @@
 
   <div id="openOrders">
     <div class="ordertitle"><strong id="listTitle">Open orders</strong><span id="ordersCount"></span><span id="syncNote" class="sync" hidden></span></div>
-    <input id="findOrder" type="search" placeholder="Search by customer name or city" autocomplete="off" enterkeyhint="search" hidden>
+    <input id="findOrder" type="search" placeholder="Name, city, or Noon / Amazon number" autocomplete="off" enterkeyhint="search" hidden>
     <div class="chips" id="chips">
       <button data-f="all" class="on">All</button>
       <button data-f="UNFULFILLED">Unfulfilled</button>
       <button data-f="PARTIALLY_FULFILLED">Partial</button>
       <button data-f="noon" id="noonChip" hidden></button>
+      <button data-f="amazon" id="amazonChip" hidden></button>
       <button id="refreshBtn" aria-label="Refresh">&#8635; Refresh</button>
     </div>
     <div id="orderList"></div>
@@ -341,6 +348,7 @@
     <strong id="orderName"></strong><span id="orderSummary"></span>
   </div>
   <div id="dupNote" role="alert" hidden></div>
+  <div id="marketLine" hidden></div>
   <button class="ghost" id="orderSync" type="button" hidden>↻ Update from Shopify</button>
   <button class="ghost" id="labelsBtn" hidden>Print labels</button>
   <div id="trackLine" class="steps" hidden></div>
@@ -464,11 +472,12 @@
 
   async function loadOrder(raw) {
     if (state.busy) return;
-    const q = isRcv() ? String(raw).trim() : orderNumberFrom(raw); // PO names look like PO-1003
+    let q = String(raw).trim();   // PO names look like PO-1003
     if (!q) return;
     state.busy = true;
-    say((isRcv() ? 'Loading purchase order ' : 'Loading order ') + q + '...');
+    say((isRcv() ? 'Loading purchase order ' : 'Loading order ') + (isRcv() ? q : marketNo(q, true) || orderNumberFrom(q)) + '...');
     try {
+      if (!isRcv()) q = await orderFor(q);
       // Fulfill also opens an order that is already fulfilled, to add its Bosta tracking number
       const data = await api({ action: isRcv() ? 'getPO' : isRet() ? 'getReturnable' : 'getOrder', query: q, allowDone: !isRcv() && !isRet() });
       if (isRet() && !data.items.length) {
@@ -494,6 +503,7 @@
         : 'Order ' + data.order.name + ' loaded. Scan the items.', 'ok');
       feedback('ok');
     } catch (e) {
+      if (!isRcv() && marketNo(raw, true)) { $('orderInput').value = ''; $('findOrder').value = ''; renderOrders(); }   // not linked yet: the whole list again, to open its order
       say(e.message, 'bad'); feedback('bad');
     } finally { state.busy = false; }
   }
@@ -556,27 +566,50 @@
     return c ? CITIES.filter((x) => c.indexOf(x[0]) !== -1 || c.indexOf(x[1]) !== -1).map((x) => x.join(' ')).join(' ') : '';
   }
 
-  // Noon marketplace orders are typed into Shopify by hand for the customer "Noon FBP" (owner, 2026-12-23): they get
-  // their own filter and tag, and are checked by barcode in Fulfill like any other order
-  function isNoon(o) { return /(^|\s)(noon|نون)(\s|$)/i.test(o.customer || ''); }
+  // Marketplace orders are typed into Shopify by hand for the customers "Noon FBP" and "Amazon FBM" (owner, 2026-12-23):
+  // they get their own filters and tags, and are checked by barcode in Fulfill like any other order. Their marketplace
+  // number (o.market: [{number, kind, saved}]) opens the Shopify order it is linked to.
+  const MARKETS = { noon: 'Noon', amazon: 'Amazon' };
+  function marketKind(o) {
+    if (o.market && o.market.length) return o.market[0].kind;
+    const c = o.customer || '';
+    return /(^|\s)(noon|نون)(\s|$)/i.test(c) ? 'noon' : /(^|\s)(amazon|[أا]مازون)(\s|$)/i.test(c) ? 'amazon' : '';
+  }
+  /** "negia0030805541" / "405-1234567-1234567" as the marketplace writes it, '' when it is not such a number. Amazon's
+   *  17 digits without dashes only with loose (typed as an order number): scanned, they could be a waybill. */
+  function marketNo(text, loose) {
+    const t = String(text || '').toUpperCase().replace(/\s/g, '');
+    if (loose && /^\d{17}$/.test(t)) return t.slice(0, 3) + '-' + t.slice(3, 10) + '-' + t.slice(10);
+    return /^(N[A-Z]{3,5}\d{8,14}|\d{3}-\d{7}-\d{7})$/.test(t) ? t : '';
+  }
+  const bareNo = (v) => String(v || '').replace(/\D/g, '').replace(/^0+/, '');
+  /** The Shopify order number of what was typed / scanned to open an order; a marketplace number is looked up first. */
+  async function orderFor(raw) {
+    const text = String(raw).trim(), no = marketNo(text, true), bare = bareNo(text);
+    if (!no && !(/^[\d\s-]+$/.test(text) && bare.length >= 8)) return orderNumberFrom(text);
+    const here = state.orders.filter((o) => (o.market || []).some((m) => (no ? m.number === no : bareNo(m.number) === bare)));
+    return orderNumberFrom(here.length === 1 ? here[0].name : (await api({ action: 'findMarketOrder', number: no || text })).order);
+  }
 
   function renderOrders() {
     const box = $('orderList');
     const term = $('orderInput').value.replace(/[^0-9a-z]/gi, '').toLowerCase();
     const who = isRcv() ? '' : pfNorm($('findOrder').value);
     $('findOrder').hidden = isRcv() || !ready();
-    const nNoon = isRcv() ? 0 : state.orders.filter(isNoon).length, chip = $('noonChip');
-    chip.hidden = !nNoon; chip.textContent = 'Noon (' + nNoon + ')';
-    if (!nNoon && state.filter === 'noon' && !isRcv() && !state.listLoading) {   // the last Noon order is done: back to all
-      state.filter = 'all';
-      document.querySelectorAll('#chips button[data-f]').forEach((x) => { x.classList.toggle('on', x.dataset.f === 'all'); });
-    }
+    Object.keys(MARKETS).forEach(function (k) {
+      const n = isRcv() ? 0 : state.orders.filter((o) => marketKind(o) === k).length, chip = $(k + 'Chip');
+      chip.hidden = !n; chip.textContent = MARKETS[k] + ' (' + n + ')';
+      if (!n && state.filter === k && !isRcv() && !state.listLoading) {   // the last order of that marketplace is done: back to all
+        state.filter = 'all';
+        document.querySelectorAll('#chips button[data-f]').forEach((x) => { x.classList.toggle('on', x.dataset.f === 'all'); });
+      }
+    });
     const nHidden = isRcv() ? state.orders.filter((o) => o.hidden).length : 0;
     const rows = state.orders.filter(function (o) {
       if (isRcv() && o.hidden && !state.showHidden) return false;     // removed from the app (still in Shopify)
-      if (!isRcv() && state.filter !== 'all' && (state.filter === 'noon' ? !isNoon(o) : o.status !== state.filter)) return false;
-      if (who && !pfFind(who, [o.name, o.customer, o.city, cityAlias(o.city)])) return false;
-      return !term || o.name.replace(/[^0-9a-z]/gi, '').toLowerCase().indexOf(term) !== -1;
+      if (!isRcv() && state.filter !== 'all' && (MARKETS[state.filter] ? marketKind(o) !== state.filter : o.status !== state.filter)) return false;
+      if (who && !pfFind(who, [o.name, o.customer, o.city, cityAlias(o.city)].concat((o.market || []).map((m) => m.number)))) return false;
+      return !term || [o.name].concat((o.market || []).map((m) => m.number)).some((x) => x.replace(/[^0-9a-z]/gi, '').toLowerCase().indexOf(term) !== -1);
     });
     $('listTitle').textContent = isRcv() ? 'Purchase orders' : 'Open orders';
     $('ordersCount').textContent = rows.length + (isRcv() ? (rows.length === 1 ? ' purchase order' : ' purchase orders') : (rows.length === 1 ? ' order' : ' orders'));
@@ -596,9 +629,15 @@
       b.querySelector('.a').textContent = o.name;
       b.querySelector('.b').textContent = [o.customer, o.city, o.createdAt && fmtDate(o.createdAt)].filter(Boolean).join(' · ');
       b.querySelector('.q b').textContent = o.qty;
-      if (!isRcv() && isNoon(o)) {
-        const n = document.createElement('span'); n.className = 'pill noon'; n.textContent = 'Noon';
+      const mk = isRcv() ? '' : marketKind(o);
+      if (mk) {
+        const n = document.createElement('span'); n.className = 'pill ' + mk; n.textContent = MARKETS[mk];
         b.querySelector('.pill').after(' ', n);
+        if (o.market && o.market.length) {
+          const t = document.createElement('div'); t.className = 'b'; t.dir = 'auto'; t.setAttribute('data-no-i18n', '');
+          t.textContent = '\u2066' + o.market.map((m) => m.number).join(' · ') + '\u2069';
+          b.querySelector('.b').after(t);
+        }
       }
       if (!isRcv() && o.dup && o.dup.length) {        // same customer, same day: may be a duplicate (owner, 2026-12-16)
         const d = document.createElement('div'); d.className = 'dup'; d.textContent = dupText(o.dup);
@@ -671,6 +710,9 @@
   document.addEventListener('pf-lang', renderOrders); // dates follow the language
   $('orderInput').addEventListener('input', renderOrders);
   $('findOrder').addEventListener('input', renderOrders);
+  $('findOrder').addEventListener('keydown', function (e) {   // a whole Noon / Amazon number opens its order, also one not in the list
+    if (e.key === 'Enter' && marketNo(e.target.value, true)) { e.preventDefault(); loadOrder(e.target.value); }
+  });
 
   // ---------- scanning ----------
   // Code matching (barcode or SKU): exact match first (ignoring spaces, dashes, case and leading zeros);
@@ -733,6 +775,7 @@
     // The code on the label can be the product's barcode or its SKU (many labels carry the SKU)
     // A variant can have several barcodes (Shopify 2026): any of them counts
     const matches = state.items.filter((i) => codesOf(i).some((b) => sameCode(code, b)) || (i.sku && sameCode(code, i.sku)));
+    if (!matches.length && !isRcv() && !isRet() && marketNo(code)) { linkMarket(marketNo(code)); return; }   // its Noon / Amazon number
     if (!matches.length && !isRcv() && !isRet() && !state.tracking) {   // Returns: no shipment step (owner, 2026-12-05)
       if (looksLikeWaybill(code)) { checkWaybill(code); return; }
       // not a product of this order and not a Bosta-like number: maybe another carrier's label (offer it)
@@ -791,6 +834,63 @@
   function codesOf(i) {
     return (i.barcodes && i.barcodes.length ? i.barcodes : [i.barcode]).concat([i.barcode])
       .filter((b, k, a) => b && a.indexOf(b) === k);
+  }
+  // ---------- Noon / Amazon number of the open order (owner, 2026-12-23) ----------
+  function renderMarket() {
+    const box = $('marketLine'), o = state.order;
+    box.hidden = !(o && !isRcv() && !isRet() && !isChk() && (o.isMarket || (o.market && o.market.length)));
+    box.innerHTML = '';
+    if (box.hidden) return;
+    (o.market || []).forEach(function (m) {
+      const s = document.createElement('span'); s.className = 'num' + (m.saved ? '' : ' note');
+      const l = document.createElement('span'); l.textContent = MARKETS[m.kind] || ''; s.appendChild(l);
+      const n = document.createElement('bdi'); n.dir = 'ltr'; n.setAttribute('data-no-i18n', ''); n.textContent = m.number; s.appendChild(n);
+      if (m.saved) {     // one written in the Shopify note is taken off in Shopify
+        const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '✕'; x.setAttribute('aria-label', 'Remove this number');
+        x.addEventListener('click', async function () {
+          if (state.busy || !(await pfConfirm(T('Remove this number from the order?') + '\n' + m.number, { ok: 'Remove', cancel: 'Cancel' }))) return;
+          saveMarket({ number: m.number, remove: true });
+        });
+        s.appendChild(x);
+      }
+      box.appendChild(s);
+    });
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost'; b.id = 'marketAdd';
+    b.textContent = o.market && o.market.length ? '＋ Another number' : '＋ Noon / Amazon number';
+    b.addEventListener('click', async function () {
+      if (state.busy) return;
+      const v = await pfSettings({ title: T('Noon / Amazon number'), fields: [{ key: 'number', label: 'Order number on Noon or Amazon', hint: 'Like NEGIA0030805541 or 405-1234567-1234567. You can scan it here.' }] });
+      if (!v || !v.number.trim()) return;
+      const no = marketNo(v.number, true);
+      if (!no) { say(T('Not a Noon or Amazon order number:') + ' ' + v.number.trim(), 'bad'); feedback('bad'); return; }
+      saveMarket({ number: no });
+    });
+    box.appendChild(b);
+  }
+  async function linkMarket(no) {     // scanned / typed while an order is open
+    const o = state.order;
+    if (state.busy) return;
+    if ((o.market || []).some((m) => m.number === no)) { say(T('This is the number of this order:') + ' ' + no, 'ok'); feedback('ok'); return; }
+    feedback('warn');
+    const ok = await pfConfirm(T('This number is not linked to the open order. Link it to this order?') + '\n' + no + '\n' + o.name, { ok: 'Link', cancel: 'Cancel' });
+    state.lastCode = no; state.lastAt = Date.now();
+    if (ok && state.order === o) saveMarket({ number: no });
+  }
+  async function saveMarket(what) {
+    const o = state.order;
+    if (state.busy || !o) return;
+    state.busy = true; say('Saving...');
+    try {
+      let r = await api(Object.assign({ action: 'setMarketNumber', orderName: o.name }, what));
+      if (r.other) {
+        if (!(await pfConfirm(T('This number is already on another Shopify order. Move it to this order?') + '\n' + what.number + '\n' + r.other + ' → ' + o.name, { ok: 'Move', cancel: 'Cancel' }))) { say('Number not saved', 'warn'); return; }
+        r = await api(Object.assign({ action: 'setMarketNumber', orderName: o.name, move: true }, what));
+      }
+      if (state.order === o) { o.market = r.market; o.isMarket = true; renderMarket(); }
+      state.orders.forEach((x) => { if (x.name === o.name) x.market = r.market; else if (x.market) x.market = x.market.filter((m) => m.number !== what.number); });
+      say(T(what.remove ? 'Number removed:' : 'Number linked to this order:') + ' ' + what.number, 'ok'); feedback('ok');
+    } catch (e) { say(e.message, 'bad'); feedback('bad'); }
+    finally { state.busy = false; }
   }
   // ---------- Bosta waybill (Fulfill): its tracking number is saved on the fulfillment ----------
   // 9-10 digits, or a longer number that is not a product barcode (GTINs have a check digit)
@@ -865,7 +965,7 @@
   function render() {
     if (state.bcArm && !(isChk() ? state.check : state.order)) disarmBarcode();   // its product / order is gone
     const list = $('list');
-    $('dupNote').hidden = true;
+    $('dupNote').hidden = true; renderMarket();
     if (isChk()) { renderCheck(); return; }
     $('orderTitle').hidden = !state.order;
     const dup = state.order && !isRcv() && !isRet() && state.order.dup;
@@ -1600,6 +1700,7 @@
       say('Order ' + name + ' was fulfilled meanwhile (in Shopify or on another phone).', 'warn'); feedback('warn'); loadList();
       return false;
     }
+    if (data.order) { state.order.market = data.order.market; state.order.isMarket = data.order.isMarket; }
     state.order.dup = data.order && data.order.dup;   // another order of the customer may have come (or been cancelled)
     const key = (i) => i.variantId || i.foliId, was = {}, now = {}, title = {};
     state.items.forEach((i) => { was[key(i)] = (was[key(i)] || 0) + i.need; title[key(i)] = i.title; });

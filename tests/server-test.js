@@ -19,6 +19,8 @@ function sheet(name) { return sheets[name] || (sheets[name] = { rows: [], name,
   getParent: () => ({ getName: () => 'Test sheet' }) }); }
 function shopifyAnswer(url, body, headers) {
   const q = body.query;
+  if (/MarketNotes/.test(q)) { ctx.__noteQ = (ctx.__noteQ || []).concat([body.variables]); if (ctx.__noteFail) return { errors: [{ message: 'boom' }] };
+    const v = body.variables, all = ctx.__noteOrders || []; return { data: { orders: { nodes: all.filter(o => !/name:/.test(v.q || '') || v.q.includes(o.name.slice(1))).slice(0, v.n) } } }; }
   if (/OrdersSameDay/.test(q)) { ctx.__dayQ = body.variables.q; return ctx.__dayFail ? { errors: [{ message: 'boom' }] } : { data: { orders: { nodes: ctx.__dayOrders || [] } } }; }
   if (/\blast:\s*\d+/.test(q || '') && !/\bbefore:/.test(q || '')) return { errors: [{ message: 'using last without before is not supported' }] };
   if (/oauth\/access_token/.test(url)) return { access_token: url.includes('pf.myshopify.com/admin/oauth') && !url.includes('/admin/api') ? (url.startsWith('https://pf.myshopify') ? 'tok' : 'tok') : 'x' };
@@ -1781,6 +1783,38 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   boss({ action: 'permsSave', id: hany, perms: ['fulfill'] }); boss({ action: 'staffDelete', id: hany });
   check('Perms: a removed employee\'s pass opens nothing', 0, O('listOrders', 'hany1').error === 'Wrong app key');
   delete ctx.__cache.badlogin_own; delete ctx.__cache.badlogin_Orders; delete ctx.__cache.badlogin_Tasks; props.MANAGER_PIN = wasMgr;
+}
+
+// ---- Noon / Amazon numbers linked to Shopify orders
+{
+  const N = 'NEGIA0030805541', A = '405-1234567-7654321', M = (action, x) => post(Object.assign({ action, key: 'kkk' }, x));
+  const no = (name, note, more) => Object.assign({ name, cancelledAt: null, note, poNumber: null }, more);
+  ctx.__noteOrders = [no('#1007', null), no('#1002', 'Noon: negia0030805999, leave at door'), no('#900', null, { poNumber: A }), no('#901', 'NEGIA0030111111', { cancelledAt: '2026-12-01' })];
+  let r = M('findMarketOrder', { number: N });
+  check('Market: an unknown number says so, not logged', r, r.ok === false && /No Shopify order is linked/.test(r.error));
+  r = M('setMarketNumber', { orderName: '#1007', number: ' negia 0030805541 ' });
+  check('Market: a number is linked to the order', r, r.ok && r.order === '#1007' && r.market.length === 1 && r.market[0].number === N && r.market[0].kind === 'noon' && r.market[0].saved);
+  M('setMarketNumber', { orderName: '#1007', number: N });
+  check('Market: the same link twice = one row', sheets.MarketOrders.rows.length, sheets.MarketOrders.getLastRow() === 2);
+  check('Market: found by the number, small letters, or its digits alone', 0, [N, N.toLowerCase(), '0030805541', '30805541'].every(x => M('findMarketOrder', { number: x }).order === '#1007'));
+  check('Market: a short or partial number never matches', 0, !M('findMarketOrder', { number: '5541' }).ok && !M('findMarketOrder', { number: '3080554' }).ok && !M('findMarketOrder', { number: 'NEGIA003080554' }).ok);
+  check('Market: found from the Shopify note and PO number; a cancelled order does not count', 0, M('findMarketOrder', { number: 'NEGIA0030805999' }).order === '#1002' && M('findMarketOrder', { number: A }).order === '#900' && M('findMarketOrder', { number: A.replace(/-/g, '') }).order === '#900' && !M('findMarketOrder', { number: 'NEGIA0030111111' }).ok);
+  r = M('setMarketNumber', { orderName: '#1002', number: N });
+  check('Market: a number of another order is not taken without asking', r, r.ok && r.other === '#1007' && M('findMarketOrder', { number: N }).order === '#1007');
+  r = M('setMarketNumber', { orderName: '#1002', number: N, move: true });
+  check('Market: moved after asking; an order can hold several numbers', r, r.ok && r.market.length === 2 && M('findMarketOrder', { number: N }).order === '#1002' && sheets.MarketOrders.getLastRow() === 2);
+  r = M('listOrders');
+  check('Market: the open orders carry their numbers', r.orders[0], r.ok && r.orders[0].name === '#1002' && r.orders[0].market.map(m => m.number).join() === N + ',NEGIA0030805999' && r.orders[0].market[1].saved === false);
+  M('setMarketNumber', { orderName: '#1007', number: A, move: true });
+  r = M('getOrder', { query: '1007' });
+  check('Market: Fulfill shows the number, and a number moved in the app wins over the note', r.order, r.order.isMarket && r.order.market[0].number === A && M('findMarketOrder', { number: A }).order === '#1007');
+  r = M('setMarketNumber', { orderName: '#1007', number: A, remove: true });
+  check('Market: removed', r, r.ok && !r.market.length);
+  check('Market: refused: not such a number, an unknown order', 0, ['12345', '=1+1', '6221234567890', N + ' ' + A].every(x => /Not a Noon or Amazon/.test(M('setMarketNumber', { orderName: '#1007', number: x }).error)) && /not found/.test(M('setMarketNumber', { orderName: '#5555', number: N }).error));
+  ctx.__noteFail = true;
+  const l = M('listOrders'), g = M('getOrder', { query: '1007' });
+  check('Market: Shopify notes failing never stops the list or Fulfill; links still work', 0, l.ok && l.orders.length && g.ok && g.items.length && M('findMarketOrder', { number: N }).order === '#1002');
+  ctx.__noteFail = false; delete ctx.__noteOrders;
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));

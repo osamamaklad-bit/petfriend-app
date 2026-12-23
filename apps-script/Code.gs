@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-23.3';
+const SERVER_VERSION = '2026-12-23.4';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -337,13 +337,16 @@ const ORDER_ACTIONS = {
   lookupProduct: function (r) { return lookupProduct_(r); },
   saveLabels: function (r) { return saveLabels_(r); },
   bulkyList: function (r) { return Object.assign(bulkyRecent_(r.days), { job: bulkyJobState_() }); },
-  bulkyCheck: function (r) { return bulkyBackfill_(r.days); }
+  bulkyCheck: function (r) { return bulkyBackfill_(r.days); },
+  findMarketOrder: function (r) { return findMarketOrder_(r); },
+  setMarketNumber: function (r) { return setMarketNumber_(r); }
 };
 
 /* The permission each Orders action needs (any one of a list). An action missing here is refused to employees who log in
  * with their own pass, so a new action is never open by accident: add it here too (a test checks it). */
 const ORDER_PERMS = {
   listOrders: 'fulfill', getOrder: 'fulfill', addOrderTracking: 'fulfill', fulfill: 'fulfill', checkWaybill: 'fulfill',
+  findMarketOrder: ['fulfill', 'returns'], setMarketNumber: 'fulfill',
   getReturnable: 'returns', processReturn: 'returns',
   listPOs: 'receive', setPOHidden: 'receive', getPO: 'receive', receivePO: 'receive',
   addPOBarcode: 'edit', addBarcode: 'edit', setItemMeta: 'edit',
@@ -395,8 +398,117 @@ function listOrders_() {
     const dup = dupOrders_(orders.map(function (o) { return o.createdAt; }));
     orders.forEach(function (o) { if (dup[o.name]) o.dup = dup[o.name]; });
   } catch (err) { /* never stops the list */ }
+  const market = orders.length ? marketOf_(orders.map(function (o) { return o.name; }), 'status:open AND (fulfillment_status:unshipped OR fulfillment_status:partial)') : {};
+  orders.forEach(function (o) { if (market[o.name]) o.market = market[o.name]; });
   return { ok: true, orders: orders };
 }
+
+/* =====================================================================================
+ * Noon / Amazon order numbers (owner, 2026-12-23): a marketplace order is typed into Shopify by hand, so its own number
+ * (Noon "NEGIA0030805541", Amazon "405-1234567-1234567") is linked to the Shopify order here, and typing or scanning it
+ * opens that order. Links made in the app are kept in the sheet MarketOrders (no Shopify permission needed); a number
+ * written in the Shopify order's note or PO number counts too. One order can hold several numbers, a number belongs to
+ * one order only.
+ * ===================================================================================== */
+const MARKET_SHEET = 'MarketOrders';
+const MARKET_RECENT = 250;   // newest Shopify orders whose note / PO number is read when a number is not in the sheet
+/** Every marketplace number in a text: [{number, kind}]. Amazon needs its dashes here (17 plain digits can be a waybill). */
+function marketNumbers_(text) {
+  const t = String(text || '').toUpperCase(), out = [];
+  const add = function (number, kind) { if (!out.some(function (x) { return x.number === number; })) out.push({ number: number, kind: kind }); };
+  (t.match(/(^|[^A-Z0-9])N[A-Z]{3,5}\d{8,14}(?![A-Z0-9])/g) || []).forEach(function (m) { add(m.replace(/^[^A-Z0-9]/, ''), 'noon'); });
+  (t.match(/(^|[^0-9-])\d{3}-\d{7}-\d{7}(?![0-9-])/g) || []).forEach(function (m) { add(m.replace(/^[^0-9]/, ''), 'amazon'); });
+  return out;
+}
+/** One number as a person types it (spaces, small letters, Amazon without dashes), or null. */
+function marketNumber_(raw) {
+  let t = String(raw || '').toUpperCase().replace(/\s/g, '');
+  if (/^\d{17}$/.test(t)) t = t.slice(0, 3) + '-' + t.slice(3, 10) + '-' + t.slice(10);
+  const m = marketNumbers_(t);
+  return m.length === 1 && m[0].number === t ? m[0] : null;
+}
+function marketBare_(v) { return String(v || '').replace(/\D/g, '').replace(/^0+/, ''); }
+function marketSheet_() {
+  const ss = SpreadsheetApp.getActive() || SpreadsheetApp.openById(P.getProperty('SHEET_ID') || P.getProperty('SPREADSHEET_ID'));
+  let s = ss.getSheetByName(MARKET_SHEET);
+  if (!s) { s = ss.insertSheet(MARKET_SHEET); s.appendRow(['Number', 'Order', 'Kind', 'At']); s.setFrozenRows(1); }
+  return s;
+}
+function marketRows_() {
+  const s = marketSheet_(), n = s.getLastRow();
+  return n < 2 ? [] : s.getRange(2, 1, n - 1, 3).getValues().map(function (r, i) {
+    return { row: i + 2, number: String(r[0]), order: String(r[1]), kind: String(r[2]) };
+  });
+}
+/** Orders with the numbers written in their note / PO number: [{name, cancelled, numbers}]. */
+function marketNotes_(q, first) {
+  return shopify_('query MarketNotes($q: String, $n: Int!) { orders(first: $n, sortKey: CREATED_AT, reverse: true, query: $q) { nodes { name cancelledAt note poNumber } } }',
+    { q: q, n: first }).orders.nodes.map(function (o) {
+    return { name: o.name, cancelled: !!o.cancelledAt, numbers: marketNumbers_((o.note || '') + '\n' + (o.poNumber || '')) };
+  });
+}
+/** The numbers of some orders: { '#1234': [{number, kind, saved}] }; saved = linked in the app (can be removed there).
+ *  Never throws: the order list and Fulfill work without it. A number linked in the app to another order counts only there. */
+function marketOf_(names, q) {
+  const out = {}; let rows = [], notes = [];
+  try { rows = marketRows_(); } catch (e) { /* no sheet */ }
+  try { notes = marketNotes_(q, names.length > 1 ? 100 : 5); } catch (e) { /* no notes */ }
+  names.forEach(function (name) {
+    const list = rows.filter(function (r) { return r.order === name; }).map(function (r) { return { number: r.number, kind: r.kind, saved: true }; });
+    notes.filter(function (o) { return o.name === name; }).forEach(function (o) {
+      o.numbers.forEach(function (x) { if (!rows.some(function (r) { return r.number === x.number; })) list.push({ number: x.number, kind: x.kind, saved: false }); });
+    });
+    if (list.length) out[name] = list;
+  });
+  return out;
+}
+/** The Shopify order of a marketplace number, '' when none. Digits alone (8+, the phone's number keyboard) match too. */
+function marketFind_(raw) {
+  const one = marketNumber_(raw), bare = marketBare_(raw);
+  if (!one && !(/^[\d\s-]+$/.test(String(raw)) && bare.length >= 8)) return '';
+  const pick = function (list) {       // [{number, order}] -> the one order, the exact number first
+    const exact = one ? list.filter(function (x) { return x.number === one.number; }) : list.filter(function (x) { return marketBare_(x.number) === bare; });
+    const names = exact.map(function (x) { return x.order; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
+    if (names.length > 1) throw uerr_('This number is on more than one Shopify order: ' + names.join(', '));
+    return names[0] || '';
+  };
+  const linked = pick(marketRows_());
+  if (linked) return linked;
+  const list = [];
+  marketNotes_(null, MARKET_RECENT).forEach(function (o) { if (!o.cancelled) o.numbers.forEach(function (x) { list.push({ number: x.number, order: o.name }); }); });
+  return pick(list);
+}
+function findMarketOrder_(r) {
+  const name = marketFind_(r && r.number);
+  if (!name) throw uerr_('No Shopify order is linked to this number yet: ' + String((r && r.number) || '').slice(0, 40));
+  return { ok: true, order: name };
+}
+/** Links a number to a Shopify order (remove: takes it off). Already on another order: refused with `other`, unless move. */
+function setMarketNumber_(r) {
+  const one = marketNumber_(r && r.number), num = String((r && r.orderName) || '').replace(/[^0-9a-z-]/gi, '');
+  if (!one) throw uerr_('Not a Noon or Amazon order number: ' + String((r && r.number) || '').slice(0, 40));
+  if (!num) throw new Error('Missing order number');
+  const found = marketNotes_('name:#' + num + ' OR name:' + num, 5).filter(function (o) { return o.name.replace(/^#/, '') === num; })[0];
+  if (!found) throw uerr_('Order ' + num + ' not found');
+  const name = found.name;
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (!r.remove && !r.move) {
+      const other = marketFind_(one.number);
+      if (other && other !== name) return { ok: true, other: other, number: one.number };
+    }
+    const mine = marketRows_().filter(function (x) { return x.number === one.number; });
+    if (r.remove ? mine.some(function (x) { return x.order === name; }) : !mine.some(function (x) { return x.order === name; }) || mine.length > 1) {
+      const s = marketSheet_();
+      mine.reverse().forEach(function (x) { deleteDataRows_(s, x.row, 1); });
+      if (!r.remove) s.appendRow([sheetText_(one.number), sheetText_(name), one.kind, new Date()]);
+      logActivity_('Orders', r.remove ? 'unlink number' : 'link number', name, 0, { number: one.number });
+    }
+  } finally { lock.releaseLock(); }
+  return { ok: true, order: name, market: marketOf_([name], 'name:#' + num + ' OR name:' + num)[name] || [] };
+}
+/** "Noon FBP" / "Amazon FBM": one customer name in Shopify for many real customers. */
+function marketName_(name) { return /(^|\s)(noon|amazon|نون|[أا]مازون)(\s|$)/i.test(String(name || '')); }
 
 /* Possible duplicate orders (owner, 2026-12-16): the same customer ordering again on the same day (Cairo time). Every
  * order of that customer on that day is flagged, the first one too. Same customer = same Shopify customer, or the
@@ -405,7 +517,7 @@ function listOrders_() {
 function cairoDay_(t) { return Utilities.formatDate(new Date(t), 'Africa/Cairo', 'yyyy-MM-dd'); }
 function custKeys_(o) {
   const keys = [];
-  if (/(^|\s)(noon|نون)(\s|$)/i.test(String((o.shippingAddress && o.shippingAddress.name) || ''))) return keys;   // "Noon FBP" is a marketplace, not one customer
+  if (marketName_(o.shippingAddress && o.shippingAddress.name)) return keys;   // "Noon FBP" / "Amazon FBM": a marketplace, not one customer
   if (o.customer && o.customer.id) keys.push('c:' + o.customer.id);
   [o.phone, o.shippingAddress && o.shippingAddress.phone, o.customer && o.customer.phone].forEach(function (p) {
     const d = String(p || '').replace(/\D/g, '');
@@ -461,7 +573,7 @@ function getOrder_(raw, allowDone) {
     `query($q: String!) {
       orders(first: 1, query: $q) {
         edges { node {
-          id name createdAt cancelledAt displayFulfillmentStatus
+          id name createdAt cancelledAt displayFulfillmentStatus shippingAddress { name }
           fulfillmentOrders(first: 10) { edges { node {
             id status
             assignedLocation { name }
@@ -485,6 +597,7 @@ function getOrder_(raw, allowDone) {
   const order = edge.node;
   if (order.cancelledAt) return { ok: false, error: 'Order ' + order.name + ' is cancelled' };
 
+  const market = marketOf_([order.name], 'name:' + q)[order.name] || [], isMarket = market.length > 0 || marketName_(order.shippingAddress && order.shippingAddress.name);
   const items = [];
   order.fulfillmentOrders.edges.forEach(function (fe) {
     const fo = fe.node;
@@ -519,13 +632,13 @@ function getOrder_(raw, allowDone) {
     // Fulfill can still add a Bosta tracking number to an order that is already fulfilled
     if (allowDone && /FULFILLED/.test(String(order.displayFulfillmentStatus))) {
       const t = orderFulfillments_(order.name);
-      return { ok: true, order: { id: order.id, name: order.name }, items: [], done: true, status: order.displayFulfillmentStatus,
+      return { ok: true, order: { id: order.id, name: order.name, market: market, isMarket: isMarket }, items: [], done: true, status: order.displayFulfillmentStatus,
         tracking: t.target ? t.target.numbers : [] };
     }
     return { ok: false, error: 'Order ' + order.name + ' has nothing left to fulfill (' + order.displayFulfillmentStatus + ')' };
   }
   addBarcodes_(items);
-  const out = { id: order.id, name: order.name };
+  const out = { id: order.id, name: order.name, market: market, isMarket: isMarket };
   try { const dup = dupOrders_([order.createdAt])[order.name]; if (dup) out.dup = dup; } catch (err) { /* never stops Fulfill */ }
   return { ok: true, order: out, items: items };
 }
