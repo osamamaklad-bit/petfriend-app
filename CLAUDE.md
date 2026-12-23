@@ -45,7 +45,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   `pfOnPass(name, fn)` (the `storage` event); a hidden page never opens its camera then. Save / Cancel stay in sight.
 - Employee permissions (owner, 2026-12-23; `access.js`, loaded by the main page and every page before `settings.js`):
   Settings → "Employee permissions" (manager only). Once the manager has chosen an employee's permissions (`Perms` column of
-  `TaskStaff`, names in `PERMS`: fulfill, returns, picklist, check, receive, edit, pos, shipments, retships, customers,
+  `TaskStaff`, names in `PERMS`: fulfill, market, returns, picklist, check, receive, edit, pos, shipments, retships, customers,
   dashboard), the employee's OWN pass (`pf_tpin`) also opens those sections and nothing else; own tasks are always open.
   Empty `Perms` = not chosen yet: as before (shared section passes; Tasks + Customer service with the own pass).
   - The SERVER checks every action: `sectionWho_` (shared pass / manager / employee) + `needPerm_`. **A new Orders action
@@ -182,11 +182,35 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   product goes to the end of the list (cards carry `data-idx`; find one with `rowOf(it)`, never by its place in the list) and
   the page does not scroll to it. "Save tracking" (required steps) keeps the steps at the top (`#stepsTop`).
 - Open orders search (owner, 2026-12-23): `#findOrder` (Orders tab only) filters by customer name, city (English / Arabic
-  names of the main cities match each other, `CITIES`) or number; it is emptied when an order opens. The order box stays numeric.
-- Noon marketplace orders (2026-12-23): they are typed into Shopify by hand for the customer "Noon FBP" (Partner SKU on Noon
-  = our SKU). The open orders list has a "Noon (n)" filter (shown only when there are any) and a yellow "Noon" tag
-  (`isNoon`, by customer name); they are checked by barcode in Fulfill like any order, and are never flagged as possible
-  duplicates (`custKeys_`: one marketplace name, many real customers).
+  names of the main cities match each other, `CITIES`), number or marketplace number; it is emptied when an order opens. The order box stays numeric.
+- Marketplace orders (owner, 2026-12-23): typed into Shopify by hand for the customers "Noon FBP" and "Amazon FBM" (Partner SKU on
+  Noon = our SKU). The open orders list has "Noon (n)" / "Amazon (n)" filters (shown only when there are any) and tags
+  (`marketKind`); they are checked by barcode in Fulfill like any order, and are never flagged as possible duplicates
+  (`custKeys_`, `marketName_`: one name, many real customers).
+  - Their marketplace number is linked to the Shopify order, so the items follow from it: `setMarketNumber` (sheet
+    `MarketOrders`, no Shopify permission) from "＋ Noon / Amazon number" on the open order, or by scanning the number while
+    the order is open; a number written in the Shopify order's note or PO number counts too (`marketNotes_`). Typing or
+    scanning it (order box, search box + Enter, camera) opens the order (`orderFor`, `findMarketOrder`: the sheet first,
+    then the 250 newest orders' notes). Digits alone (8+) match too. An order can hold several numbers; a number is on one
+    order only (moving it asks). Forms: Noon `NEGIA0030805541`, Amazon `405-1234567-1234567` (17 digits without dashes
+    only when typed: scanned, they can be a waybill). The Noon AWB is not scanned (owner declined it).
+- Shopify orders from a Noon / Amazon file (owner, 2026-12-23; `orders/market.js`, "＋ Orders from a Noon / Amazon file" above the
+  open orders; own permission `market`): CSV / tab-separated TXT / XLSX (own small reader, no library) or pasted rows → review
+  → create. The file is read on the device; only order numbers, SKUs, quantities and prices are sent (never buyers' data).
+  - Columns are found by heading (`COLS`; add new headings there) and the order-number column by its content; what is not found
+    is chosen by hand. Amazon's `item-price` is for the whole line (divided by the quantity). Cancelled / shipped / pending
+    and Amazon- or Noon-fulfilled rows are left out, and rows before "New orders from this date" (orders typed by hand
+    without their number cannot be recognised). The owner's real files were never seen: check with one before changing this.
+  - Amazon's custom shipping ("Amazon Shipping" 26) and custom item ("COD fee" 12) are NOT on every order (owner, 2026-12-24): each
+    is added only when the file shows it (a shipping amount above 0 / cash on delivery), or by hand on the order in the review;
+    a tick (off by default) adds the shipping to every Amazon order. Names, amounts and the tick: `pf_market` on the device.
+  - `marketPreview` (SKUs matched exactly, numbers already in Shopify) changes nothing; `marketCreate` makes ONE order through the
+    POS app (`posGql_`, `write_draft_orders`): marketplace price (`priceOverride`), number in the note and PO number, customer
+    and address of the last order of that marketplace, tag `confirmed` + payment pending (so it goes on the pick list),
+    then the link in `MarketOrders`. Never twice: lock, the number looked for first (Shopify not answering = nothing made),
+    `MARKET_DRAFTS` finds an order whose answer was lost; a cancelled order can be made again. A Shopify total different
+    from the reviewed one (taxes) is refused.
+  - Fee lines ("COD fee", `feeName_`) are not packed: Fulfill shows "A fee: nothing to pack" and sends them with the products.
 - Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive and Check**
   (Purchase orders tab and Check: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'` or `'check'`,
   owner 2026-12-04). The product expiry date (`custom.expiry_date`) can be edited in Receive and Check. The expiry date

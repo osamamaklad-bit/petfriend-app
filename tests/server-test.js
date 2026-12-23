@@ -19,6 +19,8 @@ function sheet(name) { return sheets[name] || (sheets[name] = { rows: [], name,
   getParent: () => ({ getName: () => 'Test sheet' }) }); }
 function shopifyAnswer(url, body, headers) {
   const q = body.query;
+  if (/MarketNotes/.test(q)) { ctx.__noteQ = (ctx.__noteQ || []).concat([body.variables]); if (ctx.__noteFail) return { errors: [{ message: 'boom' }] };
+    const v = body.variables, all = ctx.__noteOrders || []; return { data: { orders: { nodes: all.filter(o => !/name:/.test(v.q || '') || v.q.includes(o.name.slice(1))).slice(0, v.n) } } }; }
   if (/OrdersSameDay/.test(q)) { ctx.__dayQ = body.variables.q; return ctx.__dayFail ? { errors: [{ message: 'boom' }] } : { data: { orders: { nodes: ctx.__dayOrders || [] } } }; }
   if (/\blast:\s*\d+/.test(q || '') && !/\bbefore:/.test(q || '')) return { errors: [{ message: 'using last without before is not supported' }] };
   if (/oauth\/access_token/.test(url)) return { access_token: url.includes('pf.myshopify.com/admin/oauth') && !url.includes('/admin/api') ? (url.startsWith('https://pf.myshopify') ? 'tok' : 'tok') : 'x' };
@@ -88,6 +90,20 @@ function shopifyAnswer(url, body, headers) {
     ctx.__vr1Extra = v.barcodes.slice(1).map(b => b.value);
     return { data: { productVariantsBulkUpdate: { productVariants: [{ id: v.id, barcode: v.barcodes[0].value, barcodes: { nodes: v.barcodes.map(b => ({ value: b.value })) } }], userErrors: [] } } }; }
   if (/inventoryShipmentMarkInTransit/.test(q)) { ctx.__marked = (ctx.__marked || []).concat([body.variables.id]); return { data: { inventoryShipmentMarkInTransit: { inventoryShipment: { id: body.variables.id, status: 'IN_TRANSIT' }, userErrors: [] } } }; }
+  if (/MarketSkus/.test(q)) { ctx.__skuQ = (ctx.__skuQ || []).concat([body.variables.q]); const v = (id, sku, price, status) => ({ id: 'gid://shopify/ProductVariant/' + id, displayName: 'Product ' + sku, sku, price, inventoryQuantity: 5, product: { status: status || 'ACTIVE', featuredMedia: null } });
+    return { data: { productVariants: { nodes: [v(1, '4311011', '375.00'), v(2, '0911280', '500.00'), v(3, 'TWIN', '10.00'), v(4, 'twin', '11.00'), v(5, '801097', '90.00'), v(6, '801097', '95.00', 'ARCHIVED'), v(7, '43110111', '1.00')] } } }; }
+  if (/MarketBuyer/.test(q)) { if (ctx.__buyerFail) return { errors: [{ message: 'boom' }] }; return { data: { orders: { nodes: [
+    { customer: { id: 'gid://shopify/Customer/1' }, shippingAddress: { name: 'Sara Ali', firstName: 'Sara', city: 'Giza', countryCodeV2: 'EG' } },
+    { customer: { id: 'gid://shopify/Customer/7' }, shippingAddress: { name: 'Amazon FBM', firstName: 'Amazon', lastName: 'FBM', address1: '.', city: 'Alexandria', provinceCode: 'ALX', countryCodeV2: 'EG', zip: null, phone: null } }] } } }; }
+  if (/mutation MarketDraft\(/.test(q)) { const i = body.variables.i, M = ctx.__mk; M.drafts.push(i);
+    if (M.denied) return { errors: [{ message: 'Access denied for draftOrderCreate field. Required access: `write_draft_orders` access scope.' }] };
+    if (M.noCustomer && i.purchasingEntity) return { errors: [{ message: 'Access denied for customer field' }] };
+    const sum = i.lineItems.reduce((s, l) => s + l.quantity * (l.priceOverride || l.originalUnitPriceWithCurrency).amount, 0) + (i.shippingLine ? +i.shippingLine.priceWithCurrency.amount : 0);
+    return { data: { draftOrderCreate: { draftOrder: { id: 'MD' + M.drafts.length, totalPriceSet: { shopMoney: { amount: String(sum * (M.tax || 1)) } } }, userErrors: [] } } }; }
+  if (/MarketDraftDone/.test(q)) { const M = ctx.__mk; M.pending = /paymentPending:true/.test(q); if (M.lost) { if (M.lost === 'made') M.orders[body.variables.id] = '#M' + (++M.n); return { errors: [{ message: 'timeout' }] }; }
+    M.orders[body.variables.id] = '#M' + (++M.n); return { data: { draftOrderComplete: { draftOrder: { order: { name: '#M' + M.n } }, userErrors: [] } } }; }
+  if (/MarketDraftWas/.test(q)) { const o = ctx.__mk.orders[body.variables.id]; return { data: { draftOrder: { id: body.variables.id, status: o ? 'COMPLETED' : 'OPEN', order: o ? { name: o } : null } } }; }
+  if (/MarketDraftDel/.test(q)) { ctx.__mk.deleted.push(body.variables.i.id); return { data: { draftOrderDelete: { deletedId: body.variables.i.id, userErrors: [] } } }; }
   if (/draftOrderCreate/.test(q)) { ctx.__posOrders = (ctx.__posOrders || 0) + 1; return { data: { draftOrderCreate: { draftOrder: { id: 'D' + ctx.__posOrders }, userErrors: [] } } }; }
   if (/draftOrderComplete/.test(q)) return { data: { draftOrderComplete: { draftOrder: { order: { id: 'O', name: '#P' + ctx.__posOrders, totalPriceSet: { shopMoney: { amount: '100.0' } }, fulfillmentOrders: { nodes: [{ id: 'FO' }] } } }, userErrors: [] } } };
   if (/fulfillmentCreate\(fulfillment: \$f\)\{userErrors/.test(q) || /fulfillmentCreate\(fulfillment:\$f\)/.test(q)) return { data: { fulfillmentCreate: { userErrors: [] } } };
@@ -1781,6 +1797,93 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   boss({ action: 'permsSave', id: hany, perms: ['fulfill'] }); boss({ action: 'staffDelete', id: hany });
   check('Perms: a removed employee\'s pass opens nothing', 0, O('listOrders', 'hany1').error === 'Wrong app key');
   delete ctx.__cache.badlogin_own; delete ctx.__cache.badlogin_Orders; delete ctx.__cache.badlogin_Tasks; props.MANAGER_PIN = wasMgr;
+}
+
+// ---- Noon / Amazon numbers linked to Shopify orders
+{
+  const N = 'NEGIA0030805541', A = '405-1234567-7654321', M = (action, x) => post(Object.assign({ action, key: 'kkk' }, x));
+  const no = (name, note, more) => Object.assign({ name, cancelledAt: null, note, poNumber: null }, more);
+  ctx.__noteOrders = [no('#1007', null), no('#1002', 'Noon: negia0030805999, leave at door'), no('#900', null, { poNumber: A }), no('#901', 'NEGIA0030111111', { cancelledAt: '2026-12-01' })];
+  let r = M('findMarketOrder', { number: N });
+  check('Market: an unknown number says so, not logged', r, r.ok === false && /No Shopify order is linked/.test(r.error));
+  r = M('setMarketNumber', { orderName: '#1007', number: ' negia 0030805541 ' });
+  check('Market: a number is linked to the order', r, r.ok && r.order === '#1007' && r.market.length === 1 && r.market[0].number === N && r.market[0].kind === 'noon' && r.market[0].saved);
+  M('setMarketNumber', { orderName: '#1007', number: N });
+  check('Market: the same link twice = one row', sheets.MarketOrders.rows.length, sheets.MarketOrders.getLastRow() === 2);
+  check('Market: found by the number, small letters, or its digits alone', 0, [N, N.toLowerCase(), '0030805541', '30805541'].every(x => M('findMarketOrder', { number: x }).order === '#1007'));
+  check('Market: a short or partial number never matches', 0, !M('findMarketOrder', { number: '5541' }).ok && !M('findMarketOrder', { number: '3080554' }).ok && !M('findMarketOrder', { number: 'NEGIA003080554' }).ok);
+  check('Market: found from the Shopify note and PO number; a cancelled order does not count', 0, M('findMarketOrder', { number: 'NEGIA0030805999' }).order === '#1002' && M('findMarketOrder', { number: A }).order === '#900' && M('findMarketOrder', { number: A.replace(/-/g, '') }).order === '#900' && !M('findMarketOrder', { number: 'NEGIA0030111111' }).ok);
+  r = M('setMarketNumber', { orderName: '#1002', number: N });
+  check('Market: a number of another order is not taken without asking', r, r.ok && r.other === '#1007' && M('findMarketOrder', { number: N }).order === '#1007');
+  r = M('setMarketNumber', { orderName: '#1002', number: N, move: true });
+  check('Market: moved after asking; an order can hold several numbers', r, r.ok && r.market.length === 2 && M('findMarketOrder', { number: N }).order === '#1002' && sheets.MarketOrders.getLastRow() === 2);
+  r = M('listOrders');
+  check('Market: the open orders carry their numbers', r.orders[0], r.ok && r.orders[0].name === '#1002' && r.orders[0].market.map(m => m.number).join() === N + ',NEGIA0030805999' && r.orders[0].market[1].saved === false);
+  M('setMarketNumber', { orderName: '#1007', number: A, move: true });
+  r = M('getOrder', { query: '1007' });
+  check('Market: Fulfill shows the number, and a number moved in the app wins over the note', r.order, r.order.isMarket && r.order.market[0].number === A && M('findMarketOrder', { number: A }).order === '#1007');
+  r = M('setMarketNumber', { orderName: '#1007', number: A, remove: true });
+  check('Market: removed', r, r.ok && !r.market.length);
+  check('Market: refused: not such a number, an unknown order', 0, ['12345', '=1+1', '6221234567890', N + ' ' + A].every(x => /Not a Noon or Amazon/.test(M('setMarketNumber', { orderName: '#1007', number: x }).error)) && /not found/.test(M('setMarketNumber', { orderName: '#5555', number: N }).error));
+  ctx.__noteFail = true;
+  const l = M('listOrders'), g = M('getOrder', { query: '1007' });
+  check('Market: Shopify notes failing never stops the list or Fulfill; links still work', 0, l.ok && l.orders.length && g.ok && g.items.length && M('findMarketOrder', { number: N }).order === '#1002');
+  ctx.__noteFail = false; delete ctx.__noteOrders;
+}
+
+// ---- Shopify orders from a Noon / Amazon file
+{
+  const A = '405-1111111-1111111', A2 = '405-2222222-2222222', A3 = '405-3333333-3333333', N = 'NEGIA0040000001', M = (action, x, key) => post(Object.assign({ action, key: key || 'kkk' }, x));
+  const gid = n => 'gid://shopify/ProductVariant/' + n, made = () => ctx.__mk.n, last = () => ctx.__mk.drafts[ctx.__mk.drafts.length - 1];
+  ctx.__mk = { drafts: [], orders: {}, deleted: [], n: 0 };
+  ctx.__noteOrders = [{ name: '#950', cancelledAt: null, note: 'Amazon ' + A3, poNumber: null }];
+  let r = M('marketPreview', { numbers: [A, A3, N, 'x'], skus: ['4311011', '911280', 'TWIN', '801097', '999999', ''] });
+  check('Market file: SKUs matched exactly (leading zeros aside); missing, doubled and archived ones told apart', r.skus, r.ok && r.skus['4311011'].variantId === gid(1) && r.skus['4311011'].price === 375 &&
+    r.skus['911280'].variantId === gid(2) && r.skus.TWIN.error === 'many' && r.skus['801097'].variantId === gid(5) && r.skus['999999'].error === 'missing');
+  check('Market file: numbers already in Shopify are told; nothing is made', r.orders, r.orders[A3] === '#950' && Object.keys(r.orders).length === 1 && !ctx.__mk.drafts.length);
+  check('Market file: no orders / too many are refused', 0, /No Noon or Amazon/.test(M('marketPreview', { numbers: [], skus: [] }).error) && /Too many/.test(M('marketPreview', { numbers: Array.from({ length: 201 }, (_, i) => 'NEGIA00' + (50000000 + i)), skus: [] }).error));
+
+  const amz = { number: A, lines: [{ variantId: gid(1), qty: 2, price: 375 }], custom: [{ title: 'COD fee', price: 12 }], shipping: { title: 'Amazon Shipping', price: 26 } };
+  r = M('marketCreate', amz);
+  const i = last();
+  check('Market file: the order is made: products, COD fee as a custom item, Amazon Shipping as custom shipping', i, r.ok && r.order === '#M1' && r.total === 788 &&
+    i.lineItems.length === 2 && i.lineItems[0].variantId === gid(1) && i.lineItems[0].quantity === 2 && i.lineItems[0].priceOverride.amount === '375.00' &&
+    i.lineItems[1].title === 'COD fee' && i.lineItems[1].originalUnitPriceWithCurrency.amount === '12.00' && !i.lineItems[1].variantId &&
+    i.shippingLine.title === 'Amazon Shipping' && i.shippingLine.priceWithCurrency.amount === '26.00');
+  check('Market file: payment pending, tag confirmed (pick list), number in note and PO, customer of the last Amazon order', 0, ctx.__mk.pending && i.tags.includes('confirmed') && i.note.includes(A) && i.poNumber === A &&
+    i.purchasingEntity.customerId === 'gid://shopify/Customer/7' && i.shippingAddress.city === 'Alexandria' && i.shippingAddress.firstName === 'Amazon' && !('zip' in i.shippingAddress));
+  check('Market file: the number opens the new order', 0, M('findMarketOrder', { number: A }).order === '#M1');
+  r = M('marketCreate', amz);
+  check('Market file: the same order again is never made twice', r, r.ok && r.existed && r.order === '#M1' && made() === 1);
+  r = M('marketCreate', Object.assign({}, amz, { number: A3 }));
+  check('Market file: a number in a Shopify note is not made again', r, r.existed && r.order === '#950' && made() === 1);
+
+  ctx.__mk.lost = 'made'; r = M('marketCreate', Object.assign({}, amz, { number: A2 })); ctx.__mk.lost = '';
+  const r1 = M('marketCreate', Object.assign({}, amz, { number: A2 }));
+  check('Market file: the answer was lost after the order was made: the next try finds it', [r, r1], !r.ok && r1.ok && r1.existed && r1.order === '#M2' && made() === 2);
+  ctx.__mk.lost = 'not'; M('marketCreate', { number: N, lines: [{ variantId: gid(2), qty: 1, price: 499 }] }); ctx.__mk.lost = '';
+  r = M('marketCreate', { number: N, lines: [{ variantId: gid(2), qty: 1, price: 499 }] });
+  check('Market file: a draft left half way is removed, then one order is made; Noon without fee or shipping', r, r.ok && r.order === '#M3' && ctx.__mk.deleted.length === 1 && last().lineItems.length === 1 && !last().shippingLine && last().shippingAddress.lastName === 'FBP');
+  check('Market file: no half-made drafts left to remember', props.MARKET_DRAFTS, props.MARKET_DRAFTS === '{}');
+
+  const N2 = 'NEGIA0040000002', one = x => Object.assign({ number: N2, lines: [{ variantId: gid(2), qty: 1, price: 499 }] }, x), before = sheets.Errors ? sheets.Errors.getLastRow() : 0;
+  ctx.__mk.tax = 1.14; r = M('marketCreate', one()); ctx.__mk.tax = 1;
+  check('Market file: another total in Shopify (taxes): stopped, the draft removed', r, /total of 568.86 instead of 499.00/.test(r.error) && ctx.__mk.deleted.length === 2 && made() === 3);
+  check('Market file: wrong lines are refused before Shopify', 0, [{ lines: [] }, { lines: [{ variantId: gid(2), qty: 1.5, price: 1 }] }, { lines: [{ variantId: gid(2), qty: 1, price: '' }] }, { lines: [{ variantId: gid(2), qty: 1, price: -1 }] },
+    { custom: [{ title: ' ', price: 1 }] }, { custom: [{ title: 'Fee', price: 'x' }] }, { shipping: { title: 'S', price: null } }, { number: '12' }].every(x => M('marketCreate', one(x)).ok === false) && made() === 3);
+  check('Market file: these mistakes are not logged as errors', 0, (sheets.Errors ? sheets.Errors.getLastRow() : 0) === before);
+  ctx.__noteFail = true; r = M('marketCreate', one()); ctx.__noteFail = false;
+  check('Market file: Shopify not answering which numbers exist = nothing is made', r, !r.ok && made() === 3);
+  ctx.__mk.denied = true; r = M('marketCreate', one()); ctx.__mk.denied = false;
+  check('Market file: a missing Shopify permission is said clearly', r, /write_draft_orders/.test(r.error) && /did not allow/.test(r.error));
+  delete ctx.__cache.market_buyer_noon; ctx.__buyerFail = true; ctx.__mk.noCustomer = true; r = M('marketCreate', one()); ctx.__buyerFail = false;
+  check('Market file: without the last order\'s customer it still works', r, r.ok && last().shippingAddress.firstName === 'Noon' && !last().purchasingEntity);
+  r = M('marketCreate', Object.assign({}, amz, { number: '405-4444444-4444444' })); ctx.__mk.noCustomer = false;
+  check('Market file: Shopify refusing the customer: made without it', r, r.ok && !last().purchasingEntity);
+  ctx.__noteOrders = [{ name: '#M1', cancelledAt: '2026-12-23', note: A, poNumber: null }]; r = M('marketCreate', amz);
+  check('Market file: a cancelled order can be made again, its number moves to the new one', r, r.ok && !r.existed && M('findMarketOrder', { number: A }).order === r.order);
+  check('Market file: a fee line is only money; other custom items are packed', 0, vm.runInContext("feeName_('COD fee') && feeName_('COD Fee') && feeName_('رسوم الدفع') && !feeName_('Coffee toy') && !feeName_('Cat feeder')", ctx));
+  delete ctx.__noteOrders;
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));
