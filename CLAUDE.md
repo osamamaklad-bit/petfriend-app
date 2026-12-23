@@ -183,6 +183,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   the page does not scroll to it. "Save tracking" (required steps) keeps the steps at the top (`#stepsTop`).
 - Open orders search (owner, 2026-12-23): `#findOrder` (Orders tab only) filters by customer name, city (English / Arabic
   names of the main cities match each other, `CITIES`) or number; it is emptied when an order opens. The order box stays numeric.
+- Noon marketplace orders (2026-12-23): they are typed into Shopify by hand for the customer "Noon FBP" (Partner SKU on Noon
+  = our SKU). The open orders list has a "Noon (n)" filter (shown only when there are any) and a yellow "Noon" tag
+  (`isNoon`, by customer name); they are checked by barcode in Fulfill like any order, and are never flagged as possible
+  duplicates (`custKeys_`: one marketplace name, many real customers).
 - Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive and Check**
   (Purchase orders tab and Check: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'` or `'check'`,
   owner 2026-12-04). The product expiry date (`custom.expiry_date`) can be edited in Receive and Check. The expiry date

@@ -212,6 +212,7 @@
   .pill.u { background: var(--bad-bg); color: var(--bad); }
   .pill.p { background: var(--warn-bg); color: var(--warn); }
   .pill.o { background: var(--soft); color: var(--muted); }
+  .pill.noon { background: #feee00; color: #1f1f1f; }
   .ord .q { text-align: end; font-size: 13px; color: var(--muted); white-space: nowrap; }
   .ord .q b { display: block; font-size: 20px; color: var(--ink); }
 
@@ -328,6 +329,7 @@
       <button data-f="all" class="on">All</button>
       <button data-f="UNFULFILLED">Unfulfilled</button>
       <button data-f="PARTIALLY_FULFILLED">Partial</button>
+      <button data-f="noon" id="noonChip" hidden></button>
       <button id="refreshBtn" aria-label="Refresh">&#8635; Refresh</button>
     </div>
     <div id="orderList"></div>
@@ -554,15 +556,25 @@
     return c ? CITIES.filter((x) => c.indexOf(x[0]) !== -1 || c.indexOf(x[1]) !== -1).map((x) => x.join(' ')).join(' ') : '';
   }
 
+  // Noon marketplace orders are typed into Shopify by hand for the customer "Noon FBP" (owner, 2026-12-23): they get
+  // their own filter and tag, and are checked by barcode in Fulfill like any other order
+  function isNoon(o) { return /(^|\s)(noon|نون)(\s|$)/i.test(o.customer || ''); }
+
   function renderOrders() {
     const box = $('orderList');
     const term = $('orderInput').value.replace(/[^0-9a-z]/gi, '').toLowerCase();
     const who = isRcv() ? '' : pfNorm($('findOrder').value);
     $('findOrder').hidden = isRcv() || !ready();
+    const nNoon = isRcv() ? 0 : state.orders.filter(isNoon).length, chip = $('noonChip');
+    chip.hidden = !nNoon; chip.textContent = 'Noon (' + nNoon + ')';
+    if (!nNoon && state.filter === 'noon' && !isRcv() && !state.listLoading) {   // the last Noon order is done: back to all
+      state.filter = 'all';
+      document.querySelectorAll('#chips button[data-f]').forEach((x) => { x.classList.toggle('on', x.dataset.f === 'all'); });
+    }
     const nHidden = isRcv() ? state.orders.filter((o) => o.hidden).length : 0;
     const rows = state.orders.filter(function (o) {
       if (isRcv() && o.hidden && !state.showHidden) return false;     // removed from the app (still in Shopify)
-      if (!isRcv() && state.filter !== 'all' && o.status !== state.filter) return false;
+      if (!isRcv() && state.filter !== 'all' && (state.filter === 'noon' ? !isNoon(o) : o.status !== state.filter)) return false;
       if (who && !pfFind(who, [o.name, o.customer, o.city, cityAlias(o.city)])) return false;
       return !term || o.name.replace(/[^0-9a-z]/gi, '').toLowerCase().indexOf(term) !== -1;
     });
@@ -584,6 +596,10 @@
       b.querySelector('.a').textContent = o.name;
       b.querySelector('.b').textContent = [o.customer, o.city, o.createdAt && fmtDate(o.createdAt)].filter(Boolean).join(' · ');
       b.querySelector('.q b').textContent = o.qty;
+      if (!isRcv() && isNoon(o)) {
+        const n = document.createElement('span'); n.className = 'pill noon'; n.textContent = 'Noon';
+        b.querySelector('.pill').after(' ', n);
+      }
       if (!isRcv() && o.dup && o.dup.length) {        // same customer, same day: may be a duplicate (owner, 2026-12-16)
         const d = document.createElement('div'); d.className = 'dup'; d.textContent = dupText(o.dup);
         b.querySelector('.b').after(d);

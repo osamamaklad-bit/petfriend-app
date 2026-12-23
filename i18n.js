@@ -308,6 +308,7 @@
     'All': 'الكل',
     'Unfulfilled': 'غير مُجهز',
     'Partial': 'جزئي',
+    'Noon': 'نون',
     '↻ Refresh': '↻ تحديث',
     'Refresh': 'تحديث',
     'items': 'منتجات',
@@ -889,6 +890,7 @@
 
   // Text with names / numbers in it. First match wins, so specific ones come before general ones.
   var PATTERNS = [
+    [/^Noon \((\d+)\)$/, 'نون ($1)'],
     [/^(\d+) of (\d+) allowed$/, 'مسموح بـ $1 من $2'],
     [/^Fold the list \((\d+)\)$/, 'طي القائمة ($1)'],
     [/^Show the whole list \((\d+)\)$/, 'عرض القائمة كاملة ($1)'],
