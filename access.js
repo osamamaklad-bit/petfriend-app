@@ -86,7 +86,7 @@
 
   // ---------- Settings > Employee permissions (the manager) ----------
   var LABELS = [
-    ['Orders', [['fulfill', 'Fulfill orders'], ['returns', 'Returns'], ['picklist', 'Pick list']]],
+    ['Orders', [['fulfill', 'Fulfill orders'], ['market', 'Create Noon / Amazon orders'], ['returns', 'Returns'], ['picklist', 'Pick list']]],
     ['Products', [['check', 'Check a product'], ['receive', 'Receive purchase orders'], ['edit', 'Edit bins, expiry dates and barcodes']]],
     ['Sales and shipping', [['pos', 'POS'], ['shipments', 'Shipments'], ['retships', 'Return shipments']]],
     ['Office', [['customers', 'Customer service'], ['dashboard', 'Dashboard']]]

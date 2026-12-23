@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-23.4';
+const SERVER_VERSION = '2026-12-23.5';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -339,14 +339,16 @@ const ORDER_ACTIONS = {
   bulkyList: function (r) { return Object.assign(bulkyRecent_(r.days), { job: bulkyJobState_() }); },
   bulkyCheck: function (r) { return bulkyBackfill_(r.days); },
   findMarketOrder: function (r) { return findMarketOrder_(r); },
-  setMarketNumber: function (r) { return setMarketNumber_(r); }
+  setMarketNumber: function (r) { return setMarketNumber_(r); },
+  marketPreview: function (r) { return marketPreview_(r); },
+  marketCreate: function (r) { return marketCreate_(r); }
 };
 
 /* The permission each Orders action needs (any one of a list). An action missing here is refused to employees who log in
  * with their own pass, so a new action is never open by accident: add it here too (a test checks it). */
 const ORDER_PERMS = {
   listOrders: 'fulfill', getOrder: 'fulfill', addOrderTracking: 'fulfill', fulfill: 'fulfill', checkWaybill: 'fulfill',
-  findMarketOrder: ['fulfill', 'returns'], setMarketNumber: 'fulfill',
+  findMarketOrder: ['fulfill', 'returns'], setMarketNumber: 'fulfill', marketPreview: 'market', marketCreate: 'market',
   getReturnable: 'returns', processReturn: 'returns',
   listPOs: 'receive', setPOHidden: 'receive', getPO: 'receive', receivePO: 'receive',
   addPOBarcode: 'edit', addBarcode: 'edit', setItemMeta: 'edit',
@@ -507,6 +509,173 @@ function setMarketNumber_(r) {
   } finally { lock.releaseLock(); }
   return { ok: true, order: name, market: marketOf_([name], 'name:#' + num + ' OR name:' + num)[name] || [] };
 }
+/* =====================================================================================
+ * Shopify orders made from a Noon / Amazon file (owner, 2026-12-23): the app reads the file on the phone / computer and
+ * sends only order numbers, SKUs, quantities and prices (never the buyers' names, addresses or phones).
+ *   marketPreview  finds each SKU in Shopify and says which numbers are already on a Shopify order. Changes nothing.
+ *   marketCreate   makes ONE order: the products at the marketplace's price, custom items (Amazon "COD fee"), a custom
+ *                  shipping line ("Amazon Shipping"), the note, the customer and the address of the last such order.
+ * The orders go through the POS app (it may create draft orders). They are created with payment pending and the tag
+ * "confirmed", so they go on the pick list and the money is not counted before the marketplace pays.
+ * Never twice: one at a time (lock), the number is looked for in the sheet and in the notes first, and a draft whose
+ * answer was lost is remembered (MARKET_DRAFTS) and asked about before anything new is made.
+ * ===================================================================================== */
+const MARKET_FILE_MAX = 200;   // orders in one marketPreview
+const MARKET_CUSTOMER = { noon: ['Noon', 'FBP'], amazon: ['Amazon', 'FBM'] };
+/** The variants of some SKUs: { sku: {variantId, title, sku, price, stock, image} | {error: 'missing' | 'many', names} }. */
+function marketSkus_(skus) {
+  const out = {}, found = [], seen = {};
+  const q = function (v) { return 'sku:"' + String(v).replace(/["\\]/g, '') + '"'; };
+  for (let i = 0; i < skus.length; i += 12) {
+    const text = skus.slice(i, i + 12).map(function (s) { return codeForms_(s).map(q).join(' OR '); }).join(' OR ');
+    shopify_('query MarketSkus($q: String!) { productVariants(first: 100, query: $q) { nodes { id displayName sku price inventoryQuantity' +
+      ' product { status featuredMedia { preview { image { url(transform: { maxWidth: 160, maxHeight: 160 }) } } } } } } }', { q: text })
+      .productVariants.nodes.forEach(function (v) { if (!seen[v.id]) { seen[v.id] = 1; found.push(v); } });
+  }
+  skus.forEach(function (sku) {
+    let hit = found.filter(function (v) { return v.sku && codeNorm_(v.sku) === codeNorm_(sku); });   // Shopify's search is loose: compared again
+    const active = hit.filter(function (v) { return v.product && v.product.status === 'ACTIVE'; });
+    if (active.length) hit = active;
+    const v = hit[0];
+    if (!v) out[sku] = { error: 'missing' };
+    else if (hit.length > 1) out[sku] = { error: 'many', names: hit.slice(0, 3).map(function (x) { return x.displayName; }) };
+    else {
+      const m = v.product && v.product.featuredMedia, img = m && m.preview && m.preview.image;
+      out[sku] = { variantId: v.id, title: v.displayName, sku: v.sku, price: Number(v.price), stock: v.inventoryQuantity, image: (img && img.url) || '' };
+    }
+  });
+  return out;
+}
+/** Which of these numbers are on a Shopify order already: { number: '#1234' }. Throws when Shopify can't be read:
+ *  creating without knowing could make an order twice. */
+function marketExisting_(numbers) {
+  const at = {}, off = {};      // a cancelled order does not count: it can be made again
+  marketNotes_(null, MARKET_RECENT).forEach(function (o) { if (o.cancelled) off[o.name] = 1; else o.numbers.forEach(function (x) { at[x.number] = o.name; }); });
+  marketRows_().forEach(function (r) { if (!off[r.order]) at[r.number] = r.order; });
+  const out = {};
+  numbers.forEach(function (n) { if (at[n]) out[n] = at[n]; });
+  return out;
+}
+function marketPreview_(r) {
+  const uniq = function (list) { return list.filter(function (x, i, a) { return x && a.indexOf(x) === i; }); };
+  const numbers = uniq((Array.isArray(r.numbers) ? r.numbers : []).map(function (n) { const m = marketNumber_(n); return m ? m.number : ''; }));
+  const skus = uniq((Array.isArray(r.skus) ? r.skus : []).map(function (s) { return String(s || '').trim().slice(0, 100); }));
+  if (!numbers.length) throw uerr_('No Noon or Amazon orders were found in the file.');
+  if (numbers.length > MARKET_FILE_MAX || skus.length > MARKET_FILE_MAX * 2) throw uerr_('Too many orders at once: choose a later date (at most ' + MARKET_FILE_MAX + ' orders).');
+  return { ok: true, orders: marketExisting_(numbers), skus: marketSkus_(skus) };
+}
+/** The customer and address of the newest order of that marketplace, so the new ones look the same in Shopify. */
+function marketBuyer_(kind) {
+  const cache = CacheService.getScriptCache(), key = 'market_buyer_' + kind;
+  try { const c = cache.get(key); if (c) return JSON.parse(c); } catch (e) { /* read again */ }
+  const n = MARKET_CUSTOMER[kind];
+  const plain = { customerId: '', address: { firstName: n[0], lastName: n[1], address1: n.join(' '), city: 'Cairo', countryCode: 'EG' } };
+  try {
+    const re = kind === 'noon' ? /noon|نون/i : /amazon|[أا]مازون/i;
+    const o = shopify_('query MarketBuyer { orders(first: 100, sortKey: CREATED_AT, reverse: true) { nodes { customer { id }' +
+      ' shippingAddress { name firstName lastName address1 address2 city provinceCode countryCodeV2 zip phone } } } }')
+      .orders.nodes.filter(function (x) { return x.shippingAddress && marketName_(x.shippingAddress.name) && re.test(x.shippingAddress.name); })[0];
+    if (!o) return plain;
+    const a = o.shippingAddress, address = { countryCode: a.countryCodeV2 || 'EG' };
+    ['firstName', 'lastName', 'address1', 'address2', 'city', 'provinceCode', 'zip', 'phone'].forEach(function (k) { if (a[k]) address[k] = a[k]; });
+    const out = { customerId: (o.customer && o.customer.id) || '', address: address };
+    cache.put(key, JSON.stringify(out), 6 * 3600);
+    return out;
+  } catch (e) { return plain; }
+}
+function marketDrafts_() { try { return JSON.parse(P.getProperty('MARKET_DRAFTS') || '{}') || {}; } catch (e) { return {}; } }
+function marketDraftSet_(number, id) {
+  const all = marketDrafts_(), keep = {};
+  delete all[number];
+  Object.keys(all).slice(-20).forEach(function (k) { keep[k] = all[k]; });
+  if (id) keep[number] = id;
+  P.setProperty('MARKET_DRAFTS', JSON.stringify(keep));
+}
+/** A shown amount: 0 up, at most 2 decimals. */
+function marketMoney_(v, what) {
+  const n = v === '' || v === null || v === undefined ? NaN : Number(v);
+  if (!(n >= 0) || n > 1e6) throw uerr_('Enter a price: ' + String(what).slice(0, 80));
+  return r2(n);
+}
+function marketDraft_(input) {
+  const run = function (i) {
+    const d = posGql_('mutation MarketDraft($i:DraftOrderInput!){draftOrderCreate(input:$i){draftOrder{id totalPriceSet{shopMoney{amount}}} userErrors{message}}}', { i: i }).draftOrderCreate;
+    posChk_(d.userErrors, 'create');
+    return d.draftOrder;
+  };
+  try { return run(input); } catch (e) {
+    if (!input.purchasingEntity || !/customer|purchasing/i.test(e.message)) throw e;   // refused only because of the customer: without it
+    const i = Object.assign({}, input); delete i.purchasingEntity;
+    return run(i);
+  }
+}
+function marketCreate_(r) {
+  const one = marketNumber_(r && r.number);
+  if (!one) throw uerr_('Not a Noon or Amazon order number: ' + String((r && r.number) || '').slice(0, 40));
+  const lines = Array.isArray(r.lines) ? r.lines : [], custom = Array.isArray(r.custom) ? r.custom : [];
+  if (!lines.length || lines.length > 50 || custom.length > 10) throw uerr_('This order has no products: ' + one.number);
+  const items = lines.map(function (l) {
+    const qty = Number(l.qty);
+    if (!/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(String(l.variantId || ''))) throw new Error('Missing item');
+    if (!(qty >= 1 && qty <= 999 && qty === Math.floor(qty))) throw uerr_('Check the quantity: ' + String(l.title || l.sku || '').slice(0, 80));
+    return { id: String(l.variantId), qty: qty, price: marketMoney_(l.price, l.title || l.sku || '') };
+  });
+  const extras = custom.map(function (c) {
+    const title = String((c && c.title) || '').trim().slice(0, 100);
+    if (!title) throw uerr_('Write the name of the custom item');
+    return { title: title, price: marketMoney_(c.price, title) };
+  });
+  const ship = r.shipping && String(r.shipping.title || '').trim() ? { title: String(r.shipping.title).trim().slice(0, 100), price: marketMoney_(r.shipping.price, r.shipping.title) } : null;
+  const total = r2(items.reduce(function (s, i) { return s + i.price * i.qty; }, 0) + extras.reduce(function (s, c) { return s + c.price; }, 0) + (ship ? ship.price : 0));
+
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const there = marketExisting_([one.number])[one.number];
+    if (there) return { ok: true, order: there, existed: true };
+    const link = function (name) {
+      const s = marketSheet_();
+      marketRows_().filter(function (x) { return x.number === one.number; }).reverse().forEach(function (x) { deleteDataRows_(s, x.row, 1); });   // was on a cancelled order
+      s.appendRow([sheetText_(one.number), sheetText_(name), one.kind, new Date()]);
+      marketDraftSet_(one.number, '');
+    };
+    const old = marketDrafts_()[one.number];
+    if (old) {     // an earlier try stopped half way: was the order made?
+      const d = posGql_('query MarketDraftWas($id:ID!){draftOrder(id:$id){id status order{name}}}', { id: old }).draftOrder;
+      if (d && d.order) { link(d.order.name); return { ok: true, order: d.order.name, existed: true }; }
+      if (d) posGql_('mutation MarketDraftDel($i:DraftOrderDeleteInput!){draftOrderDelete(input:$i){deletedId userErrors{message}}}', { i: { id: old } });
+      marketDraftSet_(one.number, '');
+    }
+    const cur = posGql_('query($ids:[ID!]!){shop{currencyCode} nodes(ids:$ids){... on ProductVariant{id price}}}', { ids: items.map(function (i) { return i.id; }) });
+    items.forEach(function (i) { if (!cur.nodes.some(function (n) { return n && n.id === i.id; })) throw uerr_('A product of this order is no longer in Shopify. Read the file again.'); });
+    const money = function (n) { return { amount: n.toFixed(2), currencyCode: cur.shop.currencyCode }; };
+    const buyer = marketBuyer_(one.kind), label = one.kind === 'noon' ? 'Noon' : 'Amazon';
+    const input = {
+      note: label + ' order ' + one.number, poNumber: one.number, tags: ['confirmed', label], shippingAddress: buyer.address,
+      lineItems: items.map(function (i) { return { variantId: i.id, quantity: i.qty, priceOverride: money(i.price) }; })
+        .concat(extras.map(function (c) { return { title: c.title, quantity: 1, originalUnitPriceWithCurrency: money(c.price) }; }))
+    };
+    if (ship) input.shippingLine = { title: ship.title, priceWithCurrency: money(ship.price) };
+    if (buyer.customerId) input.purchasingEntity = { customerId: buyer.customerId };
+    let draft;
+    try { draft = marketDraft_(input); } catch (e) {
+      if (/access denied|write_draft_orders/i.test(e.message)) throw new Error('Shopify did not allow the app to create orders: the POS app needs the permission write_draft_orders');
+      throw e;
+    }
+    marketDraftSet_(one.number, draft.id);
+    const got = r2(draft.totalPriceSet.shopMoney.amount);
+    if (Math.abs(got - total) > 0.01) {     // taxes or a rule in Shopify changed the amount: not what was approved
+      posGql_('mutation MarketDraftDel($i:DraftOrderDeleteInput!){draftOrderDelete(input:$i){deletedId userErrors{message}}}', { i: { id: draft.id } });
+      marketDraftSet_(one.number, '');
+      throw uerr_('Not created: Shopify worked out a total of ' + got.toFixed(2) + ' instead of ' + total.toFixed(2) + ' (taxes?)');
+    }
+    const done = posGql_('mutation MarketDraftDone($id:ID!){draftOrderComplete(id:$id,paymentPending:true){draftOrder{order{name}} userErrors{message}}}', { id: draft.id }).draftOrderComplete;
+    posChk_(done.userErrors, 'complete');
+    const name = done.draftOrder.order.name;
+    link(name);
+    try { logActivity_('Orders', 'create order', name, items.reduce(function (s, i) { return s + i.qty; }, 0), { number: one.number, total: total }); } catch (e) { /* the order is made */ }
+    return { ok: true, order: name, total: total };
+  } finally { lock.releaseLock(); }
+}
 /** "Noon FBP" / "Amazon FBM": one customer name in Shopify for many real customers. */
 function marketName_(name) { return /(^|\s)(noon|amazon|نون|[أا]مازون)(\s|$)/i.test(String(name || '')); }
 
@@ -565,6 +734,8 @@ function dupOrders_(times) {
   return out;
 }
 
+/** A custom line that is only money (Amazon "COD fee"), not a thing to put in the parcel. */
+function feeName_(title) { return /(^|\s)fees?(\s|$)|رسوم/i.test(String(title || '')); }
 function getOrder_(raw, allowDone) {
   const q = String(raw || '').trim().replace(/^#/, '');
   if (!q) return { ok: false, error: 'Enter an order number' };
@@ -613,6 +784,7 @@ function getOrder_(raw, allowDone) {
         sku: li.lineItem.sku || '',
         barcode: (li.lineItem.variant && li.lineItem.variant.barcode) || '',
         variantId: (li.lineItem.variant && li.lineItem.variant.id) || '',
+        fee: !li.lineItem.variant && feeName_(li.lineItem.title),   // Amazon "COD fee": nothing to pack
         image: li.lineItem.image ? li.lineItem.image.url : '',
         binVariant: binValue_(li.lineItem.variant && li.lineItem.variant.vBin),
         binProduct: binValue_(li.lineItem.variant && li.lineItem.variant.product && li.lineItem.variant.product.pBin),
@@ -3425,7 +3597,7 @@ function noteFile_(r, who) {
  * this ships, until the manager turns them off (SHARED_PASSES = 'off'); they can be turned on again at any time.
  * The owner cannot be locked out: the manager's pass is set from the spreadsheet menu.
  * ===================================================================================== */
-const PERMS = ['fulfill', 'returns', 'picklist', 'check', 'receive', 'edit', 'pos', 'shipments', 'retships', 'customers', 'dashboard'];
+const PERMS = ['fulfill', 'market', 'returns', 'picklist', 'check', 'receive', 'edit', 'pos', 'shipments', 'retships', 'customers', 'dashboard'];
 const SECTION_PASSES = ['POS_PIN', 'APP_KEY', 'APP_PIN'];
 function sharedOff_() { return P.getProperty('SHARED_PASSES') === 'off'; }
 function isSectionPass_(pin) { return SECTION_PASSES.some(function (k) { const v = P.getProperty(k); return !!v && String(v).trim() === String(pin).trim(); }); }

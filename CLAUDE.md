@@ -45,7 +45,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   `pfOnPass(name, fn)` (the `storage` event); a hidden page never opens its camera then. Save / Cancel stay in sight.
 - Employee permissions (owner, 2026-12-23; `access.js`, loaded by the main page and every page before `settings.js`):
   Settings → "Employee permissions" (manager only). Once the manager has chosen an employee's permissions (`Perms` column of
-  `TaskStaff`, names in `PERMS`: fulfill, returns, picklist, check, receive, edit, pos, shipments, retships, customers,
+  `TaskStaff`, names in `PERMS`: fulfill, market, returns, picklist, check, receive, edit, pos, shipments, retships, customers,
   dashboard), the employee's OWN pass (`pf_tpin`) also opens those sections and nothing else; own tasks are always open.
   Empty `Perms` = not chosen yet: as before (shared section passes; Tasks + Customer service with the own pass).
   - The SERVER checks every action: `sectionWho_` (shared pass / manager / employee) + `needPerm_`. **A new Orders action
@@ -194,6 +194,22 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     then the 250 newest orders' notes). Digits alone (8+) match too. An order can hold several numbers; a number is on one
     order only (moving it asks). Forms: Noon `NEGIA0030805541`, Amazon `405-1234567-1234567` (17 digits without dashes
     only when typed: scanned, they can be a waybill). The Noon AWB is not scanned (owner declined it).
+- Shopify orders from a Noon / Amazon file (owner, 2026-12-23; `orders/market.js`, "＋ Orders from a Noon / Amazon file" above the
+  open orders; own permission `market`): CSV / tab-separated TXT / XLSX (own small reader, no library) or pasted rows → review
+  → create. The file is read on the device; only order numbers, SKUs, quantities and prices are sent (never buyers' data).
+  - Columns are found by heading (`COLS`; add new headings there) and the order-number column by its content; what is not found
+    is chosen by hand. Amazon's `item-price` is for the whole line (divided by the quantity). Cancelled / shipped / pending
+    and Amazon- or Noon-fulfilled rows are left out, and rows before "New orders from this date" (orders typed by hand
+    without their number cannot be recognised). The owner's real files were never seen: check with one before changing this.
+  - Amazon orders get custom shipping ("Amazon Shipping" 26) and, when the file says cash on delivery, a custom item ("COD fee"
+    12); names and amounts are changed in the window (`pf_market` on the device), and each order can have more custom items.
+  - `marketPreview` (SKUs matched exactly, numbers already in Shopify) changes nothing; `marketCreate` makes ONE order through the
+    POS app (`posGql_`, `write_draft_orders`): marketplace price (`priceOverride`), number in the note and PO number, customer
+    and address of the last order of that marketplace, tag `confirmed` + payment pending (so it goes on the pick list),
+    then the link in `MarketOrders`. Never twice: lock, the number looked for first (Shopify not answering = nothing made),
+    `MARKET_DRAFTS` finds an order whose answer was lost; a cancelled order can be made again. A Shopify total different
+    from the reviewed one (taxes) is refused.
+  - Fee lines ("COD fee", `feeName_`) are not packed: Fulfill shows "A fee: nothing to pack" and sends them with the products.
 - Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive and Check**
   (Purchase orders tab and Check: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'` or `'check'`,
   owner 2026-12-04). The product expiry date (`custom.expiry_date`) can be edited in Receive and Check. The expiry date

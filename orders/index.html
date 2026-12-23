@@ -11,7 +11,7 @@
 <title>PFOP Orders</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../access.js"></script><script src="../settings.js"></script>
-<script src="../labels.js"></script>
+<script src="../labels.js"></script><script src="market.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
   [hidden] { display: none !important; }
@@ -170,6 +170,7 @@
   .item .moreBtn { min-height: 40px; margin-top: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 4px 14px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
   .item .moreBtn::after { content: "\25BE"; margin-inline-start: 6px; } .item .moreBtn[aria-expanded=true]::after { content: "\25B4"; }
   #findOrder { display: block; width: 100%; margin: 0 0 8px; min-height: 44px; font: inherit; padding: 9px 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+  #marketFile { display: block; width: 100%; margin: 0 0 10px; min-height: 44px; }
   #findOrder:focus { outline: none; border-color: var(--accent); }
   .item .nobc { color: var(--bad); font-weight: 700; font-size: 12px; margin-top: 3px; }
   .item .bin .edit { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 2px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -339,6 +340,7 @@
       <button data-f="amazon" id="amazonChip" hidden></button>
       <button id="refreshBtn" aria-label="Refresh">&#8635; Refresh</button>
     </div>
+    <button class="ghost" id="marketFile" type="button" hidden>＋ Orders from a Noon / Amazon file</button>
     <div id="orderList"></div>
     <div id="poHint" hidden>Long-press a purchase order to remove it from the list.</div>
     <button id="showHiddenBtn" type="button" hidden></button>
@@ -488,7 +490,7 @@
       disarmBarcode(); state.order = data.order; state.tracking = null; state.photo = null; state.dmgPhoto = null; state.pendingRef = ''; state.newCode = '';
       $('rcvDone').hidden = true;
       if (data.done) { state.order.done = true; state.order.status = data.status; state.order.existing = data.tracking || []; }
-      state.items = data.items.map((i) => customItem(Object.assign({ got: 0, rej: 0, can: 0, dmg: 0, verified: false }, i))); // verified = its code was scanned; rej / can = rejected / cancelled (Receive); dmg = damaged (Returns)
+      state.items = feeLines(data.items.map((i) => customItem(Object.assign({ got: 0, rej: 0, can: 0, dmg: 0, verified: false }, i)))); // verified = its code was scanned; rej / can = rejected / cancelled (Receive); dmg = damaged (Returns)
       state.requestId = newRequestId(); // same id if Receive is tapped twice, so stock is never added twice
       $('findOrder').value = '';
       state.loadedAt = Date.now();      // Fulfill checks Shopify again before sending an order opened a while ago
@@ -596,6 +598,7 @@
     const term = $('orderInput').value.replace(/[^0-9a-z]/gi, '').toLowerCase();
     const who = isRcv() ? '' : pfNorm($('findOrder').value);
     $('findOrder').hidden = isRcv() || !ready();
+    $('marketFile').hidden = isRcv() || !ready() || !pfCan('market');
     Object.keys(MARKETS).forEach(function (k) {
       const n = isRcv() ? 0 : state.orders.filter((o) => marketKind(o) === k).length, chip = $(k + 'Chip');
       chip.hidden = !n; chip.textContent = MARKETS[k] + ' (' + n + ')';
@@ -830,6 +833,11 @@
     if (!isRcv() && !isRet() && !isChk() && !i.variantId) { i.custom = true; i.verified = true; }
     return i;
   }
+  /** Amazon "COD fee" and the like: money, nothing to pack. It is fulfilled with the products, without counting it. */
+  function feeLines(items) {
+    if (!isRcv() && !isRet() && items.some((i) => !i.fee)) items.forEach(function (i) { if (i.fee) { i.auto = true; i.got = i.need; } });
+    return items;
+  }
   // every barcode of an item: the list from Shopify (several per variant since 2026), else the single one
   function codesOf(i) {
     return (i.barcodes && i.barcodes.length ? i.barcodes : [i.barcode]).concat([i.barcode])
@@ -867,6 +875,12 @@
     });
     box.appendChild(b);
   }
+  // Shopify orders from a Noon / Amazon file (market.js)
+  $('marketFile').addEventListener('click', async function () {
+    if (state.busy) return;
+    if (state.camOn) stopCamera();
+    if (await pfMarketFile(api)) loadList();
+  });
   async function linkMarket(no) {     // scanned / typed while an order is open
     const o = state.order;
     if (state.busy) return;
@@ -951,8 +965,8 @@
   }
 
   // ---------- render ----------
-  const totalNeed = () => state.items.reduce((s, i) => s + i.need, 0);
-  const totalGot = () => state.items.reduce((s, i) => s + i.got, 0);
+  const totalNeed = () => state.items.reduce((s, i) => s + (i.auto ? 0 : i.need), 0);   // auto = a fee line (feeLines)
+  const totalGot = () => state.items.reduce((s, i) => s + (i.auto ? 0 : i.got), 0);
   // Receive: rejected / cancelled take their share of the expected quantity first; scanned units beyond that are extra
   const onLine = (i) => Math.min(i.got, Math.max(0, i.need - (i.rej || 0) - (i.can || 0)));
   const extraOf = (i) => i.got - onLine(i);
@@ -1041,7 +1055,7 @@
       }
       if (it.custom) {
         const w = document.createElement('div');
-        w.className = 'custom'; w.textContent = 'Custom item (no barcode): count it with + / −';
+        w.className = 'custom'; w.textContent = it.auto ? 'A fee: nothing to pack' : 'Custom item (no barcode): count it with + / −';
         el.querySelector('.m').after(w);
       } else if (!codesOf(it).length && !it.sku) {
         const w = document.createElement('div');
@@ -1089,6 +1103,7 @@
         mb.textContent = it.more ? 'Less' : 'More'; mb.setAttribute('aria-expanded', String(!!it.more));
         el.querySelector('.count').appendChild(mb);
       }
+      if (it.auto) el.querySelector('.adj').remove();
       if (!binBox.childNodes.length) binBox.remove();
       el.dataset.idx = idx; rows.push([el, cls === 'done' && optSteps()]);
     });
@@ -1711,10 +1726,10 @@
     }).filter(Boolean);
     // fresh line ids from Shopify, the scans kept
     const old = {}; state.items.forEach((i) => { old[key(i)] = i; });
-    state.items = data.items.map(function (n) {
+    state.items = feeLines(data.items.map(function (n) {
       const o = old[key(n)];
       return customItem(Object.assign({ got: 0, rej: 0, can: 0, verified: false }, n, o ? { verified: o.verified, got: Math.min(o.got, n.need) } : {}));
-    });
+    }));
     state.loadedAt = Date.now();
     render();
     if (lines.length) { say(T('Order ' + name + ' was changed in Shopify. The items below are updated:') + '\n' + lines.join('\n'), 'warn'); feedback('warn'); return false; }
