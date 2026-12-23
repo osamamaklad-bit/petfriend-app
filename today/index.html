@@ -7,7 +7,7 @@
 <link rel="icon" href="../pfop-icon-192.png">
 <title>PFOP Today</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
-<script src="../settings.js"></script>
+<script src="../access.js"></script><script src="../settings.js"></script>
 <script src="../labels.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
@@ -41,6 +41,7 @@
   /* a tile opens its page, or its details below (owner, 2026-12-23) */
   button.tile { position: relative; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; min-width: 0; font: inherit; color: inherit; text-align: start; cursor: pointer; }
   button.tile::after { content: "\203A"; position: absolute; inset-inline-end: 12px; top: 6px; font-size: 22px; line-height: 1; font-weight: 700; color: var(--accent); }
+  button.tile:disabled { cursor: default; } button.tile:disabled::after { display: none; }   /* a page this employee may not open */
   button.tile .l { padding-inline-end: 20px; }
   .tile .l { color: var(--muted); font-size: 13px; font-weight: 600; }
   .tile .v { font-size: 30px; font-weight: 800; line-height: 1.1; margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -160,7 +161,7 @@
 
   async function load(quiet) {
     if (busy) return;
-    const key = store.get('appKey');
+    const key = pfPass('appKey');
     if (!key) { say('Open Settings and enter the Orders pass.', 'bad'); return; }
     busy = true; if (!quiet) say('Loading...');
     try {
@@ -173,10 +174,10 @@
   }
 
   // where a tile goes: a page of the app (view: its part), or a section of this page
-  const page = (tab, view) => function () { try { window.parent.postMessage({ type: 'pf-go', tab: tab, view: view }, location.origin); } catch (x) {} };
+  const page = (tab, view) => !pfCanTab(tab) ? null : function () { try { window.parent.postMessage({ type: 'pf-go', tab: tab, view: view }, location.origin); } catch (x) {} };
   const below = (id) => function () { pfReveal($(id), 'warn', 'start'); };
   function tile(cls, label, value, sub, onClick) {
-    const t = document.createElement('button'); t.type = 'button'; t.className = 'tile ' + cls; t.addEventListener('click', onClick);
+    const t = document.createElement('button'); t.type = 'button'; t.className = 'tile ' + cls; if (onClick) t.addEventListener('click', onClick); else t.disabled = true;
     const l = document.createElement('div'); l.className = 'l'; l.textContent = label;
     const v = document.createElement('div'); v.className = 'v'; v.textContent = value; v.dir = 'ltr'; v.setAttribute('data-no-i18n', '');
     t.appendChild(l); t.appendChild(v);
@@ -281,7 +282,7 @@
   }
   async function loadExp(refresh) {
     if (expBusy) return;
-    const key = store.get('appKey'); if (!key) return;
+    const key = pfPass('appKey'); if (!key) return;
     expBusy = true;
     if (refresh || !exp) { $('expList').innerHTML = '<div class="empty">Checking expiry dates...</div>'; }
     try {
@@ -304,7 +305,7 @@
     const rows = expRows(); if (!rows.length) return;
     pfLabels.open(rows.map(function (x) { return { title: x.title, barcode: x.barcode || '', sku: x.sku || '', binVariant: x.binVariant || '', binProduct: x.binProduct || '', bin: x.bin || '', expiry: x.expiry, copies: x.stock }; }),
       { name: 'expiry', save: async function (pdf, fileName, count) {
-        const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ key: store.get('appKey'), action: 'saveLabels', pdf: pdf, name: fileName, count: count, where: 'today' }) });
+        const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ key: pfPass('appKey'), action: 'saveLabels', pdf: pdf, name: fileName, count: count, where: 'today' }) });
         const d = await res.json(); if (!d.ok) throw new Error(d.error || 'Request failed'); return d;
       } }).then(function (r) { if (r && r.url) say('Labels saved to Google Drive: ' + r.name); });
   });
@@ -345,7 +346,7 @@
   }
   async function loadBulky(check) {
     if (bkBusy) return;
-    const key = store.get('appKey'); if (!key) return;
+    const key = pfPass('appKey'); if (!key) return;
     bkBusy = true; $('bkCheck').disabled = true;
     const wasRunning = bk && bk.job && bk.job.state === 'running';
     try {
@@ -373,6 +374,9 @@
   function markLast(tab) {
     document.querySelectorAll('#goBtns button').forEach(function (x) { x.classList.toggle('last', x.dataset.go === tab); });
   }
+  // only the pages this person may open (access.js; owner, 2026-12-23)
+  function applyAccess() { document.querySelectorAll('#goBtns button').forEach(function (b) { b.hidden = !pfCanTab(b.dataset.go); }); render(); }
+  pfOnAccess(applyAccess); applyAccess();
   markLast(store.get('pf_home_last'));
   $('goBtns').addEventListener('click', function (e) {
     const b = e.target.closest('button[data-go]'); if (!b) return;
@@ -381,7 +385,7 @@
   });
   $('settingsBtn').addEventListener('click', async function () {
     const v = await pfSettings({ title: 'Settings', fields: [{ key: 'appKey', pass: 'appKey' }] });
-    if (v) { store.set('appKey', v.appKey); load(); loadExp(); loadBulky(); }
+    if (v) { store.set('appKey', v.appKey); if (DASH) { load(); loadExp(); loadBulky(); } }
   });
   pfOnPass('appKey', function (v) { if (DASH && v) { load(); loadExp(); loadBulky(); } });   // changed in another section's Settings
   document.addEventListener('pf-lang', function () { render(); renderExp(); renderBulky(); });
@@ -393,7 +397,7 @@
     if (e.data === 'pf-hide') shown = false;
     if (e.data === 'pf-show') { shown = true; if (DASH) { load(true); loadExp(); loadBulky(); } }
   });
-  setInterval(function () { if (DASH && shown && !document.hidden && store.get('appKey')) load(true); }, 300000);
+  setInterval(function () { if (DASH && shown && !document.hidden && pfPass('appKey')) load(true); }, 300000);
   [['errors', 'errors'], ['bkList', 'bulky'], ['expList', 'expiry']].forEach(function (x) { pfFold($(x[0]), x[1]); });
   if (DASH) { load(); loadExp(); loadBulky(); }
 })();

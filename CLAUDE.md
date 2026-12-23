@@ -43,6 +43,21 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   (`{key, pass: 'appKey'}`, a name of `PASSES` in settings.js), then the passes of the other sections (`pin` POS, `appKey`
   Orders, `pfs_pin` Shipments, `pf_tpin` Tasks), saved by settings.js. Pages already loaded hear of a change with
   `pfOnPass(name, fn)` (the `storage` event); a hidden page never opens its camera then. Save / Cancel stay in sight.
+- Employee permissions (owner, 2026-12-23; `access.js`, loaded by the main page and every page before `settings.js`):
+  Settings → "Employee permissions" (manager only). Once the manager has chosen an employee's permissions (`Perms` column of
+  `TaskStaff`, names in `PERMS`: fulfill, returns, picklist, check, receive, edit, pos, shipments, retships, customers,
+  dashboard), the employee's OWN pass (`pf_tpin`) also opens those sections and nothing else; own tasks are always open.
+  Empty `Perms` = not chosen yet: as before (shared section passes; Tasks + Customer service with the own pass).
+  - The SERVER checks every action: `sectionWho_` (shared pass / manager / employee) + `needPerm_`. **A new Orders action
+    must be added to `ORDER_PERMS`** (a test checks it), a Shipments function passes its permission to `pin_(pin, need)`,
+    a customer-service action starts with `req`. Hiding buttons (`pfCan`, `pfCanTab`) is only for clarity.
+  - The shared passes keep full access until the manager turns them off there (`SHARED_PASSES` = `off`, can be turned on
+    again). Then an old phone gets "The section passes are turned off" and is not counted as a wrong try. The manager's pass
+    always opens everything and is reset from the sheet menu, so the owner cannot be locked out. A pass of a person can
+    never equal a section pass.
+  - Pages send `pfPass('appKey' | 'pin' | 'pfs_pin')`, never the saved value: it is the own pass when that opens the
+    sections. Who it is comes from `myAccess`, kept in `pf_me`, asked again after 10 min, when a pass is saved or when the
+    server refuses. `pfOnPass` / `pfOnAccess` tell the pages.
 - Search by typed names: `pfFind(typed, [texts])` / `pfNorm` (settings.js): أ إ آ ا, ة ه, ى ي, Arabic digits and capitals match.
 - `labels.js`: barcode labels, always 50 mm wide x 25 mm tall (owner's paper), used by Purchase orders, Check and Today.
   Each label shows values only, no captions (no "SKU", "EXP", "V:", "P:"): the product / variant name on ONE line (when

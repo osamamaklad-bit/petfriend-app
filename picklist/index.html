@@ -7,7 +7,7 @@
 <link rel="icon" href="../pfop-icon-192.png">
 <title>PFOP Pick List</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
-<script src="../settings.js"></script>
+<script src="../access.js"></script><script src="../settings.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
   [hidden] { display: none !important; }
@@ -208,7 +208,7 @@
     if (!quiet && msg && (kind === 'ok' || kind === 'bad' || kind === 'warn') && window.pfToast && !pfInView(b)) pfToast(msg, kind); }   // seen also when scrolled (2026-12-02)
 
   async function api(payload) {
-    const key = store.get('appKey');
+    const key = pfPass('appKey');
     if (!key) { openSettings(); throw new Error('Enter the Orders pass in Settings'); }
     const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ key: key }, payload)) });
     const data = await res.json();
@@ -225,12 +225,12 @@
   // ---------- the pick lists ----------
   async function loadLists(quiet) {
     // shown at once from the copy saved on this phone, then refreshed (owner, 2026-11-30)
-    const saved = !state.lists.length && !state.current ? pfCache.get('picklists', store.get('appKey')) : null;
+    const saved = !state.lists.length && !state.current ? pfCache.get('picklists', pfPass('appKey')) : null;
     if (saved && Array.isArray(saved.data)) { state.lists = saved.data; renderLists(); if (!quiet) say('Updating...'); }
     else if (!state.lists.length && !quiet && !state.current) pfEmpty($('lists'), { icon: '⏳', text: 'Loading pick lists...' });
     try {
       const d = await api({ action: 'listPickLists' });
-      pfCache.set('picklists', store.get('appKey'), d.pickLists);
+      pfCache.set('picklists', pfPass('appKey'), d.pickLists);
       const fresh = state.known ? d.pickLists.filter((x) => !state.known[x.id]) : [];
       state.lists = d.pickLists;
       state.known = {}; d.pickLists.forEach((x) => { state.known[x.id] = 1; });
@@ -568,13 +568,13 @@
     api({ action: 'getPickList', id: state.current.id }).then(function (d) { if (state.current && d.pickList.id === state.current.id) { state.current = d.pickList; render(); } }).catch(function () {});
   });
   // while this screen is open, look for new pick lists every 3 minutes
-  setInterval(function () { if (shown && store.get('appKey') && !document.hidden) loadLists(true); }, 180000);
+  setInterval(function () { if (shown && pfPass('appKey') && !document.hidden) loadLists(true); }, 180000);
 
   async function openSettings() {
     const v = await pfSettings({ title: 'Settings', fields: [{ key: 'appKey', pass: 'appKey' }] });
     if (!v) return;
     store.set('appKey', v.appKey);
-    if (v.appKey) loadLists();
+    if (pfPass('appKey')) loadLists();
   }
   $('settingsBtn').addEventListener('click', openSettings);
   pfOnPass('appKey', function (v) { if (v && !state.current) loadLists(true); });   // changed in another section's Settings
@@ -582,7 +582,7 @@
   pfFold($('lists'), 'picklists');
   pfFold($('list'));   // the products of the open pick list
 
-  if (store.get('appKey')) loadLists();
+  if (pfPass('appKey')) loadLists();
   else { say(''); pfEmpty($('lists'), { icon: '🔑', text: 'Enter the Orders pass to see the pick lists.', button: 'Enter the pass', onClick: openSettings }); }
 })();
 </script>

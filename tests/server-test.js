@@ -153,7 +153,7 @@ function shopifyAnswer(url, body, headers) {
 }
 const ctx = {
   console, JSON, Date, Math, Number, String, Object, Array, RegExp, Error,
-  PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => props[k] = v, setProperties: o => Object.assign(props, o) }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => props[k] = v, deleteProperty: k => { delete props[k]; }, setProperties: o => Object.assign(props, o) }) },
   CacheService: { getScriptCache: () => { const c = ctx.__cache || (ctx.__cache = {}); return { get: k => c[k] || null, put: (k, v) => c[k] = v, remove: k => { delete c[k]; }, removeAll: ks => ks.forEach(k => delete c[k]) }; } },
   UrlFetchApp: { fetch(url, o = {}) { const body = o.payload && typeof o.payload === 'string' ? JSON.parse(o.payload) : (o.payload || {});
     fetches.push({ ver: (url.match(/api\/([\d-]+)\//) || [])[1], url, token: (o.headers || {})['X-Shopify-Access-Token'], q: (body.query || ''), vars: body.variables });
@@ -1707,6 +1707,78 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Saving: SAVE_REQUESTS=off polls every time', ctx.__tgOffsets.length, ctx.__tgOffsets.length === 2);
   check('Saving: quiet hours are 23:00-08:00', [0, 7, 8, 22, 23].map(ctx.quietHour_), JSON.stringify([0, 7, 8, 22, 23].map(ctx.quietHour_)) === '[true,true,false,false,true]');
   delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; props.SAVE_REQUESTS = 'off';
+}
+
+// ---- Employee permissions (2026-12-23): own passes open only what the manager allowed; shared passes can be turned off
+{
+  const boss = b => post(Object.assign({ tpin: 'mgr-9' }, b)), wasMgr = props.MANAGER_PIN; props.MANAGER_PIN = 'mgr-9';
+  ['badlogin_own', 'badlogin_Orders', 'badlogin_POS', 'badlogin_Shipments', 'badlogin_Tasks'].forEach(k => delete ctx.__cache[k]);
+  const DENY = /do not have permission/, denied = x => x.ok === false && DENY.test(x.error) || DENY.test(x.error || '');
+  const O = (a, k, more) => post(Object.assign({ action: a, key: k }, more)), S = (fn, ...a) => post({ fn, args: a });
+  r = boss({ action: 'staffSave', staff: { name: 'Hany', pin: 'hany1' } }); const hany = r.staff.id;
+  const errs = () => (sheets.Errors || { rows: [] }).rows.length, e0 = errs();
+
+  // before anything is chosen: exactly as before
+  r = post({ action: 'myAccess', tpin: 'hany1' });
+  check('Perms: a new employee has no permissions chosen, nothing changes for them', r, r.ok && r.role === 'employee' && r.name === 'Hany' && r.perms === null);
+  check('Perms: not chosen yet: Tasks and Customer service as before, sections not with the own pass',
+    [r = post({ action: 'reqInit', tpin: 'hany1' }), O('listOrders', 'hany1')], r.ok && post({ action: 'tasksInit', tpin: 'hany1' }).ok && /has not chosen/.test(O('listOrders', 'hany1').error));
+  check('Perms: the shared passes keep working', 0, O('listOrders', 'kkk').ok && post({ action: 'today', pin: '1111' }).ok && S('checkPin', '2222').result === true);
+
+  // who may change them
+  r = post({ action: 'permsSave', tpin: 'hany1', id: hany, perms: ['pos'] });
+  check('Perms: an employee cannot change permissions, see the list or touch the section passes', r, /Only the manager/.test(r.error) &&
+    /Only the manager/.test(post({ action: 'permsInit', tpin: 'hany1' }).error) && /Only the manager/.test(post({ action: 'sharedPasses', tpin: 'hany1', on: false }).error));
+  check('Perms: the section passes cannot change permissions', 0, /Wrong Tasks pass/.test(post({ action: 'permsSave', tpin: 'kkk', id: hany, perms: [] }).error));
+  r = boss({ action: 'permsSave', id: hany });
+  check('Perms: a request without a list is refused', r, r.ok === false);
+
+  r = boss({ action: 'permsSave', id: hany, perms: ['fulfill', 'shipments', 'made-up'] });
+  check('Perms: the manager chooses; unknown names are dropped', r, r.ok && r.perms.join() === 'fulfill,shipments');
+  r = boss({ action: 'permsInit' });
+  check('Perms: the list shows each employee, never a pass', r, r.ok && r.shared === true && r.staff.some(x => x.id === hany && x.perms.length === 2) && !/hash|hany1/i.test(JSON.stringify(r)));
+  check('Perms: the own pass opens what is allowed', 0, O('listOrders', 'hany1').ok && S('checkPin', 'hany1').result === true && S('getShipmentLog', 'hany1', 'today', 'out').result);
+  check('Perms: and is refused everywhere else, on the server', 0, ['processReturn', 'getReturnable', 'listPOs', 'receivePO', 'setPOHidden', 'setItemMeta', 'addBarcode', 'addPOBarcode', 'createPickList', 'dailySummary', 'saveLabels', 'lookupProduct']
+    .every(a => denied(O(a, 'hany1'))) && denied(post({ action: 'sale', pin: 'hany1' })) && denied(post({ action: 'reqInit', tpin: 'hany1' })) && denied(post({ action: 'reqSave', tpin: 'hany1', req: {} })) &&
+    denied(S('saveReturn', 'hany1', '1234567890', ['x', 'y'])) && denied(S('saveOther', 'hany1', 'A', 'B', ['x', 'y'], '', true)) && denied(S('getShipmentLog', 'hany1', 'today', 'ret')));
+  check('Perms: their own tasks stay open', 0, post({ action: 'tasksInit', tpin: 'hany1' }).ok);
+  check('Perms: refusals are not logged as errors', errs() - e0, errs() === e0);
+  const map = vm.runInContext('[Object.keys(ORDER_ACTIONS), ORDER_PERMS, PERMS, Object.keys(SHIP_FNS)]', ctx);
+  check('Perms: every Orders action has a known permission', map[0].filter(a => !map[1][a]), map[0].every(a => map[1][a] && [].concat(map[1][a]).every(k => map[2].includes(k))));
+  boss({ action: 'permsSave', id: hany, perms: [] });
+  check('Perms: nothing ticked = nothing opens (not "not chosen yet")', 0, denied(O('listOrders', 'hany1')) && denied(S('checkPin', 'hany1')) && post({ action: 'myAccess', tpin: 'hany1' }).perms.length === 0);
+  check('Perms: the manager\'s pass opens every section', 0, O('listOrders', 'mgr-9').ok && post({ action: 'today', pin: 'mgr-9' }).ok && S('checkPin', 'mgr-9').result === true);
+
+  // the shared passes turned off
+  boss({ action: 'permsSave', id: hany, perms: ['fulfill'] });
+  props.MANAGER_PIN = 'kkk'; r = post({ action: 'sharedPasses', tpin: 'kkk', on: false }); props.MANAGER_PIN = 'mgr-9';
+  check('Perms: not turned off while the manager\'s pass is a section pass', r, r.ok === false && props.SHARED_PASSES !== 'off');
+  r = boss({ action: 'sharedPasses', on: false });
+  check('Perms: shared passes turned off', r, r.ok && r.shared === false);
+  for (let i = 0; i < 40; i++) O('listOrders', 'kkk');
+  r = O('listOrders', 'kkk');
+  check('Perms: then they open nothing, and old phones still sending them never lock the section', r, /turned off/.test(r.error) && /turned off/.test(post({ action: 'today', pin: '1111' }).error) &&
+    /turned off/.test(S('checkPin', '2222').error) && O('listOrders', 'hany1').ok && O('listOrders', 'mgr-9').ok);
+  r = boss({ action: 'staffSave', staff: { name: 'New', pin: 'new-1' } });
+  check('Perms: turned off + not chosen yet: the app shows Customer service only', 0, post({ action: 'myAccess', tpin: 'new-1' }).perms.join() === 'customers');
+  boss({ action: 'staffDelete', id: r.staff.id });
+  r = boss({ action: 'sharedPasses', on: true });
+  check('Perms: turned on again', r, r.shared === true && O('listOrders', 'kkk').ok);
+
+  // passes that would mix people up
+  check('Perms: an employee cannot get a section\'s pass', 0, /shared pass/.test(boss({ action: 'staffSave', staff: { name: 'X', pin: '2222' } }).error));
+  const key = props.APP_KEY; props.APP_KEY = 'hany1';
+  check('Perms: an employee whose pass is already a section pass must change it first', 0, /same as a shared/.test(boss({ action: 'permsSave', id: hany, perms: ['pos'] }).error)); props.APP_KEY = key;
+
+  // guessing own passes through several sections shares one limit
+  for (let i = 0; i < 15; i++) { O('listOrders', 'g' + i); post({ action: 'today', pin: 'g' + i }); }
+  check('Perms: 30 wrong tries over all sections stop own passes there; the shared ones still work', 0, O('listOrders', 'hany1').ok === false && O('listOrders', 'kkk').ok && post({ action: 'tasksInit', tpin: 'hany1' }).ok);
+  ['badlogin_own', 'badlogin_Orders', 'badlogin_POS'].forEach(k => delete ctx.__cache[k]);
+  boss({ action: 'permsSave', id: hany, perms: null });
+  check('Perms: back to "not chosen yet"', 0, post({ action: 'myAccess', tpin: 'hany1' }).perms === null);
+  boss({ action: 'permsSave', id: hany, perms: ['fulfill'] }); boss({ action: 'staffDelete', id: hany });
+  check('Perms: a removed employee\'s pass opens nothing', 0, O('listOrders', 'hany1').error === 'Wrong app key');
+  delete ctx.__cache.badlogin_own; delete ctx.__cache.badlogin_Orders; delete ctx.__cache.badlogin_Tasks; props.MANAGER_PIN = wasMgr;
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));

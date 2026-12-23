@@ -12,6 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="PFOP">
 <title>PFOP</title>
 <script src="i18n.js"></script>
+<script src="access.js"></script>
 <style>
   :root { --bar: #ffffff; --line: #d5dbd4; --ink: #17201a; --muted: #6b7280; --acc: #d9001b; --bg: #f3f5f2; }
   @media (prefers-color-scheme: dark) {
@@ -40,6 +41,7 @@
     padding: 8px 4px 10px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer;
   }
   nav button svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  nav button[hidden] { display: none !important; }
   nav button.on { color: var(--acc); }
   nav button:focus-visible { outline: 3px solid var(--acc); outline-offset: -3px; }
   nav .brand { display: none; cursor: pointer; }
@@ -151,7 +153,7 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
     history.pushState({ tab: current }, '', '#' + current);
   }
   function go(t, view) {
-    if (!PAGES[t] || t === current) return;
+    if (!PAGES[t] || t === current || !pfCanTab(t)) return;   // not allowed to this employee (access.js)
     if (t === HOME) { goHome(); return; }
     if (history.state && history.state.tab) history.replaceState({ tab: t }, '', '#' + t);
     else if (tapNow()) history.pushState({ tab: t }, '', '#' + t);
@@ -162,7 +164,7 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
     if (history.state && history.state.tab) history.back();     // popstate shows home
     else { history.replaceState(null, '', '#' + HOME); show(HOME); }
   }
-  window.addEventListener('popstate', function (e) { show(e.state && e.state.tab && PAGES[e.state.tab] ? e.state.tab : HOME); });
+  window.addEventListener('popstate', function (e) { show(e.state && e.state.tab && PAGES[e.state.tab] && pfCanTab(e.state.tab) ? e.state.tab : HOME); });
 
   // The language is chosen in each tab's Settings window; all tabs follow (shared saved choice, see i18n.js)
 
@@ -176,7 +178,8 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
     ['customers', 'tasks', 'dashboard'].filter(function (t) { return !document.querySelector('#tabs button[data-t="' + t + '"]'); }));
   function swipe(dir) {
     const rtl = document.documentElement.dir === 'rtl', step = (dir === 'left') !== rtl ? 1 : -1;
-    const i = ORDER.indexOf(current), next = ORDER[(i + step + ORDER.length) % ORDER.length];
+    const open = ORDER.filter(function (t) { return t === current || pfCanTab(t); });
+    const i = open.indexOf(current), next = open[(i + step + open.length) % open.length];
     const f = frames[current];
     if (next === HOME) goHome(); else go(next);
     const nf = frames[next];
@@ -187,13 +190,14 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
     if (e.data === 'pf-home') { goHome(); return; }
     if (e.data === 'pf-act') { ensureStep(); return; }
     if (e.data.type === 'pf-swipe') { swipe(e.data.dir); return; }
-    if (e.data.type === 'pf-go' && PAGES[e.data.tab]) {   // the big buttons on Today, the Dashboard's tiles (view: the part of the page to show)
+    if (e.data.type === 'pf-go' && PAGES[e.data.tab]) {
+      if (!pfCanTab(e.data.tab)) return;   // the big buttons on Today, the Dashboard's tiles (view: the part of the page to show)
       const v = e.data.view, msg = { type: 'pf-view', view: v };
       if (v && frames[e.data.tab]) { tell(e.data.tab, msg); go(e.data.tab); }   // before its 'pf-show'
       else { go(e.data.tab, v); if (v) tell(e.data.tab, msg); }
       return;
     }
-    if (e.data.type !== 'pf-open-order') return;
+    if (e.data.type !== 'pf-open-order' || !pfCan('fulfill')) return;
     go('orders');
     tell('orders', e.data);
   });
@@ -226,6 +230,15 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
     if (!b) return;
     if (b.dataset.t === current) goHome(); else go(b.dataset.t);   // tapping the open tab again goes home
   });
+
+  // Employee permissions (owner, 2026-12-23): only the pages this person may open have a button; a page open when the
+  // manager takes it away closes (the server refuses it anyway)
+  function applyAccess() {
+    document.querySelectorAll('#tabs button[data-t]').forEach(function (b) { b.hidden = !pfCanTab(b.dataset.t); });
+    if (current && !pfCanTab(current)) goHome();
+  }
+  pfOnAccess(applyAccess);
+  applyAccess();
 
   // Start on home; a link or app shortcut to a tab (e.g. #check) opens that tab, with home under it for Back
   const start = location.hash.slice(1);

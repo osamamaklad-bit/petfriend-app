@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PFOP POS</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
-<script src="../settings.js"></script>
+<script src="../access.js"></script><script src="../settings.js"></script>
 <meta name="theme-color" content="#8ef5fc">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -74,7 +74,7 @@ const API_URL = window.PF_API_URL;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let cart = [], stream = null, lastScan = '', lastAt = 0;
-let pin = ''; try { pin = localStorage.getItem('pin') || ''; } catch (e) {} // set in Settings
+let pin = pfPass('pin'); // set in Settings; the employee's own pass when the manager allowed the POS (access.js)
 
 async function api(action, data) {
   if (!pin) { openSettings(); throw new Error('Open Settings and enter the POS pass.'); }
@@ -230,8 +230,8 @@ pfOnScan(code => { $('q').value = code; find(code); });
 async function openSettings() {
   const v = await pfSettings({ title: 'Settings', fields: [{ key: 'pin', pass: 'pin' }] });
   if (!v) return;
-  pin = v.pin;
-  try { localStorage.setItem('pin', pin); } catch (e) {}
+  try { localStorage.setItem('pin', v.pin); } catch (e) {}
+  pin = pfPass('pin');
   say(pin ? '' : 'Open Settings and enter the POS pass.');
   autoCam();
 }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PFOP Shipments</title><script src="../config.js"></script><script src="../i18n.js"></script><script src="../settings.js"></script><link rel="icon" href="../pfop-icon-192.png"><meta name="theme-color" content="#e3031b"><meta name="apple-mobile-web-app-capable" content="yes">
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PFOP Shipments</title><script src="../config.js"></script><script src="../i18n.js"></script><script src="../access.js"></script><script src="../settings.js"></script><link rel="icon" href="../pfop-icon-192.png"><meta name="theme-color" content="#e3031b"><meta name="apple-mobile-web-app-capable" content="yes">
 
 <style>
 :root{--bg:#e9fcfd;--ink:#2a1417;--mut:#6b5f62;--card:#fff;--line:#b9ecf1;--acc:#e3031b;--on:#fff;--warn:#9a4a00}
@@ -89,7 +89,7 @@ window.addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='p
   if(e.origin===location.origin&&e.data==='pf-show'&&window.autoCam) autoCam()});
 </script>
 <script>
-let pin='', photos=[], qr=null, busy=false, pending=[], lastTn='', lastAt=0, camMode=false, other=false, ret=false, rkind=''; try{pin=localStorage.getItem('pfs_pin')||''}catch(e){}
+let pin='', photos=[], qr=null, busy=false, pending=[], lastTn='', lastAt=0, camMode=false, other=false, ret=false, rkind=''; pin=pfPass('pfs_pin');
 const $=id=>document.getElementById(id), say=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'');
   // an error is always seen (owner, 2026-12-02): a floating message when the line at the bottom is off screen
   if(t&&bad&&window.pfToast&&!pfInView($('msg'))) pfToast(t,'bad') };
@@ -98,9 +98,10 @@ function savedOk(t){ say(t); if(navigator.vibrate) navigator.vibrate(60); if(win
 function boot(){ noPass(!pin); if(pin) google.script.run.withFailureHandler(fail).checkPin(pin) }
 // no pass yet (or a wrong one): a clear card with a button at the top, instead of a message at the bottom of the page
 function noPass(on,wrong){ $('noPass').hidden=!on; if(on) pfEmpty($('noPass'),{icon:'🔑',text:wrong?'Wrong Shipments pass. Enter it again.':'Enter the Shipments pass to save shipment photos.',button:'Enter the pass',onClick:settings,kind:wrong?'err':''}) }
-function lock(){pin='';try{localStorage.removeItem('pfs_pin')}catch(e){}}
+function lock(){pin='';if(pfOwnPass()) return;   // the own pass was refused, not the saved Shipments pass: access.js asks the server again
+  try{localStorage.removeItem('pfs_pin')}catch(e){}}
 async function settings(){ const v=await pfSettings({title:'Settings',fields:[{key:'pin',pass:'pfs_pin'}]}); if(!v) return;
-  pin=v.pin; try{localStorage.setItem('pfs_pin',pin)}catch(e){} say(''); boot(); autoCam() }
+  try{localStorage.setItem('pfs_pin',v.pin)}catch(e){} pin=pfPass('pfs_pin'); say(''); boot(); autoCam() }
 // 1 = Save (outgoing), 3 = Returns (same screen, saved as a return), 2 = Search, 4 = Log (photos of a period)
 function tab(n){ ret=n===3||(n===4&&ONLY_RETURNS); document.body.classList.toggle('ret',ret); $('kinds').classList.toggle('hide',n!==3);
   $('v1').classList.toggle('hide',n===2||n===4); $('v2').classList.toggle('hide',n!==2); $('v4').classList.toggle('hide',n!==4);
