@@ -8,6 +8,7 @@
  *              setItemMeta (edit an item's bin locations / expiry dates),
  *              listPickLists, getPickList, createPickList (pick lists of the orders ready to pick),
  *              dailySummary (today's numbers for the Today tab)
+ *   Permissions  myAccess, permsInit, permsSave, sharedPasses   body {action, tpin, ...}  (what each employee may open)
  *   Tasks      tasksInit, taskSave, taskDone, staffSave, repeatSave ... body {action, tpin, ...}  (staff tasks + Telegram)
  *   Shipments  saveShipment, saveOther, getShipment,     body {fn, args: [pin, ...]}   -> {result}   / {error}
  *              checkPin
@@ -33,6 +34,7 @@
  *     EXPIRY_METAFIELD       (optional) product expiry-date metafield, default custom.expiry_date
  *     LABELS_FOLDER_ID       (made automatically) the Drive folder for label PDFs
  *     MANAGER_PIN            the manager's Tasks pass (each employee's own pass is set in the app)
+ *     SHARED_PASSES          (set from the app: Settings > Employee permissions) 'off' = POS_PIN, APP_KEY and APP_PIN no longer open anything
  *     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (optional) Telegram group notifications; TELEGRAM_OFF to silence kinds
  *     EXPIRY_PREV_METAFIELD  (optional) expiry date of the previous batch, default custom.expiry_date_of_previous_batch
  *     EXPIRY_ALERT_DAYS      (optional) the weekly Telegram expiry alert lists stock expiring within this many days, default 30
@@ -62,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-23.1';
+const SERVER_VERSION = '2026-12-23.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -163,12 +165,13 @@ const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100; // Shopify
 
 function posApi_(r) {
   try {
-    const posPin = P.getProperty('POS_PIN');
-    if (!loginOk_('POS', !!posPin && String(r.pin) === posPin)) throw new Error('Wrong PIN');
+    const who = sectionWho_('POS', 'POS_PIN', r.pin);
+    if (!who) throw new Error('Wrong PIN');
+    needPerm_(who, 'pos');
     if (r.action === 'sale') return { ok: true, data: posSaleOnce_(r) };
     return { ok: true, data: POS_ACTIONS[r.action](r) };
   } catch (err) {
-    logError_('POS', r.action, err);
+    if (!err.user) logError_('POS', r.action, err);
     return { ok: false, error: String(err.message || err) };
   }
 }
@@ -337,10 +340,23 @@ const ORDER_ACTIONS = {
   bulkyCheck: function (r) { return bulkyBackfill_(r.days); }
 };
 
+/* The permission each Orders action needs (any one of a list). An action missing here is refused to employees who log in
+ * with their own pass, so a new action is never open by accident: add it here too (a test checks it). */
+const ORDER_PERMS = {
+  listOrders: 'fulfill', getOrder: 'fulfill', addOrderTracking: 'fulfill', fulfill: 'fulfill', checkWaybill: 'fulfill',
+  getReturnable: 'returns', processReturn: 'returns',
+  listPOs: 'receive', setPOHidden: 'receive', getPO: 'receive', receivePO: 'receive',
+  addPOBarcode: 'edit', addBarcode: 'edit', setItemMeta: 'edit',
+  listPickLists: 'picklist', getPickList: 'picklist', createPickList: 'picklist', setPickListDone: 'picklist', refreshPickList: 'picklist',
+  lookupProduct: 'check', saveLabels: ['check', 'receive', 'dashboard'],
+  dailySummary: 'dashboard', expiryReport: 'dashboard', bulkyList: 'dashboard', bulkyCheck: 'dashboard'
+};
+
 function ordersApi_(r) {
   try {
-    const key = P.getProperty('APP_KEY');
-    if (!loginOk_('Orders', !!key && String(r.key) === key)) return { ok: false, error: 'Wrong app key' };
+    const who = sectionWho_('Orders', 'APP_KEY', r.key);
+    if (!who) return { ok: false, error: 'Wrong app key' };
+    needPerm_(who, ORDER_PERMS[r.action]);
     return ORDER_ACTIONS[r.action](r);
   } catch (err) {
     if (!err.user) logError_('Orders', r.action, err);    // typing mistakes are shown in the app, not logged
@@ -2092,6 +2108,7 @@ function menuSetManagerPin() {
   if (a.getSelectedButton() !== ui.Button.OK) return;
   const pin = String(a.getResponseText() || '').trim();
   if (pin.length < 4) { ui.alert('❌ يجب أن تتكون كلمة المرور من 4 أحرف أو أرقام على الأقل.'); return; }
+  if (isSectionPass_(pin)) { ui.alert('❌ هذه كلمة مرور أحد الأقسام ويعرفها الموظفون. اختر كلمة مرور أخرى للمدير.'); return; }
   P.setProperty('MANAGER_PIN', pin);
   watchSecrets_('saved from the menu');
   ui.alert('✅ تم الحفظ. اكتبها في إعدادات تبويب المهام في التطبيق.');
@@ -2316,7 +2333,7 @@ function menuExpiryAlert() {
  * tgPoll (every minute) reads the bot's messages and button taps. Run installTasksTriggers once (or the sheet menu).
  * ===================================================================================== */
 const TASK_SHEETS = {
-  TaskStaff: ['Id', 'Name', 'PassHash', 'ChatId', 'LinkCode', 'Active', 'CreatedAt'],
+  TaskStaff: ['Id', 'Name', 'PassHash', 'ChatId', 'LinkCode', 'Active', 'CreatedAt', 'Perms'],
   Tasks: ['Id', 'Title', 'Notes', 'EmployeeId', 'Due', 'Status', 'CreatedAt', 'DoneAt', 'DoneVia', 'RepeatId', 'Reminders', 'LastReminder'],
   TaskRepeats: ['Id', 'Title', 'Notes', 'EmployeeId', 'Freq', 'Day', 'DueDays', 'Active', 'LastMade', 'CreatedAt']
 };
@@ -2338,6 +2355,7 @@ const WEEKDAYS_AR = ['', 'الاثنين', 'الثلاثاء', 'الأربعاء
 function tasksApi_(r) {
   try {
     const who = taskWho_(r.tpin);
+    if (/^req/.test(r.action)) needPerm_(who, 'customers');   // customer service; an employee's own tasks are always open
     return TASK_ACTIONS[r.action](r, who);
   } catch (err) {
     if (!err.user) logError_('Tasks', r.action, err);         // typing mistakes are shown in the app, not logged
@@ -2351,15 +2369,21 @@ function passHash_(pin) {
   if (!salt) { salt = Utilities.getUuid(); P.setProperty('TASK_SALT', salt); }
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + pin, Utilities.Charset.UTF_8));
 }
+/** The employee with this pass (perms: null = the manager has not chosen their permissions yet), or null. */
+function staffWho_(pin) {
+  if (!pin) return null;
+  const h = passHash_(pin), e = tRows_('TaskStaff').filter(function (x) { return x.Active !== false && x.PassHash === h; })[0];
+  return e ? { manager: false, id: e.Id, name: e.Name, perms: permsOf_(e) } : null;
+}
 /** The manager (MANAGER_PIN) or one employee (their own pass). */
 function taskWho_(pin) {
   pin = String(pin || '').trim();
   const mgr = P.getProperty('MANAGER_PIN');
   if (!mgr) throw uerr_('Set MANAGER_PIN in Script Properties (the manager\'s Tasks pass)');
   if (!loginOk_('Tasks', !!pin && pin === mgr, false)) {     // not the manager: maybe an employee
-    const h = pin ? passHash_(pin) : '', e = h && tRows_('TaskStaff').filter(function (x) { return x.Active !== false && x.PassHash === h; })[0];
+    const e = staffWho_(pin);
     if (!loginOk_('Tasks', !!e, true)) throw uerr_('Wrong Tasks pass');
-    return { manager: false, id: e.Id, name: e.Name };
+    return e;
   }
   return { manager: true, name: 'Manager' };
 }
@@ -2574,6 +2598,7 @@ function staffSave_(r, who) {
     if (!row && !pin) throw uerr_('Choose a pass for the employee');
     if (pin) {
       if (pin === P.getProperty('MANAGER_PIN')) throw uerr_('This pass is the manager\'s: choose another');
+      if (isSectionPass_(pin)) throw uerr_('This is the shared pass of a section: choose another');
       const h = passHash_(pin);
       if (all.some(function (x) { return x.Active !== false && x.PassHash === h && x.Id !== (row && row.Id); })) throw uerr_('Another employee has this pass: choose another');
     }
@@ -2591,7 +2616,7 @@ function staffDelete_(r, who) {
   return withTaskLock_(function () {
     const e = tRows_('TaskStaff').filter(function (x) { return x.Id === r.id; })[0];
     if (!e) throw uerr_('Employee not found');
-    e.Active = false; e.PassHash = ''; e.ChatId = ''; e.LinkCode = '';
+    e.Active = false; e.PassHash = ''; e.ChatId = ''; e.LinkCode = ''; e.Perms = '';
     tPut_('TaskStaff', e);
     logActivity_('Tasks', 'remove employee', e.Name, 0);
     return { ok: true };
@@ -3276,6 +3301,95 @@ function noteFile_(r, who) {
 }
 
 /* =====================================================================================
+ * Employee permissions (owner, 2026-12-23): Settings > Employee permissions, the manager only
+ *
+ * Each employee has their own pass (sheet TaskStaff). Once the manager has chosen their permissions (column Perms, a JSON
+ * list of PERMS names), that pass also opens the sections allowed, and nothing else: every action is checked here, not
+ * only hidden in the app. The manager's pass opens everything, always.
+ * Perms empty = not chosen yet: the employee's pass opens only what it always did (Tasks and Customer service).
+ * The shared section passes (POS_PIN, APP_KEY, APP_PIN) keep working with full access, so nobody is stopped on the day
+ * this ships, until the manager turns them off (SHARED_PASSES = 'off'); they can be turned on again at any time.
+ * The owner cannot be locked out: the manager's pass is set from the spreadsheet menu.
+ * ===================================================================================== */
+const PERMS = ['fulfill', 'returns', 'picklist', 'check', 'receive', 'edit', 'pos', 'shipments', 'retships', 'customers', 'dashboard'];
+const SECTION_PASSES = ['POS_PIN', 'APP_KEY', 'APP_PIN'];
+function sharedOff_() { return P.getProperty('SHARED_PASSES') === 'off'; }
+function isSectionPass_(pin) { return SECTION_PASSES.some(function (k) { const v = P.getProperty(k); return !!v && String(v).trim() === String(pin).trim(); }); }
+function permsOf_(e) {
+  if (!e.Perms) return null;
+  let a = []; try { a = JSON.parse(e.Perms); } catch (x) { /* unreadable: nothing allowed */ }
+  return PERMS.filter(function (k) { return Array.isArray(a) && a.indexOf(k) !== -1; });
+}
+/** Who opens a section: its shared pass ({shared}), the manager's pass, or an employee's own pass; null = wrong pass. */
+function sectionWho_(kind, prop, pass) {
+  const shared = P.getProperty(prop), own = String(pass == null ? '' : pass).trim();
+  const isShared = !!shared && String(pass) === shared;
+  if (isShared && !sharedOff_()) { loginOk_(kind, true); return { shared: true }; }
+  loginOk_(kind, false, false);                                // a locked login stops here
+  // an old phone that still sends the shared pass is not someone guessing: it must not lock the section for everyone
+  if (isShared) throw uerr_('The section passes are turned off. Enter your own pass in Settings (Tasks pass).');
+  // Wrong tries of ALL sections together also count for the employees' and manager's passes, so that having several
+  // sections does not give a guesser more tries at them.
+  const c = CacheService.getScriptCache(), n = Number(c.get('badlogin_own')) || 0;
+  const mgr = P.getProperty('MANAGER_PIN');
+  if (own && n < LOGIN_MAX) {
+    if (mgr && own === mgr) return { manager: true, name: 'Manager' };
+    const e = staffWho_(own);
+    if (e && !e.perms) throw uerr_('The manager has not chosen your permissions yet');
+    if (e) return e;
+    c.put('badlogin_own', String(n + 1), 900);
+  }
+  loginOk_(kind, false);
+  return null;
+}
+/** need: a permission, or a list of which any one is enough. */
+function needPerm_(who, need) {
+  if (who.shared || who.manager) return;
+  if (!who.perms && need === 'customers') return;              // permissions not chosen yet: Customer service as before
+  if (![].concat(need || []).some(function (k) { return (who.perms || []).indexOf(k) !== -1; })) throw uerr_('You do not have permission for this. Ask the manager.');
+}
+Object.assign(TASK_ACTIONS, {
+  myAccess: function (r, who) { return myAccess_(who); },
+  permsInit: function (r, who) { return permsInit_(who); },
+  permsSave: function (r, who) { return permsSave_(r, who); },
+  sharedPasses: function (r, who) { return sharedPasses_(r, who); }
+});
+/** What the app shows this person. perms null = everything (the manager), or not chosen yet (role employee: the shared passes). */
+function myAccess_(who) {
+  return { ok: true, role: who.manager ? 'manager' : 'employee', name: who.name,
+    perms: who.manager ? null : who.perms || (sharedOff_() ? ['customers'] : null) };
+}
+function permsInit_(who) {
+  needManager_(who);
+  return { ok: true, perms: PERMS, shared: !sharedOff_(), staff: tRows_('TaskStaff').filter(function (e) { return e.Active !== false; })
+    .map(function (e) { return { id: e.Id, name: e.Name, perms: permsOf_(e) }; }) };
+}
+/** perms: the list allowed, or null to go back to "not chosen yet". */
+function permsSave_(r, who) {
+  needManager_(who);
+  if (r.perms !== null && !Array.isArray(r.perms)) throw uerr_('Choose the permissions');
+  return withTaskLock_(function () {
+    const e = tRows_('TaskStaff').filter(function (x) { return x.Id === r.id && x.Active !== false; })[0];
+    if (!e) throw uerr_('Employee not found');
+    if (r.perms && SECTION_PASSES.some(function (k) { const v = P.getProperty(k); return v && passHash_(String(v).trim()) === e.PassHash; }))
+      throw uerr_('This employee\'s pass is the same as a shared section pass. Change it first in Tasks.');
+    e.Perms = r.perms ? JSON.stringify(PERMS.filter(function (k) { return r.perms.indexOf(k) !== -1; })) : '';
+    tPut_('TaskStaff', e);
+    logActivity_('Tasks', 'permissions', e.Name, 0, { perms: permsOf_(e) });
+    return { ok: true, id: e.Id, perms: permsOf_(e) };
+  });
+}
+/** Turns the shared section passes on / off. */
+function sharedPasses_(r, who) {
+  needManager_(who);
+  if (r.on !== true && r.on !== false) throw uerr_('Choose on or off');
+  if (!r.on && isSectionPass_(P.getProperty('MANAGER_PIN'))) throw uerr_('The manager\'s pass is the same as a shared section pass. Change it first from the spreadsheet menu.');
+  if (r.on) P.deleteProperty('SHARED_PASSES'); else P.setProperty('SHARED_PASSES', 'off');
+  logActivity_('Tasks', r.on ? 'section passes on' : 'section passes off', '', 0);
+  return { ok: true, shared: !sharedOff_() };
+}
+
+/* =====================================================================================
  * Monthly evaluation (Tasks tab, "Evaluation"): the social media employee fills her numbers every month (day 23 by
  * default). Each item is achieved when it reaches its target (higher is better, or lower for response time); an item
  * past its sanction limit is flagged. Result = achieved items / all items; target met at PASS % (default 66).
@@ -3632,7 +3746,7 @@ function shipmentsApi_(q) {
   } catch (err) { if (!err.user) logError_('Shipments', q.fn, err); return { error: err.message }; }   // scanning mistakes: shown, not logged
 }
 
-function checkPin(pin) { pin_(pin); return true; }
+function checkPin(pin) { pin_(pin, ['shipments', 'retships']); return true; }
 /** Text typed in the app, written to a sheet: kept as text (a leading = + - @ would otherwise run as a formula). */
 function sheetText_(v) { v = String(v == null ? '' : v).slice(0, 500); return v ? "'" + v : ''; }
 function sh_(name) {
@@ -3641,7 +3755,12 @@ function sh_(name) {
   if (!s) { s = ss.insertSheet(name); s.appendRow(HEAD[name]); s.setFrozenRows(1); }
   return s;
 }
-function pin_(p) { const k = P.getProperty('APP_PIN'); if (!loginOk_('Shipments', !!k && String(p) === k)) throw new Error('Wrong PIN'); }
+/** The login of every Shipments function, and the permission it needs. */
+function pin_(p, need) {
+  const who = sectionWho_('Shipments', 'APP_PIN', p);
+  if (!who) throw new Error('Wrong PIN');
+  needPerm_(who, need);
+}
 function folder_() {
   let id = P.getProperty('PHOTO_FOLDER_ID');
   if (!id) { id = DriveApp.createFolder('Shipment Photos').getId(); P.setProperty('PHOTO_FOLDER_ID', id); }
@@ -3672,7 +3791,7 @@ function needShipPhotos_(photos, force, why) {
 function retKind_(k) { return String(k || '').toLowerCase() === 'rejected' ? 'rejected' : 'received'; }
 const RET_LABEL = { received: ' return', rejected: ' rejected return' };   // added to the carrier in the Shipments sheet
 function saveShipment(pin, tn, photos, note, force) {
-  pin_(pin);
+  pin_(pin, 'shipments');
   if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
   needShipPhotos_(photos, force, 'far');
   // last 10 digits, or the last 9; block misreads: the number must exist in Bosta (or already be ours)
@@ -3705,7 +3824,7 @@ function saveShipment(pin, tn, photos, note, force) {
  *  (kind 'rejected': 2 photos, the shipment and its contents). Does not touch Tracking (that sheet follows outgoing
  *  shipments and their fees). */
 function saveReturn(pin, tn, photos, note, force, kind) {
-  pin_(pin);
+  pin_(pin, 'retships');
   kind = retKind_(kind);
   if (String(tn).replace(/\D/g, '').length < 9) throw uerr_('Need at least 9 digits of the barcode');
   needShipPhotos_(photos, force, kind === 'rejected' ? 'rejected' : 'far');
@@ -3731,7 +3850,7 @@ function saveReturn(pin, tn, photos, note, force, kind) {
 
 /** Other carriers / no tracking: saved to Shipments only (never to Tracking, so Bosta sync ignores it). */
 function saveOther(pin, carrier, ref, photos, note, isReturn, kind, force) {
-  pin_(pin); carrier = String(carrier || '').trim() || 'Other';
+  pin_(pin, isReturn ? 'retships' : 'shipments'); carrier = String(carrier || '').trim() || 'Other';
   kind = retKind_(kind);
   if (isReturn) carrier += RET_LABEL[kind];
   needShipPhotos_(photos, force, isReturn && kind === 'rejected' ? 'rejected' : 'far');
@@ -3756,7 +3875,7 @@ function saveOther(pin, carrier, ref, photos, note, isReturn, kind, force) {
  *  and who. period: 'today' | 'yesterday' | '7' | '30'. text: part of a number or a note. The photos come with
  *  getShipmentThumbs (small thumbnails), only when an entry is opened. */
 function getShipmentLog(pin, period, kind, text) {
-  pin_(pin);
+  pin_(pin, kind === 'ret' ? 'retships' : 'shipments');
   const tz = 'Africa/Cairo', day = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
   const now = new Date(), today = day(now), yest = day(new Date(now.getTime() - 864e5));
   const from = period === 'yesterday' ? yest : period === '30' ? day(new Date(now.getTime() - 29 * 864e5)) : period === '7' ? day(new Date(now.getTime() - 6 * 864e5)) : today;
@@ -3789,7 +3908,7 @@ function getShipmentLog(pin, period, kind, text) {
 }
 /** Small thumbnails of up to 12 photos of the log (Drive files are private), with their Drive links. */
 function getShipmentThumbs(pin, ids) {
-  pin_(pin);
+  pin_(pin, ['shipments', 'retships']);
   // only shipment photos (their ids are in the Shipments sheet): any other Drive file of the owner is refused
   const known = {};
   rows_('Shipments').forEach(function (r) { known[String(r[2])] = 1; });
@@ -3806,7 +3925,7 @@ function getShipmentThumbs(pin, ids) {
 
 /** q = Bosta tracking (last 10 digits used) or any other-carrier reference / OTH- code. */
 function getShipment(pin, q) {
-  pin_(pin); q = String(q).trim().toUpperCase().replace(/\s+/g, '');
+  pin_(pin, ['shipments', 'retships']); q = String(q).trim().toUpperCase().replace(/\s+/g, '');
   const d = q.replace(/\D/g, ''), t10 = d.length >= 10 ? d.slice(-10) : '', t9 = d.length >= 9 ? d.slice(-9) : '';
   // a Bosta number is the last 10 digits of the barcode, or sometimes the last 9
   const rows = rows_('Shipments').filter(r => { const s = String(r[1]).toUpperCase(); return s === q || (t10 && s === t10) || (t9 && s === t9); });

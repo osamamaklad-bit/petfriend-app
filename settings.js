@@ -8,7 +8,8 @@
  * replacements for the browser's confirm() / alert().
  *
  * In the window titled 'Settings' a page gives only its own pass, { key, pass: 'appKey' } (a name of PASSES); the passes
- * of the other sections are added and saved here (owner, 2026-12-23). Other loaded pages hear of a change: pfOnPass.
+ * of the other sections are added and saved here (owner, 2026-12-23). Other loaded pages hear of a change: pfOnPass (access.js). When the person's
+ * own pass opens the sections (access.js), only that pass is asked for.
  *
  * Secret fields show as dots with a Show/Hide button. Text is in English and is
  * translated by i18n.js like the rest of the page.
@@ -35,6 +36,7 @@
     '.pfset .lang{display:flex;gap:6px;margin-top:5px}' +
     '.pfset .hint{display:block;font-weight:400;font-size:12px;color:#6b5f62;margin-top:4px}' +
     '.pfset .fld{font-size:14px;font-weight:600;color:#6b5f62;margin:0 0 12px}' +
+    '.pfset .me{margin:-6px 0 14px;font-size:14px;color:#6b5f62}.pfset .me b{color:#2a1417}.pfset button:disabled{opacity:.55;cursor:default}' +
     '.pflangbtn{font-weight:700!important}' +
     '.pfset .ver{margin:14px 0 0;font-size:12px;color:#6b5f62;text-align:center}' +
     '.pfempty{text-align:center;padding:28px 14px;margin:8px 0;border:2px dashed #b9ecf1;border-radius:14px;color:#6b5f62;grid-column:1/-1}' +
@@ -54,7 +56,7 @@
     '.pfset input:focus{border-color:#ff4a5c}.pfset .ok{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}' +
     '.pfset .ver{color:#8fb0b3}.pfempty{border-color:#27403f;color:#8fb0b3}.pfempty button{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}' +
     '.pfempty.err{border-color:#7a2630;color:#ff8a96}.pfempty.err button{background:transparent;color:#ff8a96;border-color:#7a2630}' +
-    '.pfset .hint{color:#8fb0b3}.pfset .lang button{background:#0f1c1e;border-color:#27403f}.pfset .lang button.on{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}}';
+    '.pfset .hint,.pfset .me{color:#8fb0b3}.pfset .me b{color:#eaf7f8}.pfset .lang button{background:#0f1c1e;border-color:#27403f}.pfset .lang button.on{background:#ff4a5c;border-color:#ff4a5c;color:#1a0508}}';
 
   function addStyle() {
     if (document.getElementById('pfset-css')) return;
@@ -69,13 +71,10 @@
     pin: { label: 'POS pass', numeric: true },
     appKey: { label: 'Orders pass', hint: 'The same pass opens Orders, Check, Purchase orders, Pick list and Today.' },
     pfs_pin: { label: 'Shipments pass', hint: 'The same pass opens Shipments and Return shipments.', numeric: true },
-    pf_tpin: { label: 'Tasks pass', hint: 'The manager\'s pass, or your own pass from the manager.' }
+    pf_tpin: { label: 'Tasks pass', hint: 'The manager\'s pass, or your own pass from the manager. It also opens the sections the manager allowed you.' }
   };
   function savedPass(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
-  /** Another page of the app saved a new pass: fn(new pass). (The page that saved it is not told: it knows.) */
-  window.pfOnPass = function (name, fn) {
-    window.addEventListener('storage', function (e) { if (e.key === name && (e.newValue || '') !== (e.oldValue || '')) fn(e.newValue || ''); });
-  };
+  window.pfSettingsStyle = addStyle;   // the windows of access.js look the same
 
   function pfSettings(opts) {
     addStyle();
@@ -84,6 +83,13 @@
     });
     if (opts.title === 'Settings') Object.keys(PASSES).forEach(function (k) {   // the other sections' passes, after the page's own
       if (!fields.some(function (f) { return f.pass === k; })) fields.push(Object.assign({ key: 'other:' + k, other: k, secret: true, value: savedPass(k) }, PASSES[k]));
+    });
+    // signed in with an own pass that opens the sections: the shared passes are not used, so not asked for (kept as saved)
+    var own1 = opts.title === 'Settings' && window.pfOwnPass(), kept = {};
+    if (own1) fields = fields.filter(function (f) {
+      if (!f.pass && !f.other || (f.pass || f.other) === 'pf_tpin') return true;
+      if (f.pass) kept[f.key] = savedPass(f.pass);
+      return false;
     });
     return new Promise(function (resolve) {
       var d = document.createElement('dialog');
@@ -96,6 +102,18 @@
       h.appendChild(logo);
       h.appendChild(document.createTextNode(opts.title || 'Settings'));
       form.appendChild(h);
+
+      var person = opts.title === 'Settings' ? window.pfMe() : null;
+      if (person) {
+        var wp = document.createElement('p');
+        wp.className = 'me';
+        wp.appendChild(document.createElement('span')).textContent = 'Signed in:';
+        wp.appendChild(document.createTextNode(' '));
+        var wn = wp.appendChild(document.createElement('b'));
+        wn.textContent = person.role === 'manager' ? 'The manager' : person.name;
+        if (person.role !== 'manager') wn.setAttribute('data-no-i18n', '');
+        form.appendChild(wp);
+      }
 
       var inputs = {};
       fields.forEach(function (f) {
@@ -135,6 +153,24 @@
         form.appendChild(lab);
         inputs[f.key] = inp;
       });
+
+      // Who may open what (owner, 2026-12-23): not shown to an employee known by their own pass
+      if (opts.title === 'Settings' && (!person || person.role === 'manager')) {
+        var pf = document.createElement('div');
+        pf.className = 'fld';
+        var pr = document.createElement('div');
+        pr.className = 'lang';
+        var pb = document.createElement('button');
+        pb.type = 'button'; pb.id = 'pfPermBtn'; pb.textContent = 'Employee permissions';
+        pb.disabled = !person;
+        pb.addEventListener('click', function () { d.close(); window.pfPermissions(); });
+        pr.appendChild(pb); pf.appendChild(pr);
+        var ph = document.createElement('small');
+        ph.className = 'hint';
+        ph.textContent = person ? 'Choose what each employee may open.' : 'For the manager: save the manager\'s pass above in "Tasks pass" first.';
+        pf.appendChild(ph);
+        form.appendChild(pf);
+      }
 
       // The Settings window of every tab also holds the language (English / Arabic). It applies at once,
       // and the other tabs follow (they share the saved choice). Not shown in other windows (e.g. Edit expiry).
@@ -220,13 +256,19 @@
       var result = null;
       form.addEventListener('submit', function (e) {
         e.preventDefault();
-        result = {};
+        if (ok.disabled) return;
+        var out = Object.assign({}, kept), tpin = savedPass('pf_tpin');
         fields.forEach(function (f) {
-          var v = inputs[f.key].value.trim();
-          if (!f.other) result[f.key] = v;
-          else if (v !== savedPass(f.other)) { try { localStorage.setItem(f.other, v); } catch (x) {} }
+          var v = inputs[f.key].value.trim(), k = f.other || f.pass;
+          if (!f.other) out[f.key] = v;
+          if (k && v !== savedPass(k)) { try { localStorage.setItem(k, v); } catch (x) {} }
         });
-        d.close();
+        result = out;
+        if (savedPass('pf_tpin') === tpin) { window.pfPassSaved(); d.close(); return; }
+        // another person: ask the server who it is and what they may open, before the page loads (not longer than 8 s)
+        ok.disabled = true; ok.textContent = 'Checking...';
+        Promise.race([window.pfMeRefresh(true, true), new Promise(function (done) { setTimeout(done, 8000); })])
+          .then(function () { window.pfPassSaved(); d.close(); });
       });
       cancel.addEventListener('click', function () { d.close(); });
       d.addEventListener('close', function () { d.remove(); resolve(result); }); // Esc also lands here (cancel)

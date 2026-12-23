@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="PF Orders">
 <title>PFOP Orders</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
-<script src="../settings.js"></script>
+<script src="../access.js"></script><script src="../settings.js"></script>
 <script src="../labels.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
@@ -286,6 +286,7 @@
     .retopts select { flex: 0 1 360px; }
     body.ret main { padding-bottom: 170px; }
   }
+  .modes button.noperm, body.noedit [data-edit], body.noedit [data-bc], body.noedit [data-chk-edit], body.noedit [data-chk-bc] { display: none !important; }   /* not allowed to this employee */
 </style>
 </head>
 <body>
@@ -444,7 +445,7 @@
 
   // ---------- API ----------
   async function api(payload) {
-    const url = apiUrl(), key = store.get('appKey');
+    const url = apiUrl(), key = pfPass('appKey');
     if (!url || !key) { openSettings(); throw new Error(API_URL ? 'Enter the Orders pass in Settings' : 'Set the API URL and Orders pass in Settings'); }
     // No Content-Type header: keeps it a "simple" request so Apps Script needs no CORS preflight
     const res = await fetch(url, { method: 'POST', body: JSON.stringify(Object.assign({ key: key }, payload)) });
@@ -497,7 +498,7 @@
 
   // ---------- open orders list ----------
   async function loadList() {
-    const mode = state.mode, key = store.get('appKey'), cname = mode === 'receive' ? 'pos' : 'orders';
+    const mode = state.mode, key = pfPass('appKey'), cname = mode === 'receive' ? 'pos' : 'orders';
     // shown at once from the copy saved on this phone, then refreshed (owner, 2026-11-30)
     const saved = pfCache.get(cname, key);
     state.listErr = '';
@@ -1674,6 +1675,18 @@
       if ((m === 'fulfill' || m === 'receive') && ready()) loadList();
     }
   }
+  // Employee permissions (access.js; owner, 2026-12-23): only the parts allowed; the server checks every action anyway
+  const MODE_PERM = { fulfill: 'fulfill', 'return': 'returns', receive: 'receive', check: 'check' };
+  const allowedMode = (m) => pfCan(MODE_PERM[m]) ? m : ['fulfill', 'return', 'check'].filter((x) => pfCan(MODE_PERM[x]))[0] || m;
+  function applyAccess() {
+    document.querySelectorAll('#modes button').forEach(function (b) { b.classList.toggle('noperm', !pfCan(MODE_PERM[b.dataset.m])); });
+    document.body.classList.toggle('noedit', !pfCan('edit'));
+  }
+  pfOnAccess(function () {
+    applyAccess();
+    if (!ONLY && allowedMode(state.mode) !== state.mode) { setMode(allowedMode(state.mode), true); if (!isRet() && !isChk() && ready()) loadList(); say(idleMsg()); }
+  });
+  applyAccess();
   $('modes').addEventListener('click', function (e) {
     const b = e.target.closest('button[data-m]');
     if (b) Promise.resolve(setMode(b.dataset.m)).then(autoCam);   // Check chosen in the Orders tab: camera on a phone
@@ -1714,7 +1727,7 @@
 
   // ---------- settings ----------
   function apiUrl() { return API_URL || store.get('apiUrl'); }
-  function ready() { return !!(apiUrl() && store.get('appKey')); }
+  function ready() { return !!(apiUrl() && pfPass('appKey')); }
   async function openSettings() {
     const fields = [];
     if (!API_URL) fields.push({ key: 'apiUrl', label: 'Apps Script web app URL', value: store.get('apiUrl') }); // only if not set in the code above
@@ -1736,7 +1749,7 @@
   // From the Dashboard's tiles (through the main page): show Fulfill or Returns
   window.addEventListener('message', function (e) {
     if (ONLY || e.origin !== location.origin || !e.data || e.data.type !== 'pf-view') return;
-    setMode(e.data.view === 'return' ? 'return' : 'fulfill');
+    setMode(allowedMode(e.data.view === 'return' ? 'return' : 'fulfill'));
   });
   // From the Pick list (through the main page): open an order in Fulfill
   window.addEventListener('message', async function (e) {
@@ -1755,7 +1768,7 @@
     $('pageTitle').textContent = ONLY === 'check' ? 'Check a product' : 'Purchase orders';
     document.title = ONLY === 'check' ? 'PFOP Check' : 'PFOP Purchase Orders';
   } else document.querySelector('#modes button[data-m=receive]').remove();   // Receive has its own tab now
-  setMode(ONLY || (['return', 'check'].indexOf(store.get('mode')) !== -1 ? store.get('mode') : 'fulfill'), true);
+  setMode(ONLY || allowedMode(['return', 'check'].indexOf(store.get('mode')) !== -1 ? store.get('mode') : 'fulfill'), true);
   if (!ready()) { say(isRet() || isChk() || !API_URL ? (API_URL ? 'Open Settings and enter the Orders pass.' : 'Open Settings and enter the API URL and Orders pass.') : '', 'warn'); emptyList(); }
   else if (isRet() || isChk()) say(idleMsg());
   else loadList();

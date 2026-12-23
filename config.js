@@ -5,9 +5,9 @@ window.PF_API_URL = 'https://script.google.com/macros/s/AKfycbxCt3AtTpBYGvVmicXQ
 /* The oldest server (SERVER_VERSION in apps-script/Code.gs) this app works with. Raise it when the app starts using
  * something new on the server: if the live server is older (deploy failed or not finished), every tab shows a warning
  * instead of edits silently not being saved. */
-window.PF_MIN_SERVER = '2026-12-16.3';
+window.PF_MIN_SERVER = '2026-12-23.2';
 /* This app's version, shown at the bottom of every Settings window. Raise it on every release. */
-window.PF_APP_VERSION = '2026-12-23.2';
+window.PF_APP_VERSION = '2026-12-23.3';
 
 /* Clear messages instead of the browser's "Failed to fetch" when the server can't be reached, and instead of
  * "Unexpected token <" when Google answers with a web page (sign-in, quota, error page) instead of data. */
@@ -51,7 +51,7 @@ window.PF_APP_VERSION = '2026-12-23.2';
       var json = res.json.bind(res);
       res.json = function () {
         return res.clone().text().then(function (t) {
-          try { var j = JSON.parse(t); checkServer(j); return j; } catch (e) {
+          try { var j = JSON.parse(t); checkServer(j); if (j && j.error && window.pfRefused) window.pfRefused(String(j.error)); return j; } catch (e) {
             throw new Error('The server sent an unexpected reply. Try again in a minute.');
           }
         }, function () { return json(); });
