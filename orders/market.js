@@ -171,7 +171,7 @@
       if (same) same.qty += qty; else o.lines.push({ sku: sku, name: at('name'), qty: qty, price: price });
     });
     var not = function (m) { return Object.keys(m).filter(function (n) { return !by[n]; }).length; };
-    return { orders: list, before: not(before), out: not(out), codKnown: c.pay >= 0 };
+    return { orders: list, before: not(before), out: not(out), codKnown: c.pay >= 0, shipKnown: c.ship >= 0 };
   }
   window.pfMarketRead = { textRows: textRows, fileRows: fileRows, guess: guess, build: build, money: money, day: day };
 
@@ -187,7 +187,7 @@
     '.mkt .msg2{border-radius:10px;padding:10px 12px;margin:0 0 12px;font-weight:600;white-space:pre-line;overflow-wrap:anywhere}.mkt .msg2.bad{background:var(--bad-bg);color:var(--bad)}' +
     '.mkt .msg2.warn{background:var(--warn-bg);color:var(--warn)}.mkt .msg2.good{background:var(--ok-bg);color:var(--ok)}.mkt .msg2.info{background:var(--soft);color:var(--ink)}' +
     '.mkt .o{border:2px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 10px}.mkt .o.on{border-color:var(--accent)}.mkt .o.done{border-color:var(--ok);background:var(--done-bg)}.mkt .o.stop{border-color:var(--bad)}' +
-    '.mkt .o .top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;font-size:16px;color:var(--ink);min-height:40px;cursor:pointer}.mkt .o .top input{flex:none;width:24px;min-height:24px;height:24px;margin:0;accent-color:var(--accent)}' +
+    '.mkt .top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;font-size:16px;color:var(--ink);min-height:40px;cursor:pointer}.mkt .top input{flex:none;width:24px;min-height:24px;height:24px;margin:0;accent-color:var(--accent)}' +
     '.mkt .o .top b{overflow-wrap:anywhere}.mkt .o .top small{color:var(--muted);font-weight:400}.mkt .tag{font-size:12px;font-weight:700;padding:3px 9px;border-radius:99px;background:#feee00;color:#1f1f1f}.mkt .tag.amazon{background:#ffd699}' +
     '.mkt .l{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0}.mkt .l img,.mkt .l .no{width:44px;height:44px;border-radius:8px;object-fit:cover;background:var(--soft)}' +
     '.mkt .l .n{font-weight:600;font-size:15px;overflow-wrap:anywhere}.mkt .l small{display:block;color:var(--muted);font-size:13px}.mkt small.w{color:var(--warn);font-weight:700}' +
@@ -205,7 +205,7 @@
   }
   var KEY = 'pf_market';
   function saved() {
-    var d = { codTitle: 'COD fee', cod: 12, shipTitle: 'Amazon Shipping', ship: 26, from: '' };
+    var d = { codTitle: 'COD fee', cod: 12, shipTitle: 'Amazon Shipping', ship: 26, shipAll: false, from: '' };
     try { return Object.assign(d, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { return d; }
   }
   var r2 = function (n) { return Math.round(n * 100) / 100; };
@@ -252,12 +252,15 @@
         var ta = el('textarea', '', '', dt); ta.dir = 'ltr'; ta.value = pasted; ta.setAttribute('aria-label', 'Or paste the rows, with their headings');
         var pb = el('button', 'btn', 'Read the pasted rows', dt); pb.type = 'button';
         pb.addEventListener('click', function () { if (!ta.value.trim()) return; pasted = ta.value; fileName = ''; load(textRows(pasted)); });
-        var fs = el('fieldset', '', '', form); el('legend', '', 'Added to Amazon orders', fs);
+        var fs = el('fieldset', '', '', form); el('legend', '', 'Usual Amazon amounts', fs);
+        el('span', 'hint', 'Added only when the file shows them, or when you add them to an order in the review.', fs).style.margin = '0 0 10px';
         [['shipTitle', 'ship', 'Custom shipping'], ['codTitle', 'cod', 'Cash on delivery fee']].forEach(function (x) {
           var l = el('div', 'fld', x[2], fs), r = el('div', 'in', '', l);
           input(r, 'text', cfg[x[0]], x[2], function (v) { cfg[x[0]] = v; keep(); });
           var a = input(r, 'number', cfg[x[1]], 'Amount', function (v) { cfg[x[1]] = v; keep(); }); a.style.flex = '0 0 96px';
         });
+        var all = el('label', 'top all', '', fs), at = el('input', '', '', all); at.type = 'checkbox'; at.checked = !!cfg.shipAll; el('span', '', 'Add the shipping to every Amazon order', all);
+        at.addEventListener('change', function () { cfg.shipAll = at.checked; keep(); });
         var bar = el('div', 'b', '', form);
         var c = el('button', 'c', 'Close', bar); c.type = 'button'; c.addEventListener('click', function () { d.close(); });
         if (rows) { var n = el('button', 'ok', 'Continue', bar); n.type = 'button'; n.addEventListener('click', check); }
@@ -307,7 +310,8 @@
             });
             if (o.kind === 'amazon') {
               if (o.cod) x.custom.push({ title: cfg.codTitle, price: cfg.cod });
-              if (String(cfg.shipTitle).trim()) x.shipping = { title: cfg.shipTitle, price: o.ship || cfg.ship };
+              // neither is on every order (owner, 2026-12-24): only when the file shows it, or added by hand below
+              if (o.ship || cfg.shipAll) x.shipping = { title: String(cfg.shipTitle).trim() || 'Amazon Shipping', price: o.ship || cfg.ship };
             } else if (o.ship) x.shipping = { title: 'Noon Shipping', price: o.ship };
             x.on = !x.exists && !x.stop.length;
             return x;
@@ -328,6 +332,7 @@
         if (have) notes.unshift('Already in Shopify: ' + have);
         if (notes.length) el('div', 'msg2 info', notes.map(T).join('\n'), form);
         if (!read.codKnown && orders.some(function (o) { return o.kind === 'amazon' && o.on; })) el('div', 'msg2 warn', 'The file does not say which Amazon orders are cash on delivery. Tap "＋ Cash on delivery fee" on those orders.', form);
+        if (!read.shipKnown && !cfg.shipAll && orders.some(function (o) { return o.kind === 'amazon' && o.on; })) el('div', 'msg2 warn', 'The file has no shipping amounts. Tap "＋ Custom shipping" on the Amazon orders that have it.', form);
         var list = el('div', '', '', form); list.id = 'mktList';
         // what needs a look first, then the ones to create, then the ones already there
         var rank = function (o) { return o.stop.length && !o.exists ? 0 : o.exists ? 2 : 1; };

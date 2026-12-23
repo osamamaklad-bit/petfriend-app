@@ -201,8 +201,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     is chosen by hand. Amazon's `item-price` is for the whole line (divided by the quantity). Cancelled / shipped / pending
     and Amazon- or Noon-fulfilled rows are left out, and rows before "New orders from this date" (orders typed by hand
     without their number cannot be recognised). The owner's real files were never seen: check with one before changing this.
-  - Amazon orders get custom shipping ("Amazon Shipping" 26) and, when the file says cash on delivery, a custom item ("COD fee"
-    12); names and amounts are changed in the window (`pf_market` on the device), and each order can have more custom items.
+  - Amazon's custom shipping ("Amazon Shipping" 26) and custom item ("COD fee" 12) are NOT on every order (owner, 2026-12-24): each
+    is added only when the file shows it (a shipping amount above 0 / cash on delivery), or by hand on the order in the review;
+    a tick (off by default) adds the shipping to every Amazon order. Names, amounts and the tick: `pf_market` on the device.
   - `marketPreview` (SKUs matched exactly, numbers already in Shopify) changes nothing; `marketCreate` makes ONE order through the
     POS app (`posGql_`, `write_draft_orders`): marketplace price (`priceOverride`), number in the note and PO number, customer
     and address of the last order of that marketplace, tag `confirmed` + payment pending (so it goes on the pick list),
