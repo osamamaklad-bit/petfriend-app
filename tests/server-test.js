@@ -1678,6 +1678,8 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   ctx.__dayOrders = ctx.__dayOrders.filter(x => x.name === '#1002' || x.name === '#1020');
   r = post({ action: 'listOrders', key: 'kkk' });
   check('Duplicates: one order a day = no note', r.orders[0], r.ok && !r.orders[0].dup);
+  ctx.__dayOrders = ['#1030', '#1031'].map(n => ({ name: n, createdAt: at(10), cancelledAt: null, email: null, phone: null, customer: { id: 'N' }, shippingAddress: { name: 'Noon FBP', phone: null } }));
+  check('Duplicates: Noon marketplace orders (customer "Noon FBP") are never flagged', 0, !Object.keys(ctx.dupOrders_([at(9)])).length && /shippingAddress \{ name phone \}/.test(code));
   ctx.__dayFail = true; const errs = sheets.Errors ? sheets.Errors.rows.length : 0;
   r = post({ action: 'listOrders', key: 'kkk' }); const r2 = post({ action: 'getOrder', key: 'kkk', query: '1007' });
   check('Duplicates: a failed check never stops the list or Fulfill', [r.ok, r2.ok], r.ok && r.orders.length && r2.ok && r2.items.length && !r2.order.dup);

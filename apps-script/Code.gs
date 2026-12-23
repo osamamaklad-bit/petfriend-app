@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-23.2';
+const SERVER_VERSION = '2026-12-23.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -405,6 +405,7 @@ function listOrders_() {
 function cairoDay_(t) { return Utilities.formatDate(new Date(t), 'Africa/Cairo', 'yyyy-MM-dd'); }
 function custKeys_(o) {
   const keys = [];
+  if (/(^|\s)(noon|نون)(\s|$)/i.test(String((o.shippingAddress && o.shippingAddress.name) || ''))) return keys;   // "Noon FBP" is a marketplace, not one customer
   if (o.customer && o.customer.id) keys.push('c:' + o.customer.id);
   [o.phone, o.shippingAddress && o.shippingAddress.phone, o.customer && o.customer.phone].forEach(function (p) {
     const d = String(p || '').replace(/\D/g, '');
@@ -425,7 +426,7 @@ function dupOrders_(times) {
   const nodes = shopify_(
     `query OrdersSameDay($q: String!) {
       orders(first: 250, sortKey: CREATED_AT, reverse: true, query: $q) {
-        nodes { name createdAt cancelledAt email phone customer { id } shippingAddress { phone } }
+        nodes { name createdAt cancelledAt email phone customer { id } shippingAddress { name phone } }
       }
     }`,
     { q: "created_at:>='" + since.toISOString().replace(/\.\d+Z$/, 'Z') + "'" }
