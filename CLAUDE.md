@@ -478,7 +478,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
 
 ## Fewer daily requests (owner, 2026-12-19)
 
-Timed triggers slow themselves down in code (`saveOn_`; Script Property `SAVE_REQUESTS=off` turns it all off; direct calls and tests are never slowed): `tgPoll` asks Telegram every 3 min by day, every 15 min 23:00-08:00 Cairo; `scheduledPicklistCheck` every 20 min (inside 10:00-14:00); `syncBosta` runs only 08:00-23:00, reads 2 fee pages and 2 days of Shopify fulfillments, and re-asks Bosta about shipments it already answered for only every 3rd hour (`lazy`). Screens: Pick list refreshes every 3 min, Dashboard every 5 min. The triggers themselves are unchanged (no reinstall needed).
+Timed triggers slow themselves down in code (`saveOn_`; Script Property `SAVE_REQUESTS=off` turns it all off; direct calls and tests are never slowed): `tgPoll` asks Telegram every 5 min by day, every 15 min 23:00-08:00 Cairo; `scheduledPicklistCheck` every 20 min (inside 10:00-14:00); `syncBosta` runs only 08:00-23:00, reads 2 fee pages and 2 days of Shopify fulfillments, and re-asks Bosta about shipments it already answered for only every 3rd hour (`lazy`). Screens: Pick list refreshes every 3 min, Dashboard every 5 min, both through `pfAutoRefresh` (settings.js): nothing while hidden or untouched for 5 min, at once on return. The triggers themselves are unchanged (no reinstall needed).
+
+Barcodes of an order's / PO's items are remembered 2 hours (`addBarcodes_`, `bc_<variant>`; never stock, orders or weights): not used when the first barcode changed, dropped when the app adds one, and a scan that matches nothing asks Shopify again (`itemCodes`, `recheckCodes`). The mail reader's timer skips 23:00-08:00 (only once its new `Code.gs` is pasted by hand).
 
 ## Security rules (review 2026-11-29)
 

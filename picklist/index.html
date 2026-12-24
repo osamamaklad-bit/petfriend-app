@@ -567,8 +567,8 @@
     if (e.data !== 'pf-show' || !state.current || state.busy) return;
     api({ action: 'getPickList', id: state.current.id }).then(function (d) { if (state.current && d.pickList.id === state.current.id) { state.current = d.pickList; render(); } }).catch(function () {});
   });
-  // while this screen is open, look for new pick lists every 3 minutes
-  setInterval(function () { if (shown && pfPass('appKey') && !document.hidden) loadLists(true); }, 180000);
+  // while this screen is in use, look for new pick lists every 3 minutes
+  pfAutoRefresh(180000, function () { if (!shown || !pfPass('appKey')) return false; loadLists(true); });
 
   async function openSettings() {
     const v = await pfSettings({ title: 'Settings', fields: [{ key: 'appKey', pass: 'appKey' }] });

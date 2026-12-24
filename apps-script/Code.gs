@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-24.3';
+const SERVER_VERSION = '2026-12-24.4';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -315,7 +315,8 @@ function posToday_() {
 
 const ORDER_ACTIONS = {
   listOrders: function () { return listOrders_(); },
-  getOrder: function (r) { return getOrder_(r.query, r.allowDone); },
+  getOrder: function (r) { return getOrder_(r.query, r.allowDone, r.fresh); },
+  itemCodes: function (r) { return itemCodes_(r); },
   addOrderTracking: function (r) { return addOrderTracking_(r.orderName, r.tracking, r.notify, r.photo); },
   fulfill: function (r) { return fulfill_(r.items, r.notify, r.orderName, r.tracking, r.photo, r.carrier); },
   checkWaybill: function (r) { return checkWaybill_(r.code, r.orderName); },
@@ -353,7 +354,7 @@ const ORDER_ACTIONS = {
 /* The permission each Orders action needs (any one of a list). An action missing here is refused to employees who log in
  * with their own pass, so a new action is never open by accident: add it here too (a test checks it). */
 const ORDER_PERMS = {
-  listOrders: 'fulfill', getOrder: 'fulfill', addOrderTracking: 'fulfill', fulfill: 'fulfill', checkWaybill: 'fulfill',
+  listOrders: 'fulfill', getOrder: 'fulfill', itemCodes: ['fulfill', 'returns', 'receive'], addOrderTracking: 'fulfill', fulfill: 'fulfill', checkWaybill: 'fulfill',
   findMarketOrder: ['fulfill', 'returns'], setMarketNumber: 'fulfill', marketPreview: 'market', marketCreate: 'market',
   setMarketSku: 'market', marketMailList: 'market', marketMailHide: 'market', noonPrices: 'market', setNoonPrices: 'market',
   getReturnable: 'returns', processReturn: 'returns',
@@ -960,7 +961,7 @@ function dupOrders_(times) {
 
 /** A custom line that is only money (Amazon "COD fee"), not a thing to put in the parcel. */
 function feeName_(title) { return /(^|\s)fees?(\s|$)|رسوم/i.test(String(title || '')); }
-function getOrder_(raw, allowDone) {
+function getOrder_(raw, allowDone, fresh) {
   const q = String(raw || '').trim().replace(/^#/, '');
   if (!q) return { ok: false, error: 'Enter an order number' };
 
@@ -1033,7 +1034,7 @@ function getOrder_(raw, allowDone) {
     }
     return { ok: false, error: 'Order ' + order.name + ' has nothing left to fulfill (' + order.displayFulfillmentStatus + ')' };
   }
-  addBarcodes_(items);
+  addBarcodes_(items, fresh);
   const out = { id: order.id, name: order.name, market: market, isMarket: isMarket };
   try { const dup = dupOrders_([order.createdAt])[order.name]; if (dup) out.dup = dup; } catch (err) { /* never stops Fulfill */ }
   return { ok: true, order: out, items: items };
@@ -1229,7 +1230,7 @@ function getReturnable_(body) {
     });
   });
 
-  addBarcodes_(items);
+  addBarcodes_(items, body.fresh);
   return { ok: true, order: { id: order.id, name: order.name }, items: items };
 }
 
@@ -1491,16 +1492,41 @@ function barcodes_(v) {
   return [v.barcode].concat(((v.barcodes && v.barcodes.nodes) || []).map(function (b) { return b && b.value; }))
     .map(function (b) { return String(b || '').trim(); }).filter(function (b, i, a) { return b && a.indexOf(b) === i; });
 }
+/* Barcodes are remembered for 2 hours (owner, 2026-12-24: fewer requests). Only the barcode list: stock, orders and weights
+ * are always read live. A remembered list is not used when the variant's first barcode changed, it is dropped when the app
+ * adds a barcode, and a scan that matches nothing asks Shopify again (`itemCodes`). */
+const BARCODE_CACHE_SECONDS = 2 * 60 * 60;
+/** A scan matched no item: these variants' barcodes, read from Shopify now. */
+function itemCodes_(r) {
+  const items = (Array.isArray(r.variantIds) ? r.variantIds : []).slice(0, 250)
+    .filter(function (id) { return /^gid:\/\/shopify\/ProductVariant\/\d+$/.test(String(id)); }).map(function (id) { return { variantId: String(id) }; });
+  addBarcodes_(items, true);
+  return { ok: true, items: items };
+}
 /** Adds `barcodes` (all of the variant's barcodes) to items that have a variantId. Asked separately, 50 variants at a
  *  time, so the big order / purchase order queries stay under Shopify's query-cost limit. If it fails, scanning still
  *  works with the first barcode. */
-function addBarcodes_(items) {
-  const ids = items.map(function (i) { return i.variantId; }).filter(function (id, k, a) { return id && a.indexOf(id) === k; });
-  const by = {};
+function addBarcodes_(items, fresh) {
+  const cache = CacheService.getScriptCache(), by = {}, first = {};
+  items.forEach(function (i) { if (i.variantId) first[i.variantId] = i.barcode; });
+  const ids = items.map(function (i) { return i.variantId; }).filter(function (id, k, a) { return id && a.indexOf(id) === k; })
+    .filter(function (id) {
+      if (fresh) return true;
+      let hit = null;
+      try { hit = JSON.parse(cache.get('bc_' + id) || 'null'); } catch (e) {}
+      if (!hit || (first[id] && hit[0] !== String(first[id]).trim())) return true;
+      by[id] = hit;
+      return false;
+    });
   try {
     for (let k = 0; k < ids.length; k += 50) {
       shopifyAt_(RECEIVE_API, 'query($ids: [ID!]!) { nodes(ids: $ids) { ... on ProductVariant { id barcode barcodes(first: 10) { nodes { value } } } } }',
-        { ids: ids.slice(k, k + 50) }).nodes.forEach(function (n) { if (n && n.id) by[n.id] = barcodes_(n); });
+        { ids: ids.slice(k, k + 50) }).nodes.forEach(function (n) {
+          if (!n || !n.id) return;
+          by[n.id] = barcodes_(n);
+          if (by[n.id].length) cache.put('bc_' + n.id, JSON.stringify(by[n.id]), BARCODE_CACHE_SECONDS);
+          else cache.remove('bc_' + n.id);
+        });
     }
   } catch (e) { console.warn('addBarcodes_', e.message); }
   items.forEach(function (i) { i.barcodes = by[i.variantId] || (i.barcode ? [i.barcode] : []); });
@@ -1610,7 +1636,7 @@ function getPO_(body) {
     }
   });
   if (!items.length) throw uerr_('Purchase order ' + po.name + ' has nothing left to receive');
-  addBarcodes_(items);
+  addBarcodes_(items, body.fresh);
   return {
     ok: true,
     order: { id: po.id, name: po.name, supplier: po.origin && po.origin.supplierName || '', location: po.destination && po.destination.name || '',
@@ -1843,7 +1869,7 @@ function addPOBarcode_(r) {
   const code = barcodeCode_(r), vid = String(r.variantId);
   if (!r.po) throw new Error('Missing purchase order');
   // only an item still waiting on this purchase order
-  const po = getPO_({ query: r.po });
+  const po = getPO_({ query: r.po, fresh: true });
   const line = po.items.filter(function (i) { return i.variantId === vid; })[0];
   if (!line) throw uerr_('This item is not waiting to be received on ' + po.order.name);
   return addVariantBarcode_(vid, code, { where: 'receive', po: po.order.name, title: line.title, sku: line.sku || '',
@@ -1884,6 +1910,7 @@ function addVariantBarcode_(vid, code, o) {
       ' productVariants { id barcode barcodes(first: 20) { nodes { value } } } userErrors { field message } } }',
       { p: cur.product.id, v: [{ id: vid, barcodes: list }] }).productVariantsBulkUpdate;
     userErrors_(m.userErrors);
+    CacheService.getScriptCache().remove('bc_' + vid);
     const saved = (m.productVariants || []).filter(function (v) { return v.id === vid; })[0];
     const now = saved ? barcodes_(saved) : before.concat([code]);
     logEdits_({ where: o.where, po: o.po, title: title, sku: sku }, [{ field: 'Barcode (added)', from: before.join(', '), to: code }]);
@@ -2365,7 +2392,7 @@ function createPickListNow() {
 
 /** Time trigger: every 10 minutes, 10:00 to before 14:00, not on Fridays (script time zone). */
 /* Fewer daily requests (owner, 2026-12-19). Time triggers (a trigger passes an event object) slow themselves down:
- * the Telegram inbox every 3 min by day and every 15 min at night (23:00-08:00 Cairo), the automatic pick list check every
+ * the Telegram inbox every 5 min by day and every 15 min at night (23:00-08:00 Cairo), the automatic pick list check every
  * 20 min, the Bosta check only 08:00-23:00 with a lighter read (2 fee pages, 2 days of Shopify fulfillments, and a shipment
  * Bosta already answered for is asked again only every 3rd hour). Script Property SAVE_REQUESTS = off turns all of this off. */
 function saveOn_() { return String(P.getProperty('SAVE_REQUESTS') || '').toLowerCase() !== 'off'; }
@@ -3251,7 +3278,7 @@ function sendOpenList_(emp, head) {
 /** Time trigger, every minute (it skips itself, see saveOn_): the bot's new messages (employees linking with /start <code>, /tasks) and "done" taps. */
 function tgPoll(e) {
   if (!P.getProperty('TELEGRAM_BOT_TOKEN')) return;
-  if (isTrigger_(e) && saveOn_() && throttled_('tgpoll', quietHour_(cairoHour_()) ? 14 * 60 : 150)) return;   // 3 min by day, 15 min at night
+  if (isTrigger_(e) && saveOn_() && throttled_('tgpoll', quietHour_(cairoHour_()) ? 14 * 60 : 270)) return;   // 5 min by day, 15 min at night
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(2000)) return;                       // the previous run is still busy
   let ups;

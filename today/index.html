@@ -397,7 +397,7 @@
     if (e.data === 'pf-hide') shown = false;
     if (e.data === 'pf-show') { shown = true; if (DASH) { load(true); loadExp(); loadBulky(); } }
   });
-  setInterval(function () { if (DASH && shown && !document.hidden && pfPass('appKey')) load(true); }, 300000);
+  if (DASH) pfAutoRefresh(300000, function () { if (!shown || !pfPass('appKey')) return false; load(true); });
   [['errors', 'errors'], ['bkList', 'bulky'], ['expList', 'expiry']].forEach(function (x) { pfFold($(x[0]), x[1]); });
   if (DASH) { load(); loadExp(); loadBulky(); }
 })();
