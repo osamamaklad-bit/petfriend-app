@@ -53,7 +53,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     a customer-service action starts with `req`. Hiding buttons (`pfCan`, `pfCanTab`) is only for clarity.
   - The shared passes keep full access until the manager turns them off there (`SHARED_PASSES` = `off`, can be turned on
     again). Then an old phone gets "The section passes are turned off" and is not counted as a wrong try. The manager's pass
-    always opens everything and is reset from the sheet menu, so the owner cannot be locked out. A pass of a person can
+    always opens everything and is reset in Script Properties (`MANAGER_PIN`), so the owner cannot be locked out. A pass of a person can
     never equal a section pass.
   - Pages send `pfPass('appKey' | 'pin' | 'pfs_pin')`, never the saved value: it is the own pass when that opens the
     sections. Who it is comes from `myAccess`, kept in `pf_me`, asked again after 10 min, when a pass is saved or when the
@@ -141,6 +141,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - POs are listed newest first. No visible remove button: a long press on a PO selects it and shows Remove /
     Cancel. "Remove" only hides a PO in the app (`setPOHidden`, sheet `HiddenPOs`): Shopify's API
     cannot delete or cancel a purchase order. "Show removed purchase orders" brings it back.
+  - A receive that stops half way (2026-12-24): what was recorded is still logged, counted in the bonus and told to the group
+    (`receiveFinish_`); the same `requestId` sent again counts only the rest, and a finished one gives its saved answer.
   - Over-receiving is allowed: the extra is added with `inventoryAdjustQuantities`, reason `received`.
   - New barcode on arrival (owner, 2026-12-02): "＋ Barcode" on each item of an open PO (`addPOBarcode`: `po`,
     `variantId`, `code`) ADDS the code to the variant's barcodes (`productVariantsBulkUpdate` with the whole `barcodes`
@@ -214,9 +216,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     person tapping Create.
     - `mail-reader/` is a SEPARATE Apps Script project (gmail.readonly), copied by hand (README, "Orders from e-mails"), never
       deployed by the workflow. **Never add a mail permission to `apps-script/`**: it would stop the live app until authorized.
-      Every 15 min it POSTs `mailOrders` (own key `MARKET_MAIL_KEY`, sheet menu "ربط قارئ إيميلات الطلبات"): number, date, SKU,
+      Every 15 min it POSTs `mailOrders` (own key `MARKET_MAIL_KEY`): number, date, SKU,
       name, quantity and amounts only, never buyers' data. The key is pasted in Settings > "Order e-mail reader" (manager only;
-      `mailKeySave`): the live script ("PFOP") is standalone, so the sheet menu "بتفريند" does NOT show in the spreadsheet. Real senders only, by the address, not the display name.
+      `mailKeySave`): the live script ("PFOP") is standalone, so a spreadsheet menu can never show; the old menu was removed 2026-12-24, never send the owner to one. Real senders only, by the address, not the display name.
     - `pfMailOrders` is in `orders/market-mail.js` AND `mail-reader/Code.gs` (a test compares them): change both, and tell the
       owner to copy the reader again. Tests use made-up order numbers only.
     - Noon's e-mail has no price or quantity: 1 piece per row and the last price sold on Noon, both to be reviewed. Amazon's
@@ -252,8 +254,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - It is published in the app only, saved in the `PickLists` sheet.
   - Automatic: 10:00–14:00, not on Fridays. The 10:00 list collects everything waiting, then a new list whenever
     new orders qualify. A manual "Create pick list now" button also exists.
+  - Quantities are `currentQuantity` (what is on the order now); `quantity` still counts pieces removed or refunded. Orders of
+    more than 40 lines are read to the end (`pickMoreLines_`).
   - Eligible order: open, not cancelled, unfulfilled, and either paid, or tagged `confirmed` without `not confirmed yet`.
-- POS: every sale carries a `saleId`, so a retried sale never creates a second order. The POS logs in with its own app
+- POS: every sale carries a `saleId`, so a retried sale never creates a second order: the draft is remembered before
+  it is completed (`POS_DRAFTS`, last 20) and a retry goes on with it. Once Shopify made the order the sale never fails: when closing
+  it fails twice the reply has `open: true`, the POS says to fulfill it from Orders, and one Errors line is written. The POS logs in with its own app
   (`SHOP`, `CLIENT_ID`, `CLIENT_SECRET`; SHOP in any form); if Shopify refuses that login it uses the Orders app login for
   the same store (one Errors line, retried after an hour). Shopify web pages give a clear error, never "Unexpected token". POS search (`posSearch_`) looks numbers up in every stored form
   (`codeForms_`, like Check: with / without leading zeros, UPC-A 12 ↔ EAN-13; owner, 2026-12-14: label 0787269030978 found in
@@ -272,13 +278,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   only on Saturday, once a day: `EXPIRY_ALERT_LAST`; installed by itself from the hourly `syncBosta` via
   `ensureExpiryTrigger_`). Lists products IN STOCK that have expired or expire within `EXPIRY_ALERT_DAYS` (default 30),
   each with date, days, stock and bin, + a count of the rest within 90 days; split into several messages under
-  Telegram's limit. Sheet menu "إرسال تنبيه الصلاحية الآن" (`menuExpiryAlert`) sends it at once.
+  Telegram's limit. `sendExpiryAlertNow` (editor) sends it at once.
 - Bosta bulky check (`syncBosta`, hourly trigger from `installTrigger`): new shipments come into `Tracking` from
   shipment photos, the Bosta wallet feed (`BOSTA_FEES_URL`, up to `BOSTA_FEES_PAGES` pages, default 5) and Bosta
   numbers on Shopify fulfillments (last 7 days). Checked newest first; sizes matching `FLAG_REGEX` (default
   `bulky`) go to `Bulky`. Each run saves `BOSTA_LAST_SYNC` (shown in Today); failures give one Errors line per run.
   Bulky shipments of the last 14 days: Today section (`bulkyList`, read-only, + job status) and "Check with Bosta now" /
-  sheet menu `bulkyLast14Days` (`bulkyCheck` → `bulkyBackfill_` starts a BACKGROUND job `bulkyJob` (one-off triggers;
+  `bulkyLast14Days` in the editor (`bulkyCheck` → `bulkyBackfill_` starts a BACKGROUND job `bulkyJob` (one-off triggers;
   a web request is stopped after 6 min): imports from Bosta's own list (`importFromBostaList_`, deliveries/search,
   newest first, `BOSTA_SEARCH_URL` to change it; the endpoint is not in Bosta's public docs, so a failure is reported,
   not guessed), the wallet feed (more pages) and Shopify fulfillments (paged), then checks in rounds of 4.5 min that go
@@ -398,15 +404,14 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   never breaks an action and is never logged to Errors (it would notify again).
 - Secrets: the Apps Script Project Settings page saves ALL Script Properties at once, so a stale page / second tab puts
   old secrets back (seen with CLIENT_SECRET, also in the owner's other projects; the live project only has Code.js and
-  appsscript.json, and the code never writes secrets). The spreadsheet menu "بتفريند" (`onOpen`, `menuSetPosLogin`,
-  `menuSetOrdersLogin`) checks a Client ID / secret with Shopify (`setShopifyLogin_`) and saves only if accepted.
+  appsscript.json, and the code never writes secrets). Reload that page before changing anything on it.
   `watchSecrets_` (hourly in `syncBosta`, and when the POS login is refused) keeps fingerprints (never values) in
   `SECRET_WATCH` and logs to Errors (+ Telegram) when a watched secret changes or goes back to an older value.
   Secrets are always read fresh from Script Properties; saved Shopify tokens are keyed by a fingerprint of their
   Client ID + secret (`tokKey_`), so a changed secret never reuses a token made from the old one, and the POS leaves
   the Orders app fallback as soon as its own secret changes.
 - Tasks (own tab, `tasks/index.html`; server `TASK_ACTIONS`, body `{action, tpin}`): staff tasks with Telegram.
-  - "Tasks pass": the manager's (`MANAGER_PIN`, set from the sheet menu) sees and edits everything; each employee has
+  - "Tasks pass": the manager's (`MANAGER_PIN`, set in Script Properties) sees and edits everything; each employee has
     their own pass, set by the manager in the app and stored only as a salted SHA-256 hash (`TASK_SALT`), and sees only
     their own tasks. Typing mistakes (`uerr_`) are shown in the app, never logged to Errors / Telegram.
   - Sheets `TaskStaff`, `Tasks`, `TaskRepeats`. One-time tasks have a due date (+ optional time); recurring tasks are
@@ -416,7 +421,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     are sent to them with a "✅ خلصت" button; every morning a summary of their open tasks with buttons. `tgPoll`
     (every minute, `getUpdates` with `TG_OFFSET`) handles /start, /tasks and the buttons (only the task's own employee
     can finish it); a finished task is announced in the group (kind `tasks`). Triggers: `installTasksTriggers`
-    (sheet menu). `tgPoll` reads the bot's messages, so group ids seen are kept in `TG_SEEN_GROUPS` for `telegramFindChat`.
+    (editor). `tgPoll` reads the bot's messages, so group ids seen are kept in `TG_SEEN_GROUPS` for `telegramFindChat`.
   - Manual reminders (manager only, on top of the automatic notices): "🔔 Remind" on an open task (`taskRemind`, optional
     message, sent again with the done button, copy to the group, counted in `Reminders` / `LastReminder`) and
     "🔔 Remind about all tasks" on an employee (`staffRemind`, the open-task list with buttons). An employee who has not
@@ -466,7 +471,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   finished tasks, and one morning list of everyone's open tasks.
 - Returns don't refund money; refunds are done in Shopify admin.
 - Returns (owner, 2026-12-03): a PARTIAL return is fine (only the items scanned are returned; the rest stay on the
-  order). Returned items are ALWAYS restocked (no Restock choice; the server ignores `restock`). A DAMAGED piece is not
+  order). Returned items are ALWAYS restocked (no Restock choice; the server ignores `restock`). The app sends a `requestId`: the
+  same return sent again is made once, and one that stopped before restocking goes on from there (`returnMake_`). A DAMAGED piece is not
   returned at all: it stays on the order as if it never came back, never restocked. On each item, "Damaged" + / −
   (the item must be scanned first) moves a scanned piece from "to return" to "damaged" and back. `processReturn` takes
   `damaged` ([{fliId, qty, title, sku}]) and `damagedPhotos` (OPTIONAL, ≤5, never required): the group is told

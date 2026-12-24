@@ -161,7 +161,9 @@ $('pay').onclick = async () => {
     if (!pendingSale || pendingSale.sig !== sig) pendingSale = { sig, id: newSaleId() };
     const o = await api('sale', { items, discountType: $('dtype').value, discountValue: disc, saleId: pendingSale.id });
     pendingSale = null;
-    receipt(o, cash); say('Sale ' + o.name + ' saved'); if (window.pfToast) pfToast('Sale ' + o.name + ' saved', 'ok');
+    receipt(o, cash);
+    if (o.open) say('Sale ' + o.name + ' is saved, but it was not closed in Shopify. Fulfill it from Orders.', 'bad');   // paid, but its stock is not deducted yet
+    else { say('Sale ' + o.name + ' saved'); if (window.pfToast) pfToast('Sale ' + o.name + ' saved', 'ok'); }
     cart = []; $('cash').value = $('disc').value = ''; render(); window.print();
   } catch (e) { say(e.message, 'bad'); }
   $('pay').disabled = false; if (!pfMobile()) $('q').focus();
