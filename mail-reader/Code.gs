@@ -5,8 +5,8 @@
  * Noon and Amazon, and sends the app only: order number, date, SKU, product name, quantity and amounts.
  * Nothing is made in Shopify: the orders wait in the app for a person to review them.
  *
- * Setup (once): see README, "Orders from e-mails". Run install, copy the key from the log into the sheet menu
- * "بتفريند" > "ربط قارئ إيميلات الطلبات". Run uninstall to stop it.
+ * Setup (once): see README, "Orders from e-mails". Run install, copy the key from the log into the app:
+ * Settings > "Order e-mail reader". Run uninstall to stop it.
  */
 const APP_URL = 'https://script.google.com/macros/s/AKfycbxCt3AtTpBYGvVmicXQqvrPXNKkVCU82GdjSPIo5SWBfdD5N9b7wbByvUmCwR_fF6rv/exec';   // config.js, PF_API_URL
 const EVERY_MINUTES = 15;
@@ -20,7 +20,7 @@ function install() {
   if (!P.getProperty('START')) P.setProperty('START', String(Date.now()));
   uninstall();
   ScriptApp.newTrigger('readMail').timeBased().everyMinutes(EVERY_MINUTES).create();
-  Logger.log('المفتاح (انسخه إلى قائمة "بتفريند" في ملف جوجل شيت):');
+  Logger.log('المفتاح (الصقه في التطبيق: الإعدادات > قارئ إيميلات الطلبات):');
   Logger.log(P.getProperty('KEY'));
 }
 function uninstall() {

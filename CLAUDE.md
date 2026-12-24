@@ -215,7 +215,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     - `mail-reader/` is a SEPARATE Apps Script project (gmail.readonly), copied by hand (README, "Orders from e-mails"), never
       deployed by the workflow. **Never add a mail permission to `apps-script/`**: it would stop the live app until authorized.
       Every 15 min it POSTs `mailOrders` (own key `MARKET_MAIL_KEY`, sheet menu "ربط قارئ إيميلات الطلبات"): number, date, SKU,
-      name, quantity and amounts only, never buyers' data. Real senders only, by the address, not the display name.
+      name, quantity and amounts only, never buyers' data. The key is pasted in Settings > "Order e-mail reader" (manager only;
+      `mailKeySave`): the live script ("PFOP") is standalone, so the sheet menu "بتفريند" does NOT show in the spreadsheet. Real senders only, by the address, not the display name.
     - `pfMailOrders` is in `orders/market-mail.js` AND `mail-reader/Code.gs` (a test compares them): change both, and tell the
       owner to copy the reader again. Tests use made-up order numbers only.
     - Noon's e-mail has no price or quantity: 1 piece per row and the last price sold on Noon, both to be reviewed. Amazon's

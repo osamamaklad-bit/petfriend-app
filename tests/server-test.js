@@ -1755,6 +1755,12 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
 
   r = boss({ action: 'permsSave', id: hany, perms: ['fulfill', 'shipments', 'made-up'] });
   check('Perms: the manager chooses; unknown names are dropped', r, r.ok && r.perms.join() === 'fulfill,shipments');
+  const mk = 'k'.repeat(40), hadKey = props.MARKET_MAIL_KEY;
+  check('Mail key: only the manager, only a whole key, never sent back', 0, /Only the manager/.test(post({ action: 'mailKeySave', tpin: 'hany1', key: mk }).error) && /Only the manager/.test(post({ action: 'mailKeyInit', tpin: 'hany1' }).error) &&
+    /not the whole key/.test(boss({ action: 'mailKeySave', key: 'short' }).error) && props.MARKET_MAIL_KEY === hadKey);
+  r = boss({ action: 'mailKeySave', key: ' ' + mk + ' ' });
+  check('Mail key: saved from Settings, the reader is then accepted', r, r.ok && r.connected && !r.last && JSON.stringify(r).indexOf(mk) === -1 && post({ action: 'mailOrders', key: mk, orders: [] }).ok && !!boss({ action: 'mailKeyInit' }).last);
+  if (hadKey) props.MARKET_MAIL_KEY = hadKey; else delete props.MARKET_MAIL_KEY; delete props.MARKET_MAIL_LAST;
   r = boss({ action: 'permsInit' });
   check('Perms: the list shows each employee, never a pass', r, r.ok && r.shared === true && r.staff.some(x => x.id === hany && x.perms.length === 2) && !/hash|hany1/i.test(JSON.stringify(r)));
   check('Perms: the own pass opens what is allowed', 0, O('listOrders', 'hany1').ok && S('checkPin', 'hany1').result === true && S('getShipmentLog', 'hany1', 'today', 'out').result);
