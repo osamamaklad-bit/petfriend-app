@@ -92,6 +92,8 @@ function shopifyAnswer(url, body, headers) {
   if (/inventoryShipmentMarkInTransit/.test(q)) { ctx.__marked = (ctx.__marked || []).concat([body.variables.id]); return { data: { inventoryShipmentMarkInTransit: { inventoryShipment: { id: body.variables.id, status: 'IN_TRANSIT' }, userErrors: [] } } }; }
   if (/MarketSkus/.test(q)) { ctx.__skuQ = (ctx.__skuQ || []).concat([body.variables.q]); const v = (id, sku, price, status) => ({ id: 'gid://shopify/ProductVariant/' + id, displayName: 'Product ' + sku, sku, price, inventoryQuantity: 5, product: { status: status || 'ACTIVE', featuredMedia: null } });
     return { data: { productVariants: { nodes: [v(1, '4311011', '375.00'), v(2, '0911280', '500.00'), v(3, 'TWIN', '10.00'), v(4, 'twin', '11.00'), v(5, '801097', '90.00'), v(6, '801097', '95.00', 'ARCHIVED'), v(7, '43110111', '1.00')] } } }; }
+  if (/MarketVariants/.test(q)) return { data: { nodes: body.variables.ids.map(id => /\/404$/.test(id) ? null : { id, displayName: 'KittyCalm', sku: '4311011', price: '349.00', inventoryQuantity: 5, product: { status: 'ACTIVE', featuredMedia: null } }) } };
+  if (/MarketRecent/.test(q)) { if (ctx.__recentFail) return { errors: [{ message: 'boom' }] }; return { data: { orders: { nodes: (ctx.__recent || {})[body.variables.q] || [] } } }; }
   if (/MarketBuyer/.test(q)) { if (ctx.__buyerFail) return { errors: [{ message: 'boom' }] }; return { data: { orders: { nodes: [
     { customer: { id: 'gid://shopify/Customer/1' }, shippingAddress: { name: 'Sara Ali', firstName: 'Sara', city: 'Giza', countryCodeV2: 'EG' } },
     { customer: { id: 'gid://shopify/Customer/7' }, shippingAddress: { name: 'Amazon FBM', firstName: 'Amazon', lastName: 'FBM', address1: '.', city: 'Alexandria', provinceCode: 'ALX', countryCodeV2: 'EG', zip: null, phone: null } }] } } }; }
@@ -1884,6 +1886,103 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Market file: a cancelled order can be made again, its number moves to the new one', r, r.ok && !r.existed && M('findMarketOrder', { number: A }).order === r.order);
   check('Market file: a fee line is only money; other custom items are packed', 0, vm.runInContext("feeName_('COD fee') && feeName_('COD Fee') && feeName_('رسوم الدفع') && !feeName_('Coffee toy') && !feeName_('Cat feeder')", ctx));
   delete ctx.__noteOrders;
+}
+
+// ---- Noon / Amazon orders from e-mails (samples made up in the real layout, no buyer data in them)
+{
+  const path = require('path'), root = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8');
+  const part = t => (/\/\/ >>> pfMailOrders\n[\s\S]*\/\/ <<< pfMailOrders/.exec(t) || [''])[0];
+  const src = part(read('orders/market-mail.js')), readerCode = read('mail-reader/Code.gs');
+  check('Mail: the app and the reader use the same function', src.length, src.length > 1000 && src === part(readerCode));
+  const mail = vm.runInNewContext('(function(){' + src + '\nreturn pfMailOrders;})()');
+  const amz = (no, rest) => 'Congratulations, you have a new order on Amazon! Your customer is expecting this to ship by 24/12/2026.\nPlease review your order:\n\nOrder Details\n\nOrder ID: ' + no +
+    '\nOrder date: 24/12/2026\nPlease ship this order using: Standard Shipping\n\nShip by: 24/12/2026\n' + rest;
+  const item = (sku, q, p, tail) => 'Item: KittyCalm for cats 50 ml\nCondition: New\nSKU: ' + sku + '\nQuantity: ' + q + '\nPrice: EGP ' + p + '\n' + (tail || '');
+  const A = '406-1111111-1111111', one = amz(A, item('eyada00125457675', 1, '375.00', 'Shipping: EGP 26.00\nAmazon fees: -EGP 64.00\nYour earnings: EGP 337.00'));
+  let o = mail(one)[0];
+  check('Mail: Amazon: number, date, SKU, quantity, price, shipping; fees and earnings are not order lines', o, mail(one).length === 1 && o.number === A && o.kind === 'amazon' && o.date === '2026-12-24' && o.ship === 26 && o.codFee === null &&
+    !o.extras.length && !o.check && JSON.stringify(o.lines) === '[{"sku":"eyada00125457675","name":"KittyCalm for cats 50 ml","qty":1,"price":375}]');
+  o = mail(amz(A, item('S1', 2, '750.00', 'Shipping: EGP 26.00\nAmazon fees: -EGP 100.00\nYour earnings: EGP 676.00')))[0];
+  const u = mail(amz(A, item('S1', 2, '375.00', 'Shipping: EGP 26.00\nAmazon fees: -EGP 100.00\nYour earnings: EGP 676.00')))[0];
+  check('Mail: Amazon: two pieces: the price is for the line or for one piece, told by the earnings', [o, u], o.lines[0].price === 375 && !o.check && u.lines[0].price === 375 && !u.check);
+  o = mail(amz(A, item('S1', 2, '750.00', 'Shipping: EGP 26.00')))[0];
+  check('Mail: Amazon: two pieces and no earnings: a person must check', o, o.check);
+  o = mail(amz(A, item('S1', 1, '1,375.00', 'Shipping: EGP 26.00\nCOD fee: EGP 12.00\nAmazon fees: -EGP 64.00\nYour earnings: EGP 1,349.00')))[0];
+  check('Mail: Amazon: a cash on delivery fee when the e-mail has it; thousands', o, o.codFee === 12 && o.lines[0].price === 1375 && !o.check);
+  o = mail(amz(A, item('S1', 1, '375.00', 'Shipping: EGP 26.00\nPromotion: -EGP 10.00\nYour earnings: EGP 391.00')))[0];
+  check('Mail: Amazon: a discount is never lost silently', o, o.check && !o.extras.length);
+  o = mail(amz(A, item('S1', 1, '100.00', 'Your earnings: EGP 100.00') + '\n' + item('S2', 1, '50.00', 'Your earnings: EGP 50.00')) + '\n' + amz('406-2222222-2222222', item('S3', 1, '9.00')));
+  check('Mail: Amazon: two products, two orders', o, o.length === 2 && o[0].lines.map(l => l.sku).join() === 'S1,S2' && !o[0].check && o[1].lines[0].sku === 'S3');
+  check('Mail: Amazon: values on the next line, bold and quoted text', 0, JSON.stringify(mail(one.replace(/: /g, ':\n').replace(/^/gm, '> '))[0]) === JSON.stringify(mail(one)[0]) && mail(one.replace(/^([\w ]+:)/gm, '*$1*'))[0].lines[0].price === 375);
+  check('Mail: an Amazon e-mail about a return or a message makes nothing', 0, !mail('Return requested\nOrder ID: ' + A + '\nItem: X\nSKU: S1\nQuantity: 1\nReason: Damaged').length && !mail('hello').length && !mail('').length);
+
+  const N = 'NEGIC0000000638', row = (sku, no) => '| Royal Canin Kitten dry food 400 g | ' + sku + ' | ' + no + ' | 2026-12-23 14:08:58+02:00 | 2026-12-26 10:00:00+02:00 |\n';
+  const en = rows => '| Orders received |\n| Item | Partner SKU | Order Number | Received On | Estimated Shipping Date |\n|---|---|---|---|---|\n' + rows, ar = rows => '| العنصر | رمز SKU لدى الشريك | رقم الطلبية | تاريخ الاستلام | تاريخ الشحن المتوقع |\n|---|---|---|---|---|\n' + rows;
+  const noon = rows => en(rows) + ar(rows) + en(rows) + ar(rows);
+  o = mail(noon(row('FBN-911280', N)));
+  check('Mail: Noon: one order though the table is there 4 times; no price', o, o.length === 1 && o[0].number === N && o[0].date === '2026-12-23' && o[0].lines.length === 1 && o[0].lines[0].qty === 1 && o[0].lines[0].price === null && o[0].lines[0].sku === 'FBN-911280' && /^Royal/.test(o[0].lines[0].name));
+  o = mail(noon(row('FBN-1', N) + row('FBN-1', N) + row('FBP-2', N) + row('PF-3', 'NEGIA0000000001')));
+  check('Mail: Noon: the same row twice = 2 pieces; several products and orders', o, o.length === 2 && o[0].lines.map(l => l.sku + 'x' + l.qty).join() === 'FBN-1x2,FBP-2x1' && o[1].lines[0].sku === 'PF-3');
+  check('Mail: Noon: copied from the screen (tabs, or one cell on each line)', 0, ['\t', '\n'].every(s => { const x = mail(noon(row('FBN-9', N)).replace(/^\| | \|$/gm, '').replace(/ \| /g, s).replace(/^\|.*$/gm, '')); return x.length === 1 && x[0].lines[0].sku === 'FBN-9' && x[0].lines[0].qty === 1; }));
+
+  // the reader itself, with a fake mailbox
+  const td = c => '<td style="x"><div>' + c + '</div></td>', tr = cs => '<tr>' + cs.map(td).join('') + '</tr>';
+  const noonHtml = '<html><head><style>td{a:b}</style></head><body><table>' + tr(['Item', 'Partner SKU', 'Order Number', 'Received On', 'Estimated&nbsp;Shipping Date']) + tr(['Cat &amp; food', 'FBN-911280', N, '2026-12-23 14:08:58+02:00', '2026-12-26 10:00:00+02:00']) + '</table></body></html>';
+  const amzHtml = '<div>' + one.split('\n').map(l => l.replace(/^([^:]+:)/, '<b>$1</b>')).join('<br/>') + '</div>';
+  const box = { m1: ['noon <fbp@noon.com>', noonHtml], m2: ['Amazon <no-reply@amazon.eg>', amzHtml], m3: ['"x@amazon.eg" <evil@amazon.eg.bad.com>', amzHtml.replace(A, '406-6666666-6666666')], m4: ['noon <fbp@noon.com>', noonHtml.replace(N, 'NEGIC0000000999')] };
+  const rp = { START: '1000' }, sent = [], trig = []; let down = false;
+  const rc = { JSON, Date, Math, Number, String, Object, RegExp, Error, Logger: { log() {} }, PropertiesService: { getScriptProperties: () => ({ getProperty: k => rp[k] || null, setProperty: (k, v) => { rp[k] = v; } }) },
+    Utilities: { getUuid: () => '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', newBlob: b => ({ getDataAsString: () => Buffer.from(b).toString('utf8') }) },
+    ScriptApp: { getProjectTriggers: () => [], newTrigger: f => ({ timeBased: () => ({ everyMinutes: n => ({ create: () => trig.push(f + n) }) }) }) },
+    Gmail: { Users: { Messages: { list: () => ({ messages: Object.keys(box).map(id => ({ id })) }), get: (me, id) => ({ internalDate: id === 'm4' ? '5' : '2000', payload: { mimeType: 'multipart/alternative', headers: [{ name: 'From', value: box[id][0] }], parts: [{ mimeType: 'text/plain', body: {} }, { mimeType: 'text/html', body: { data: Array.from(Buffer.from(box[id][1])) } }] } }) } } },
+    UrlFetchApp: { fetch: (url, opt) => { sent.push(JSON.parse(opt.payload)); return { getResponseCode: () => 200, getContentText: () => JSON.stringify(down ? { ok: false, error: 'Wrong key' } : post(JSON.parse(opt.payload))) }; } } };
+  vm.createContext(rc); vm.runInContext(readerCode, rc);
+  rc.install();
+  check('Mail reader: install makes a long key and one timer', trig, rp.KEY.length === 64 && trig.join() === 'readMail15');
+  let threw = false; try { rc.readMail(); } catch (e) { threw = /Wrong key/.test(e.message); }
+  check('Mail reader: not connected yet: refused, and nothing is marked as read', 0, threw && !rp.SEEN && !(sheets.MarketMail && sheets.MarketMail.getLastRow() > 1));
+  props.MARKET_MAIL_KEY = rp.KEY;
+  rc.readMail();
+  const s1 = sent[sent.length - 1].orders;
+  check('Mail reader: Noon and Amazon read; a false sender and an e-mail from before the start are left out', s1, s1.map(x => x.number).join() === N + ',' + A && s1[0].lines[0].name === 'Cat & food' && s1[1].ship === 26);
+  check('Mail reader: sends nothing but the order', Object.keys(s1[1]), Object.keys(s1[1]).join() === 'number,kind,date,lines,ship,codFee,extras,check');
+  const n1 = sent.length; rc.readMail();
+  check('Mail reader: nothing new = no request to the app', sent.length - n1, sent.length === n1);
+  check('Mail reader: may only read mail', 0, /gmail\.readonly/.test(read('mail-reader/appsscript.json')) && !/mail\.google\.com|gmail\.(modify|send|compose)/.test(read('mail-reader/appsscript.json')));
+  check('Mail: the live server needs no permission to read mail', 0, !/GmailApp|Gmail\.Users|MailApp/.test(code));
+
+  // the server
+  const M = (action, x) => post(Object.assign({ action, key: 'kkk' }, x)), gid = n => 'gid://shopify/ProductVariant/' + n;
+  check('Mail server: a wrong, short or missing key is refused', 0, ['', null, 'x', 'kkk', rp.KEY + '1'].every(k => post({ action: 'mailOrders', key: k, orders: s1 }).ok === false));
+  const was = props.MARKET_MAIL_KEY; props.MARKET_MAIL_KEY = ''; const unset = post({ action: 'mailOrders', key: '', orders: s1 }); props.MARKET_MAIL_KEY = was;
+  check('Mail server: no key set = closed', unset, unset.ok === false);
+  let r = M('marketMailList');
+  check('Mail server: the orders wait for review; nothing is made', r, r.ok && r.connected && r.last && r.orders.map(x => x.number).sort().join() === [A, N].sort().join());
+  check('Mail server: the same e-mail again is one row', 0, post({ action: 'mailOrders', key: was, orders: s1 }).added === 0 && sheets.MarketMail.getLastRow() === 3);
+  post({ action: 'mailOrders', key: was, orders: [{ number: 'bad' }, null, { number: '406-3333333-3333333', lines: [{ sku: '=1+1', name: 'x'.repeat(999), qty: -4, price: 'abc' }], ship: -5, extras: [{ title: 'a' }], buyer: 'Sara' }] });
+  o = JSON.parse(sheets.MarketMail.rows[3][3]);
+  check('Mail server: what is sent is cleaned, other fields dropped', o, sheets.MarketMail.getLastRow() === 4 && o.lines[0].qty === 1 && o.lines[0].price === null && o.lines[0].name.length === 200 && o.ship === null && !o.extras.length && !('buyer' in o));
+  check('Mail server: the open orders say how many wait', 0, M('listOrders').mailNew === 3);
+  M('marketMailHide', { number: '406-3333333-3333333' });
+  check('Mail server: taken off the list', 0, M('listOrders').mailNew === 2 && post({ action: 'mailOrders', key: was, orders: [o] }).added === 0 && M('marketMailList').orders.length === 2);
+
+  r = M('marketPreview', { numbers: [A, N], skus: ['eyada00125457675', 'FBN-911280', 'FBP-4311011', 'PF-911280', 'XX-911280', 'FBN-999'] });
+  check('Mail: Noon\'s prefixes FBN- / FBP- / PF- are taken off, no others', r.skus, r.skus['FBN-911280'].variantId === gid(2) && r.skus['FBN-911280'].guessed && r.skus['FBP-4311011'].variantId === gid(1) && r.skus['PF-911280'].variantId === gid(2) &&
+    ['XX-911280', 'FBN-999', 'eyada00125457675'].every(k => r.skus[k].error === 'missing'));
+  check('Mail: an unknown product is not remembered', 0, !M('setMarketSku', { sku: 'eyada00125457675', variantId: gid(404) }).ok && !M('setMarketSku', { sku: '', variantId: gid(1) }).ok);
+  M('setMarketSku', { sku: 'eyada00125457675', variantId: gid(9) }); r = M('setMarketSku', { sku: 'eyada00125457675', variantId: gid(1) });
+  const pv = M('marketPreview', { numbers: [A], skus: ['eyada00125457675'] }).skus.eyada00125457675;
+  check('Mail: the product chosen for an Amazon SKU is remembered, the last choice wins', pv, r.item.variantId === gid(1) && pv.variantId === gid(1) && pv.chosen && sheets.MarketSkus.getLastRow() === 2);
+  const li = (id, p) => ({ quantity: 1, discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: p } }, variant: id ? { id: gid(id) } : null });
+  const ord = (name, more, ls) => Object.assign({ name, createdAt: '2026-12-23T12:00:00Z', cancelledAt: null, note: null, poNumber: null, lineItems: { nodes: ls } }, more);
+  ctx.__recent = { Noon: [ord('#C', { cancelledAt: 'x' }, [li(2, '1.0')]), ord('#N2', {}, [li(2, '499.0')]), ord('#N1', { note: 'Noon ' + 'NEGIA0011111111' }, [li(2, '450.0')])], Amazon: [ord('#A1', {}, [li(1, '375.0'), li(0, '12.0')])] };
+  r = M('marketPreview', { numbers: [A, N], skus: [] });
+  check('Mail: the last price of each marketplace; orders typed by hand without a number', [r.last, r.loose], r.last.noon[gid(2)] === 499 && r.last.amazon[gid(1)] === 375 && r.loose.map(x => x.name).join() === '#A1,#N2' && r.loose[0].qty[gid(1)] === 1);
+  ctx.__recentFail = true; r = M('marketPreview', { numbers: [N], skus: ['FBN-911280'] }); ctx.__recentFail = false; delete ctx.__recent;
+  check('Mail: these hints failing never stops the review', r, r.ok && !r.loose.length && r.skus['FBN-911280'].variantId === gid(2));
+  ctx.__mk = { drafts: [], orders: {}, deleted: [], n: 40 };
+  r = M('marketCreate', { number: A, lines: [{ variantId: pv.variantId, qty: 1, price: 375 }], shipping: { title: 'Amazon Shipping', price: 26 } });
+  check('Mail: created = off the waiting list', r, r.ok && r.total === 401 && M('listOrders').mailNew === 1 && M('marketMailList').orders[0].number === N);
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));

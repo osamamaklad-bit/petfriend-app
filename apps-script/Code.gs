@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-23.5';
+const SERVER_VERSION = '2026-12-24.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -73,6 +73,7 @@ function doGet() {
 function doPost(e) {
   let q;
   try { q = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'Bad request' }); }
+  if (q && q.action === 'mailOrders') return json_(mailOrders_(q));              // the e-mail reader (mail-reader/Code.gs)
   if (q && q.fn) return json_(shipmentsApi_(q));                                // Shipments: {fn, args}
   if (q && Object.prototype.hasOwnProperty.call(POS_ACTIONS, q.action)) return json_(posApi_(q));
   if (q && Object.prototype.hasOwnProperty.call(ORDER_ACTIONS, q.action)) return json_(ordersApi_(q));
@@ -341,7 +342,10 @@ const ORDER_ACTIONS = {
   findMarketOrder: function (r) { return findMarketOrder_(r); },
   setMarketNumber: function (r) { return setMarketNumber_(r); },
   marketPreview: function (r) { return marketPreview_(r); },
-  marketCreate: function (r) { return marketCreate_(r); }
+  marketCreate: function (r) { return marketCreate_(r); },
+  setMarketSku: function (r) { return setMarketSku_(r); },
+  marketMailList: function () { return marketMailList_(); },
+  marketMailHide: function (r) { return marketMailHide_(r); }
 };
 
 /* The permission each Orders action needs (any one of a list). An action missing here is refused to employees who log in
@@ -349,11 +353,12 @@ const ORDER_ACTIONS = {
 const ORDER_PERMS = {
   listOrders: 'fulfill', getOrder: 'fulfill', addOrderTracking: 'fulfill', fulfill: 'fulfill', checkWaybill: 'fulfill',
   findMarketOrder: ['fulfill', 'returns'], setMarketNumber: 'fulfill', marketPreview: 'market', marketCreate: 'market',
+  setMarketSku: 'market', marketMailList: 'market', marketMailHide: 'market',
   getReturnable: 'returns', processReturn: 'returns',
   listPOs: 'receive', setPOHidden: 'receive', getPO: 'receive', receivePO: 'receive',
   addPOBarcode: 'edit', addBarcode: 'edit', setItemMeta: 'edit',
   listPickLists: 'picklist', getPickList: 'picklist', createPickList: 'picklist', setPickListDone: 'picklist', refreshPickList: 'picklist',
-  lookupProduct: 'check', saveLabels: ['check', 'receive', 'dashboard'],
+  lookupProduct: ['check', 'market'], saveLabels: ['check', 'receive', 'dashboard'],
   dailySummary: 'dashboard', expiryReport: 'dashboard', bulkyList: 'dashboard', bulkyCheck: 'dashboard'
 };
 
@@ -402,7 +407,9 @@ function listOrders_() {
   } catch (err) { /* never stops the list */ }
   const market = orders.length ? marketOf_(orders.map(function (o) { return o.name; }), 'status:open AND (fulfillment_status:unshipped OR fulfillment_status:partial)') : {};
   orders.forEach(function (o) { if (market[o.name]) o.market = market[o.name]; });
-  return { ok: true, orders: orders };
+  let mailNew = 0;                                // orders waiting from e-mails: a number on the button
+  try { mailNew = marketMailWaiting_().length; } catch (e) { /* never stops the list */ }
+  return { ok: true, orders: orders, mailNew: mailNew };
 }
 
 /* =====================================================================================
@@ -528,8 +535,7 @@ function marketSkus_(skus) {
   const q = function (v) { return 'sku:"' + String(v).replace(/["\\]/g, '') + '"'; };
   for (let i = 0; i < skus.length; i += 12) {
     const text = skus.slice(i, i + 12).map(function (s) { return codeForms_(s).map(q).join(' OR '); }).join(' OR ');
-    shopify_('query MarketSkus($q: String!) { productVariants(first: 100, query: $q) { nodes { id displayName sku price inventoryQuantity' +
-      ' product { status featuredMedia { preview { image { url(transform: { maxWidth: 160, maxHeight: 160 }) } } } } } } }', { q: text })
+    shopify_('query MarketSkus($q: String!) { productVariants(first: 100, query: $q) { nodes { ' + MARKET_VARIANT + ' } } }', { q: text })
       .productVariants.nodes.forEach(function (v) { if (!seen[v.id]) { seen[v.id] = 1; found.push(v); } });
   }
   skus.forEach(function (sku) {
@@ -539,10 +545,7 @@ function marketSkus_(skus) {
     const v = hit[0];
     if (!v) out[sku] = { error: 'missing' };
     else if (hit.length > 1) out[sku] = { error: 'many', names: hit.slice(0, 3).map(function (x) { return x.displayName; }) };
-    else {
-      const m = v.product && v.product.featuredMedia, img = m && m.preview && m.preview.image;
-      out[sku] = { variantId: v.id, title: v.displayName, sku: v.sku, price: Number(v.price), stock: v.inventoryQuantity, image: (img && img.url) || '' };
-    }
+    else out[sku] = marketVariant_(v);
   });
   return out;
 }
@@ -562,7 +565,162 @@ function marketPreview_(r) {
   const skus = uniq((Array.isArray(r.skus) ? r.skus : []).map(function (s) { return String(s || '').trim().slice(0, 100); }));
   if (!numbers.length) throw uerr_('No Noon or Amazon orders were found in the file.');
   if (numbers.length > MARKET_FILE_MAX || skus.length > MARKET_FILE_MAX * 2) throw uerr_('Too many orders at once: choose a later date (at most ' + MARKET_FILE_MAX + ' orders).');
-  return { ok: true, orders: marketExisting_(numbers), skus: marketSkus_(skus) };
+  const kinds = uniq(numbers.map(function (n) { return marketNumber_(n).kind; }));
+  return Object.assign({ ok: true, orders: marketExisting_(numbers), skus: marketResolve_(skus) }, marketRecent_(kinds));
+}
+
+/* A marketplace SKU that is not the Shopify SKU (Amazon "eyada00125457675" = our 4311011): the person chooses the product
+ * once in the review, and it is remembered in the sheet MarketSkus. Noon's prefixes (FBN-911280 = 911280) are taken off. */
+const MARKET_SKU_SHEET = 'MarketSkus';
+function marketBook_(name, heads) {
+  const ss = SpreadsheetApp.getActive() || SpreadsheetApp.openById(P.getProperty('SHEET_ID') || P.getProperty('SPREADSHEET_ID'));
+  let s = ss.getSheetByName(name);
+  if (!s && heads) { s = ss.insertSheet(name); s.appendRow(heads); s.setFrozenRows(1); }
+  return s;
+}
+function marketSkuRows_() {
+  const s = marketBook_(MARKET_SKU_SHEET), n = s ? s.getLastRow() : 0;
+  return n < 2 ? [] : s.getRange(2, 1, n - 1, 2).getValues().map(function (r, i) { return { row: i + 2, sku: String(r[0]), variantId: String(r[1]) }; });
+}
+const MARKET_VARIANT = 'id displayName sku price inventoryQuantity product { status featuredMedia { preview { image { url(transform: { maxWidth: 160, maxHeight: 160 }) } } } }';
+function marketVariant_(v) {
+  const m = v.product && v.product.featuredMedia, img = m && m.preview && m.preview.image;
+  return { variantId: v.id, title: v.displayName, sku: v.sku, price: Number(v.price), stock: v.inventoryQuantity, image: (img && img.url) || '' };
+}
+function marketVariants_(ids) {
+  const out = {};
+  if (ids.length) shopify_('query MarketVariants($ids: [ID!]!) { nodes(ids: $ids) { ... on ProductVariant { ' + MARKET_VARIANT + ' } } }', { ids: ids })
+    .nodes.forEach(function (v) { if (v && v.id) out[v.id] = marketVariant_(v); });
+  return out;
+}
+/** Each SKU's variant: the one chosen by a person, else the same SKU, else the SKU without Noon's prefix. */
+function marketResolve_(skus) {
+  const chosen = {}, out = {};
+  marketSkuRows_().forEach(function (r) { if (skus.indexOf(r.sku) !== -1) chosen[r.sku] = r.variantId; });
+  const live = marketVariants_(Object.keys(chosen).map(function (k) { return chosen[k]; }).filter(function (x, i, a) { return a.indexOf(x) === i; }));
+  skus.forEach(function (k) { if (chosen[k] && live[chosen[k]]) out[k] = Object.assign({ chosen: true }, live[chosen[k]]); });
+  Object.assign(out, marketSkus_(skus.filter(function (k) { return !out[k]; })));
+  const bare = {};
+  skus.forEach(function (k) { const m = /^(?:FBN|FBP|PF)-(.*\d.*)$/i.exec(k); if (m && out[k].error === 'missing') bare[k] = m[1]; });
+  const found = marketSkus_(Object.keys(bare).map(function (k) { return bare[k]; }).filter(function (x, i, a) { return a.indexOf(x) === i; }));
+  Object.keys(bare).forEach(function (k) { if (!found[bare[k]].error) out[k] = Object.assign({ guessed: true }, found[bare[k]]); });
+  return out;
+}
+function setMarketSku_(r) {
+  const sku = String((r && r.sku) || '').trim().slice(0, 100), id = String((r && r.variantId) || '');
+  if (!sku || !/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(id)) throw new Error('Missing item');
+  const v = marketVariants_([id])[id];
+  if (!v) throw uerr_('This product is no longer in Shopify');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const s = marketBook_(MARKET_SKU_SHEET, ['Sku', 'VariantId', 'Product', 'At']);
+    marketSkuRows_().filter(function (x) { return x.sku === sku; }).reverse().forEach(function (x) { deleteDataRows_(s, x.row, 1); });
+    s.appendRow([sheetText_(sku), sheetText_(id), sheetText_(v.title), new Date()]);
+  } finally { lock.releaseLock(); }
+  logActivity_('Orders', 'link sku', sku, 0, { product: v.title });
+  return { ok: true, item: Object.assign({ chosen: true }, v) };
+}
+/** From the newest orders of each marketplace: last = the last price of each variant (Noon's e-mails have none), loose =
+ *  orders without a marketplace number (typed by hand), so the review can say "maybe already made". Never throws. */
+function marketRecent_(kinds) {
+  const last = { noon: {}, amazon: {} }, loose = [];
+  try {
+    const linked = {};
+    marketRows_().forEach(function (r) { linked[r.order] = 1; });
+    kinds.forEach(function (kind) {
+      shopify_('query MarketRecent($q: String!) { orders(first: 50, sortKey: CREATED_AT, reverse: true, query: $q) { nodes { name createdAt cancelledAt note poNumber' +
+        ' lineItems(first: 8) { nodes { quantity discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } } variant { id } } } } } }', { q: kind === 'noon' ? 'Noon' : 'Amazon' })
+        .orders.nodes.forEach(function (o) {
+          if (o.cancelledAt) return;
+          const qty = {};
+          o.lineItems.nodes.forEach(function (l) {
+            if (!l.variant) return;
+            qty[l.variant.id] = (qty[l.variant.id] || 0) + l.quantity;
+            if (!(l.variant.id in last[kind])) last[kind][l.variant.id] = Number(l.discountedUnitPriceAfterAllDiscountsSet.shopMoney.amount);
+          });
+          if (!linked[o.name] && !marketNumbers_((o.note || '') + '\n' + (o.poNumber || '')).length) loose.push({ name: o.name, kind: kind, createdAt: o.createdAt, qty: qty });
+        });
+    });
+  } catch (e) { /* only hints */ }
+  return { last: last, loose: loose };
+}
+
+/* Orders read from e-mails (owner, 2026-12-24). A SEPARATE small script (mail-reader/Code.gs) has the permission to read the
+ * mailbox and sends only number, date, SKU, name, quantity and amounts here, with its own key (MARKET_MAIL_KEY, saved from
+ * the sheet menu). They wait in the sheet MarketMail until a person reviews them; nothing is made in Shopify by itself. */
+const MARKET_MAIL_SHEET = 'MarketMail', MARKET_MAIL_DAYS = 14;
+function mailOrders_(q) {
+  try {
+    const key = String(P.getProperty('MARKET_MAIL_KEY') || '');
+    if (key.length < 32 || String(q.key || '') !== key) return { ok: false, error: 'Wrong key' };
+    const list = (Array.isArray(q.orders) ? q.orders : []).slice(0, 100).map(marketMailClean_).filter(Boolean);
+    let added = 0;
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      const have = {}, s = list.length ? marketBook_(MARKET_MAIL_SHEET, ['Number', 'Kind', 'At', 'Data', 'Hidden']) : null, rows = s ? marketMailRows_() : [];
+      rows.forEach(function (r) { have[r.number] = 1; });
+      list.forEach(function (o) {
+        if (have[o.number]) return;
+        have[o.number] = 1; added++;
+        s.appendRow([sheetText_(o.number), o.kind, new Date(), JSON.stringify(o), '']);
+      });
+      rows.filter(function (r) { return r.at < Date.now() - 60 * 864e5; }).reverse().forEach(function (r) { deleteDataRows_(s, r.row, 1); });
+      P.setProperty('MARKET_MAIL_LAST', new Date().toISOString());
+    } finally { lock.releaseLock(); }
+    return { ok: true, added: added };
+  } catch (err) { logError_('Orders', 'mailOrders', err); return { ok: false, error: String(err.message || err) }; }
+}
+function marketMailClean_(o) {
+  const one = marketNumber_(o && o.number), text = function (v, n) { return String(v == null ? '' : v).slice(0, n); };
+  if (!one) return null;
+  const money = function (v) { const n = Number(v); return v === null || v === undefined || v === '' || !(n >= 0 && n <= 1e6) ? null : r2(n); };
+  return {
+    number: one.number, kind: one.kind, date: /^\d{4}-\d\d-\d\d$/.test(o.date) ? o.date : '', check: !!o.check, ship: money(o.ship), codFee: money(o.codFee),
+    lines: (Array.isArray(o.lines) ? o.lines : []).slice(0, 50).map(function (l) {
+      const q = Math.floor(Number(l && l.qty));
+      return { sku: text(l && l.sku, 100).trim(), name: text(l && l.name, 200), qty: q >= 1 && q <= 999 ? q : 1, price: money(l && l.price) };
+    }),
+    extras: (Array.isArray(o.extras) ? o.extras : []).slice(0, 5).map(function (x) { return { title: text(x && x.title, 100), price: money(x && x.price) }; }).filter(function (x) { return x.title && x.price; })
+  };
+}
+function marketMailRows_() {
+  const s = marketBook_(MARKET_MAIL_SHEET), n = s ? s.getLastRow() : 0;
+  return n < 2 ? [] : s.getRange(2, 1, n - 1, 5).getValues().map(function (r, i) {
+    return { row: i + 2, number: String(r[0]), at: new Date(r[2]).getTime(), data: String(r[3]), hidden: !!r[4] };
+  }).filter(function (r) { return r.number; });
+}
+/** The e-mail orders of the last days with no Shopify order linked in the app, not taken off the list. */
+function marketMailWaiting_() {
+  const rows = marketMailRows_().filter(function (r) { return !r.hidden && r.at > Date.now() - MARKET_MAIL_DAYS * 864e5; });
+  if (!rows.length) return [];
+  const linked = {};
+  marketRows_().forEach(function (r) { linked[r.number] = 1; });
+  return rows.filter(function (r) { return !linked[r.number]; });
+}
+function marketMailList_() {
+  const orders = [];
+  marketMailWaiting_().forEach(function (r) { try { orders.push(JSON.parse(r.data)); } catch (e) { /* a row changed by hand */ } });
+  return { ok: true, orders: orders.reverse(), last: P.getProperty('MARKET_MAIL_LAST') || '', connected: !!P.getProperty('MARKET_MAIL_KEY') };
+}
+function marketMailHide_(r) {
+  const one = marketNumber_(r && r.number);
+  if (!one) throw uerr_('Not a Noon or Amazon order number: ' + String((r && r.number) || '').slice(0, 40));
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const row = marketMailRows_().filter(function (x) { return x.number === one.number; })[0];
+    if (row) { marketBook_(MARKET_MAIL_SHEET).getRange(row.row, 5).setValue('yes'); logActivity_('Orders', 'hide e-mail order', one.number, 0, {}); }
+  } finally { lock.releaseLock(); }
+  return { ok: true };
+}
+/** Sheet menu: the key the e-mail reader made (its install() writes it in the log). */
+function menuSetMailKey() {
+  const ui = SpreadsheetApp.getUi();
+  const a = ui.prompt('ربط قارئ إيميلات الطلبات', 'الصق المفتاح الذي ظهر في سجل التنفيذ بعد تشغيل install في سكربت قارئ الإيميلات.', ui.ButtonSet.OK_CANCEL);
+  if (a.getSelectedButton() !== ui.Button.OK) return;
+  const key = String(a.getResponseText() || '').trim();
+  if (!/^[\w-]{32,100}$/.test(key)) { ui.alert('❌ هذا ليس المفتاح الصحيح. انسخه كاملًا من سجل التنفيذ.'); return; }
+  P.setProperty('MARKET_MAIL_KEY', key);
+  ui.alert('✅ تم الحفظ. ستظهر طلبات نون وأمازون الجديدة في تبويب الطلبات.');
 }
 /** The customer and address of the newest order of that marketplace, so the new ones look the same in Shopify. */
 function marketBuyer_(kind) {
@@ -2383,6 +2541,7 @@ function onOpen() {
       .addItem('تشغيل نظام المهام (تيليجرام)', 'installTasksTriggers')
       .addItem('الشحنات كبيرة الحجم لآخر 14 يومًا', 'bulkyLast14Days')
       .addItem('إرسال تنبيه الصلاحية الآن', 'menuExpiryAlert')
+      .addItem('ربط قارئ إيميلات الطلبات', 'menuSetMailKey')
       .addItem('فحص كل الإعدادات', 'testAll')
       .addToUi();
   } catch (e) { /* not opened from the spreadsheet */ }

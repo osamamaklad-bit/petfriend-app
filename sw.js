@@ -1,9 +1,9 @@
 // One service worker for all three tools: makes the app installable and lets the screens open offline.
 // Bump CACHE when you release, so phones drop old copies.
-const CACHE = 'petfriend-v112';
+const CACHE = 'petfriend-v113';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './pfop-icon-192.png', './pfop-icon-512.png', './config.js', './i18n.js', './access.js', './settings.js', './labels.js', './fonts/Cairo-Bold.ttf',
-  './pos/index.html', './orders/index.html', './orders/market.js', './picklist/index.html', './shipments/index.html', './today/index.html', './tasks/index.html', './customers/index.html',
+  './pos/index.html', './orders/index.html', './orders/market-mail.js', './orders/market.js', './picklist/index.html', './shipments/index.html', './today/index.html', './tasks/index.html', './customers/index.html',
   './vendor/html5-qrcode.min.js', './vendor/jspdf.umd.min.js'   // libraries shipped with the app, never from another site
 ];
 

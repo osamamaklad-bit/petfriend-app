@@ -36,8 +36,11 @@ today/index.html         Today (daily summary + expiry dates)
 labels.js                barcode label printing (Code 128), used by Receive and Today
 pos/index.html           POS
 orders/index.html        Fulfill + Returns + Receive
+orders/market.js         Shopify orders from Noon / Amazon e-mails or files (review, then create)
+orders/market-mail.js    reads the text of a Noon / Amazon order e-mail
 shipments/index.html     Shipment photos
 apps-script/Code.gs      the ONE Apps Script server for POS, Orders (fulfill + returns) and Shipments
+mail-reader/             separate Apps Script that reads the order e-mails (copied by hand, see below)
 ```
 
 ## Server (Google Apps Script)
@@ -73,6 +76,21 @@ The old POS and Orders scripts can stay as a backup until everything works, and 
 - `Activity`: one row per fulfilled order, return, purchase-order receipt, pick list and shipment photo (time, tab, action, reference, quantity, details).
 - `Errors`: one row per server error (time, tab, action, message). Wrong PIN / app key attempts are not logged.
 - Both sheets are created automatically and rows older than 60 days are removed once a day by the pick list trigger. The **Today** tab sums them up.
+
+## Orders from e-mails (Noon / Amazon)
+
+`mail-reader/` is a small separate Apps Script project. It reads the order e-mails and puts them in the app (Orders → **New Noon / Amazon orders**), where a person reviews them and taps **Create**. It can only read mail, and it sends the app only the order number, date, SKU, product name, quantity and amounts. The live server never gets a mail permission.
+
+Setup, once, in the Google account whose mailbox gets the e-mails:
+
+1. Open <https://script.google.com> → **New project**, and name it "PetFriend mail reader".
+2. Replace the content of `Code.gs` with `mail-reader/Code.gs`.
+3. **Project Settings** → tick **Show "appsscript.json" manifest file in editor**, then replace its content with `mail-reader/appsscript.json`. Save both files.
+4. Choose **`install`** next to **Run**, run it, and allow the permissions (Google warns that the app is not verified, because it is your own script).
+5. Copy the key from the execution log. In the store's spreadsheet: menu **بتفريند → ربط قارئ إيميلات الطلبات**, paste it. Never put the key in the code.
+6. If Amazon's order e-mails arrive in another mailbox, add automatic forwarding there: Gmail **Settings → Forwarding**, add and confirm the address, then a filter for Amazon's sender with **Forward it to**. A message forwarded by hand is ignored, because its sender is not Amazon.
+
+Only e-mails that arrive after step 4 are read, every 15 minutes. To stop it, run **`uninstall`**. When `mail-reader/Code.gs` changes, copy it into the project again.
 
 ## Linking GitHub to the Apps Script project (automatic deploy)
 

@@ -194,7 +194,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     then the 250 newest orders' notes). Digits alone (8+) match too. An order can hold several numbers; a number is on one
     order only (moving it asks). Forms: Noon `NEGIA0030805541`, Amazon `405-1234567-1234567` (17 digits without dashes
     only when typed: scanned, they can be a waybill). The Noon AWB is not scanned (owner declined it).
-- Shopify orders from a Noon / Amazon file (owner, 2026-12-23; `orders/market.js`, "＋ Orders from a Noon / Amazon file" above the
+- Shopify orders from a Noon / Amazon file (owner, 2026-12-23; `orders/market.js`, "＋ Noon / Amazon orders" above the
   open orders; own permission `market`): CSV / tab-separated TXT / XLSX (own small reader, no library) or pasted rows → review
   → create. The file is read on the device; only order numbers, SKUs, quantities and prices are sent (never buyers' data).
   - Columns are found by heading (`COLS`; add new headings there) and the order-number column by its content; what is not found
@@ -210,6 +210,20 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     then the link in `MarketOrders`. Never twice: lock, the number looked for first (Shopify not answering = nothing made),
     `MARKET_DRAFTS` finds an order whose answer was lost; a cancelled order can be made again. A Shopify total different
     from the reviewed one (taxes) is refused.
+  - Orders from E-MAILS (owner, 2026-12-24): the same window's "From e-mails" part, or a pasted e-mail. Nothing is made without a
+    person tapping Create.
+    - `mail-reader/` is a SEPARATE Apps Script project (gmail.readonly), copied by hand (README, "Orders from e-mails"), never
+      deployed by the workflow. **Never add a mail permission to `apps-script/`**: it would stop the live app until authorized.
+      Every 15 min it POSTs `mailOrders` (own key `MARKET_MAIL_KEY`, sheet menu "ربط قارئ إيميلات الطلبات"): number, date, SKU,
+      name, quantity and amounts only, never buyers' data. Real senders only, by the address, not the display name.
+    - `pfMailOrders` is in `orders/market-mail.js` AND `mail-reader/Code.gs` (a test compares them): change both, and tell the
+      owner to copy the reader again. Tests use made-up order numbers only.
+    - Noon's e-mail has no price or quantity: 1 piece per row and the last price sold on Noon, both to be reviewed. Amazon's
+      sample had no COD line: the review says so. Amounts that do not add up to "Your earnings" are flagged, not guessed.
+    - SKUs: the product chosen in the review ("Choose the product", `setMarketSku`, sheet `MarketSkus`) wins, then the exact SKU,
+      then the SKU without FBN- / FBP- / PF- (`guessed`). Amazon's SKUs are its own: chosen once each, then remembered.
+    - Waiting e-mail orders: sheet `MarketMail` (shown 14 days, kept 60; "Take off the list" = `marketMailHide`). An order that
+      looks like one typed by hand without its number shows "Maybe already made by hand: #…" and is not ticked.
   - Fee lines ("COD fee", `feeName_`) are not packed: Fulfill shows "A fee: nothing to pack" and sends them with the products.
 - Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive and Check**
   (Purchase orders tab and Check: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'` or `'check'`,
