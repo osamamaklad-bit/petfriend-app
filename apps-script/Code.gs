@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-24.2';
+const SERVER_VERSION = '2026-12-24.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -766,6 +766,17 @@ function marketMailHide_(r) {
     if (row) { marketBook_(MARKET_MAIL_SHEET).getRange(row.row, 5).setValue('yes'); logActivity_('Orders', 'hide e-mail order', one.number, 0, {}); }
   } finally { lock.releaseLock(); }
   return { ok: true };
+}
+/** Settings > Order e-mail reader (the manager): the live script is not attached to the spreadsheet, so its menu never shows
+ *  there (owner, 2026-12-24). The key itself is never sent back to the app. */
+function mailKeyState_() { return { ok: true, connected: !!P.getProperty('MARKET_MAIL_KEY'), last: P.getProperty('MARKET_MAIL_LAST') || '' }; }
+function mailKeySave_(r, who) {
+  needManager_(who);
+  const key = String(r.key || '').trim();
+  if (!/^[\w-]{32,100}$/.test(key)) throw uerr_('This is not the whole key. Copy it again from the execution log.');
+  if (key !== P.getProperty('MARKET_MAIL_KEY')) { P.setProperty('MARKET_MAIL_KEY', key); P.deleteProperty('MARKET_MAIL_LAST'); }
+  logActivity_('Tasks', 'e-mail reader key', '', 0);
+  return mailKeyState_();
 }
 /** Sheet menu: the key the e-mail reader made (its install() writes it in the log). */
 function menuSetMailKey() {
@@ -3852,7 +3863,9 @@ Object.assign(TASK_ACTIONS, {
   myAccess: function (r, who) { return myAccess_(who); },
   permsInit: function (r, who) { return permsInit_(who); },
   permsSave: function (r, who) { return permsSave_(r, who); },
-  sharedPasses: function (r, who) { return sharedPasses_(r, who); }
+  sharedPasses: function (r, who) { return sharedPasses_(r, who); },
+  mailKeyInit: function (r, who) { needManager_(who); return mailKeyState_(); },
+  mailKeySave: function (r, who) { return mailKeySave_(r, who); }
 });
 /** What the app shows this person. perms null = everything (the manager), or not chosen yet (role employee: the shared passes). */
 function myAccess_(who) {

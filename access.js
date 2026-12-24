@@ -9,6 +9,7 @@
  *   pfOnPass(name, fn) the pass a page uses changed (in another page, or the server's answer): fn(new pass)
  *   pfOnAccess(fn)     the permissions may have changed: hide / show buttons
  *   pfPermissions()    the manager's window: Settings > Employee permissions
+ *   pfMailReader()     the manager's window: Settings > Order e-mail reader (its key)
  *
  * Hiding buttons is only for clarity: the SERVER checks every action (needPerm_ in Code.gs).
  */
@@ -84,6 +85,30 @@
     document.addEventListener('visibilitychange', function () { if (!document.hidden) window.pfMeRefresh(); });
   }
 
+  // ---------- Settings > Order e-mail reader (the manager; owner, 2026-12-24) ----------
+  /** The key that mail-reader/Code.gs made goes to the server from here; it is never shown again or kept on the device. */
+  window.pfMailReader = function () {
+    permStyle();
+    var d = el('dialog', 'pfset pfperm'), form = el('form'), state = el('p', 'hint', 'Loading...'), err = el('p', 'err');
+    form.appendChild(el('h2', '', 'Order e-mail reader')); form.appendChild(state); state.setAttribute('role', 'status');
+    var l = el('label', '', 'The key of the reader'), i = el('input'); i.type = 'password'; i.id = 'pfMailKey'; i.autocomplete = 'off'; i.dir = 'ltr'; l.appendChild(i);
+    l.appendChild(el('small', 'hint', 'The long key in the execution log of the reader script, after running install.')); form.appendChild(l);
+    err.hidden = true; err.setAttribute('role', 'alert'); form.appendChild(err);
+    var bar = el('div', 'b'); bar.appendChild(button('c', 'Close', function () { d.close(); }));
+    var ok = el('button', 'ok', 'Save'); ok.type = 'submit'; bar.appendChild(ok); form.appendChild(bar);
+    var show = function (r) {
+      state.textContent = !r.connected ? 'Not connected yet.' : !r.last ? 'The key is saved. Waiting for the first reading: up to 15 minutes, or run readMail in the script.' : 'Connected. The e-mails were last read:';
+      if (r.connected && r.last) { var t = el('bdi', '', ' ' + new Date(r.last).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })); t.dir = 'ltr'; t.setAttribute('data-no-i18n', ''); state.appendChild(t); }
+    };
+    form.addEventListener('submit', function (e) {
+      e.preventDefault(); if (!i.value.trim() || ok.disabled) return;
+      ok.disabled = true; err.hidden = true;
+      call({ action: 'mailKeySave', key: i.value.trim() }).then(function (r) { i.value = ''; show(r); }, function (x) { err.textContent = x.message; err.hidden = false; }).then(function () { ok.disabled = false; });
+    });
+    d.appendChild(form); document.body.appendChild(d); d.addEventListener('close', function () { d.remove(); }); d.showModal();
+    call({ action: 'mailKeyInit' }).then(show, function (x) { state.textContent = ''; err.textContent = x.message; err.hidden = false; });
+  };
+
   // ---------- Settings > Employee permissions (the manager) ----------
   var LABELS = [
     ['Orders', [['fulfill', 'Fulfill orders'], ['market', 'Create Noon / Amazon orders'], ['returns', 'Returns'], ['picklist', 'Pick list']]],
@@ -111,9 +136,12 @@
   function named(e, name) { var n = e.appendChild(el('bdi', '', name)); n.setAttribute('data-no-i18n', ''); return e; }
   var T = function (s) { return window.pfT ? window.pfT(s) : s; };
 
-  window.pfPermissions = function () {
+  function permStyle() {
     if (!document.getElementById('pfperm-css')) { var st = el('style'); st.id = 'pfperm-css'; st.textContent = css; document.head.appendChild(st); }
     window.pfSettingsStyle();
+  }
+  window.pfPermissions = function () {
+    permStyle();
     var d = el('dialog', 'pfset pfperm'), form = el('form'), body = el('div'), dirty = {};
     form.addEventListener('submit', function (e) { e.preventDefault(); });
     form.appendChild(el('h2', '', 'Employee permissions'));

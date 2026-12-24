@@ -88,7 +88,7 @@ Setup, once, in the Google account whose mailbox gets the e-mails:
 2. Replace the content of `Code.gs` with `mail-reader/Code.gs`.
 3. **Project Settings** → tick **Show "appsscript.json" manifest file in editor**, then replace its content with `mail-reader/appsscript.json`. Save both files.
 4. Choose **`install`** next to **Run**, run it, and allow the permissions (Google warns that the app is not verified, because it is your own script).
-5. Copy the key from the execution log. In the store's spreadsheet: menu **بتفريند → ربط قارئ إيميلات الطلبات**, paste it. Never put the key in the code.
+5. Copy the key from the execution log. In the app: **Settings → Order e-mail reader** (with the manager's Tasks pass), paste it and save. Never put the key in the code.
 6. If Amazon's order e-mails arrive in another mailbox, add automatic forwarding there: Gmail **Settings → Forwarding**, add and confirm the address, then a filter for Amazon's sender with **Forward it to**. A message forwarded by hand is ignored, because its sender is not Amazon.
 
 Only e-mails that arrive after step 4 are read, every 15 minutes. To stop it, run **`uninstall`**. When `mail-reader/Code.gs` changes, copy it into the project again.

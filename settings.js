@@ -164,10 +164,15 @@
         pb.type = 'button'; pb.id = 'pfPermBtn'; pb.textContent = 'Employee permissions';
         pb.disabled = !person;
         pb.addEventListener('click', function () { d.close(); window.pfPermissions(); });
-        pr.appendChild(pb); pf.appendChild(pr);
+        pr.appendChild(pb);
+        var mb = document.createElement('button');
+        mb.type = 'button'; mb.id = 'pfMailBtn'; mb.textContent = 'Order e-mail reader';
+        mb.disabled = !person;
+        mb.addEventListener('click', function () { d.close(); window.pfMailReader(); });
+        pr.appendChild(mb); pf.appendChild(pr);
         var ph = document.createElement('small');
         ph.className = 'hint';
-        ph.textContent = person ? 'Choose what each employee may open.' : 'For the manager: save the manager\'s pass above in "Tasks pass" first.';
+        ph.textContent = person ? 'Employee permissions: choose what each employee may open. Order e-mail reader: connect it with its key.' : 'For the manager: save the manager\'s pass above in "Tasks pass" first.';
         pf.appendChild(ph);
         form.appendChild(pf);
       }

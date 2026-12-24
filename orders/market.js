@@ -279,7 +279,7 @@
         var show = function () {
           box.innerHTML = ''; el('h3', '', 'From e-mails', box);
           if (mail.error) { el('div', 'msg2 bad', mail.error, box); var a = el('button', 'btn', 'Try again', box); a.type = 'button'; a.addEventListener('click', function () { mail = null; ask(); }); return; }
-          if (!mail.connected) { el('span', 'hint', 'The e-mail reader is not connected yet. You can paste an order e-mail below.', box); return; }
+          if (!mail.connected) { el('span', 'hint', 'The e-mail reader is not connected yet: Settings, then Order e-mail reader. You can also paste an order e-mail below.', box); return; }
           if (mail.orders.length) {
             var b = el('button', 'btn big', '📧 ' + (mail.orders.length === 1 ? 'Review 1 order from e-mails' : 'Review ' + mail.orders.length + ' orders from e-mails'), box); b.type = 'button'; b.id = 'mktMailGo';
             b.addEventListener('click', function () { readMail(mail.orders); });
