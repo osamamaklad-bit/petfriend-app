@@ -11,7 +11,7 @@
 <title>PFOP Orders</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../access.js"></script><script src="../settings.js"></script>
-<script src="../labels.js"></script><script src="market.js"></script>
+<script src="../labels.js"></script><script src="market-mail.js"></script><script src="market.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
   [hidden] { display: none !important; }
@@ -340,7 +340,7 @@
       <button data-f="amazon" id="amazonChip" hidden></button>
       <button id="refreshBtn" aria-label="Refresh">&#8635; Refresh</button>
     </div>
-    <button class="ghost" id="marketFile" type="button" hidden>＋ Orders from a Noon / Amazon file</button>
+    <button class="ghost" id="marketFile" type="button" hidden>＋ Noon / Amazon orders</button>
     <div id="orderList"></div>
     <div id="poHint" hidden>Long-press a purchase order to remove it from the list.</div>
     <button id="showHiddenBtn" type="button" hidden></button>
@@ -520,7 +520,9 @@
     else { state.orders = []; state.listLoading = true; renderOrders(); $('ordersCount').textContent = 'loading...'; }
     let rows = null;
     try {
-      rows = (await api({ action: mode === 'receive' ? 'listPOs' : 'listOrders' })).orders || [];
+      const a = await api({ action: mode === 'receive' ? 'listPOs' : 'listOrders' });
+      rows = a.orders || [];
+      if (mode !== 'receive') state.mailNew = a.mailNew || 0;
     } catch (e) {
       if (mode === state.mode) say(e.message, 'bad');
     }
@@ -599,6 +601,7 @@
     const who = isRcv() ? '' : pfNorm($('findOrder').value);
     $('findOrder').hidden = isRcv() || !ready();
     $('marketFile').hidden = isRcv() || !ready() || !pfCan('market');
+    $('marketFile').textContent = state.mailNew ? '📧 New Noon / Amazon orders: ' + state.mailNew : '＋ Noon / Amazon orders';
     Object.keys(MARKETS).forEach(function (k) {
       const n = isRcv() ? 0 : state.orders.filter((o) => marketKind(o) === k).length, chip = $(k + 'Chip');
       chip.hidden = !n; chip.textContent = MARKETS[k] + ' (' + n + ')';
@@ -875,7 +878,7 @@
     });
     box.appendChild(b);
   }
-  // Shopify orders from a Noon / Amazon file (market.js)
+  // Shopify orders from Noon / Amazon e-mails or a file (market.js)
   $('marketFile').addEventListener('click', async function () {
     if (state.busy) return;
     if (state.camOn) stopCamera();
