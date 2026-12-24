@@ -572,6 +572,8 @@ function marketPreview_(r) {
 /* A marketplace SKU that is not the Shopify SKU (Amazon "eyada00125457675" = our 4311011): the person chooses the product
  * once in the review, and it is remembered in the sheet MarketSkus. Noon's prefixes (FBN-911280 = 911280) are taken off. */
 const MARKET_SKU_SHEET = 'MarketSkus';
+/** Known from the start (owner, 2026-12-24): KittyCalm has two identifiers, Amazon's and ours. A choice in the sheet wins. */
+const MARKET_SKU_ALIAS = { eyada00125457675: '4311011' };
 function marketBook_(name, heads) {
   const ss = SpreadsheetApp.getActive() || SpreadsheetApp.openById(P.getProperty('SHEET_ID') || P.getProperty('SPREADSHEET_ID'));
   let s = ss.getSheetByName(name);
@@ -593,7 +595,7 @@ function marketVariants_(ids) {
     .nodes.forEach(function (v) { if (v && v.id) out[v.id] = marketVariant_(v); });
   return out;
 }
-/** Each SKU's variant: the one chosen by a person, else the same SKU, else the SKU without Noon's prefix. */
+/** Each SKU's variant: the one chosen by a person, else the same SKU, else MARKET_SKU_ALIAS, else the SKU without Noon's prefix. */
 function marketResolve_(skus) {
   const chosen = {}, out = {};
   marketSkuRows_().forEach(function (r) { if (skus.indexOf(r.sku) !== -1) chosen[r.sku] = r.variantId; });
@@ -601,9 +603,10 @@ function marketResolve_(skus) {
   skus.forEach(function (k) { if (chosen[k] && live[chosen[k]]) out[k] = Object.assign({ chosen: true }, live[chosen[k]]); });
   Object.assign(out, marketSkus_(skus.filter(function (k) { return !out[k]; })));
   const bare = {};
+  skus.forEach(function (k) { if (MARKET_SKU_ALIAS.hasOwnProperty(k) && out[k].error === 'missing') bare[k] = MARKET_SKU_ALIAS[k]; });
   skus.forEach(function (k) { const m = /^(?:FBN|FBP|PF)-(.*\d.*)$/i.exec(k); if (m && out[k].error === 'missing') bare[k] = m[1]; });
   const found = marketSkus_(Object.keys(bare).map(function (k) { return bare[k]; }).filter(function (x, i, a) { return a.indexOf(x) === i; }));
-  Object.keys(bare).forEach(function (k) { if (!found[bare[k]].error) out[k] = Object.assign({ guessed: true }, found[bare[k]]); });
+  Object.keys(bare).forEach(function (k) { if (!found[bare[k]].error) out[k] = Object.assign(MARKET_SKU_ALIAS.hasOwnProperty(k) ? { chosen: true } : { guessed: true }, found[bare[k]]); });
   return out;
 }
 function setMarketSku_(r) {

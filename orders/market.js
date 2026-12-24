@@ -422,7 +422,7 @@
           var r = el('div', 'l', '', box);
           if (l.v && /^https:\/\/|^data:image\//.test(l.v.image)) { var im = el('img', '', '', r); im.src = l.v.image; im.alt = ''; } else el('div', 'no', '', r);
           var w = el('div', '', '', r); data(el('div', 'n', '', w), l.v ? l.v.title : l.name || l.sku || '—').dir = 'auto';
-          if (l.sku) data(el('small', '', '', w), 'SKU ' + l.sku).dir = 'ltr';
+          if (l.sku) data(el('small', '', '', w), 'SKU ' + l.sku + (l.v && l.v.sku && l.v.sku !== l.sku ? ' = ' + l.v.sku : '')).dir = 'ltr';
           if (!o.exists && l.sku && (!l.v || l.v.chosen || l.v.guessed)) chooser(l, w, r);
           if (!l.v) return;
           if (l.noPrice) el('small', 'w', l.wasLast ? 'No price given: this is the price of the last order. Check it.' : 'No price given: this is the price in Shopify. Check it.', w);

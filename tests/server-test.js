@@ -1966,12 +1966,14 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   M('marketMailHide', { number: '406-3333333-3333333' });
   check('Mail server: taken off the list', 0, M('listOrders').mailNew === 2 && post({ action: 'mailOrders', key: was, orders: [o] }).added === 0 && M('marketMailList').orders.length === 2);
 
-  r = M('marketPreview', { numbers: [A, N], skus: ['eyada00125457675', 'FBN-911280', 'FBP-4311011', 'PF-911280', 'XX-911280', 'FBN-999'] });
+  r = M('marketPreview', { numbers: [A], skus: ['eyada00125457675'] });
+  check('Mail: KittyCalm\'s Amazon SKU is known as 4311011 without choosing it', r.skus, r.skus.eyada00125457675.variantId === gid(1) && r.skus.eyada00125457675.chosen === true);
+  r = M('marketPreview', { numbers: [A, N], skus: ['eyada00999', 'FBN-911280', 'FBP-4311011', 'PF-911280', 'XX-911280', 'FBN-999'] });
   check('Mail: Noon\'s prefixes FBN- / FBP- / PF- are taken off, no others', r.skus, r.skus['FBN-911280'].variantId === gid(2) && r.skus['FBN-911280'].guessed && r.skus['FBP-4311011'].variantId === gid(1) && r.skus['PF-911280'].variantId === gid(2) &&
-    ['XX-911280', 'FBN-999', 'eyada00125457675'].every(k => r.skus[k].error === 'missing'));
-  check('Mail: an unknown product is not remembered', 0, !M('setMarketSku', { sku: 'eyada00125457675', variantId: gid(404) }).ok && !M('setMarketSku', { sku: '', variantId: gid(1) }).ok);
-  M('setMarketSku', { sku: 'eyada00125457675', variantId: gid(9) }); r = M('setMarketSku', { sku: 'eyada00125457675', variantId: gid(1) });
-  const pv = M('marketPreview', { numbers: [A], skus: ['eyada00125457675'] }).skus.eyada00125457675;
+    ['XX-911280', 'FBN-999', 'eyada00999'].every(k => r.skus[k].error === 'missing'));
+  check('Mail: an unknown product is not remembered', 0, !M('setMarketSku', { sku: 'eyada00999', variantId: gid(404) }).ok && !M('setMarketSku', { sku: '', variantId: gid(1) }).ok);
+  M('setMarketSku', { sku: 'eyada00999', variantId: gid(9) }); r = M('setMarketSku', { sku: 'eyada00999', variantId: gid(1) });
+  const pv = M('marketPreview', { numbers: [A], skus: ['eyada00999'] }).skus.eyada00999;
   check('Mail: the product chosen for an Amazon SKU is remembered, the last choice wins', pv, r.item.variantId === gid(1) && pv.variantId === gid(1) && pv.chosen && sheets.MarketSkus.getLastRow() === 2);
   const li = (id, p) => ({ quantity: 1, discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: p } }, variant: id ? { id: gid(id) } : null });
   const ord = (name, more, ls) => Object.assign({ name, createdAt: '2026-12-23T12:00:00Z', cancelledAt: null, note: null, poNumber: null, lineItems: { nodes: ls } }, more);

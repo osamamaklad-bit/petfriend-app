@@ -222,6 +222,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
       sample had no COD line: the review says so. Amounts that do not add up to "Your earnings" are flagged, not guessed.
     - SKUs: the product chosen in the review ("Choose the product", `setMarketSku`, sheet `MarketSkus`) wins, then the exact SKU,
       then the SKU without FBN- / FBP- / PF- (`guessed`). Amazon's SKUs are its own: chosen once each, then remembered.
+      KittyCalm's (eyada00125457675 = our 4311011) is built in (`MARKET_SKU_ALIAS`, owner 2026-12-24).
     - Waiting e-mail orders: sheet `MarketMail` (shown 14 days, kept 60; "Take off the list" = `marketMailHide`). An order that
       looks like one typed by hand without its number shows "Maybe already made by hand: #…" and is not ticked.
   - Fee lines ("COD fee", `feeName_`) are not packed: Fulfill shows "A fee: nothing to pack" and sends them with the products.
