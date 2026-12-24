@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-24.1';
+const SERVER_VERSION = '2026-12-24.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -345,7 +345,9 @@ const ORDER_ACTIONS = {
   marketCreate: function (r) { return marketCreate_(r); },
   setMarketSku: function (r) { return setMarketSku_(r); },
   marketMailList: function () { return marketMailList_(); },
-  marketMailHide: function (r) { return marketMailHide_(r); }
+  marketMailHide: function (r) { return marketMailHide_(r); },
+  noonPrices: function () { return noonPrices_(); },
+  setNoonPrices: function (r) { return setNoonPrices_(r); }
 };
 
 /* The permission each Orders action needs (any one of a list). An action missing here is refused to employees who log in
@@ -353,7 +355,7 @@ const ORDER_ACTIONS = {
 const ORDER_PERMS = {
   listOrders: 'fulfill', getOrder: 'fulfill', addOrderTracking: 'fulfill', fulfill: 'fulfill', checkWaybill: 'fulfill',
   findMarketOrder: ['fulfill', 'returns'], setMarketNumber: 'fulfill', marketPreview: 'market', marketCreate: 'market',
-  setMarketSku: 'market', marketMailList: 'market', marketMailHide: 'market',
+  setMarketSku: 'market', marketMailList: 'market', marketMailHide: 'market', noonPrices: 'market', setNoonPrices: 'market',
   getReturnable: 'returns', processReturn: 'returns',
   listPOs: 'receive', setPOHidden: 'receive', getPO: 'receive', receivePO: 'receive',
   addPOBarcode: 'edit', addBarcode: 'edit', setItemMeta: 'edit',
@@ -566,7 +568,7 @@ function marketPreview_(r) {
   if (!numbers.length) throw uerr_('No Noon or Amazon orders were found in the file.');
   if (numbers.length > MARKET_FILE_MAX || skus.length > MARKET_FILE_MAX * 2) throw uerr_('Too many orders at once: choose a later date (at most ' + MARKET_FILE_MAX + ' orders).');
   const kinds = uniq(numbers.map(function (n) { return marketNumber_(n).kind; }));
-  return Object.assign({ ok: true, orders: marketExisting_(numbers), skus: marketResolve_(skus) }, marketRecent_(kinds));
+  return Object.assign({ ok: true, orders: marketExisting_(numbers), skus: marketResolve_(skus), prices: kinds.indexOf('noon') !== -1 ? noonPricesOf_(skus) : {} }, marketRecent_(kinds));
 }
 
 /* A marketplace SKU that is not the Shopify SKU (Amazon "eyada00125457675" = our 4311011): the person chooses the product
@@ -646,6 +648,56 @@ function marketRecent_(kinds) {
     });
   } catch (e) { /* only hints */ }
   return { last: last, loose: loose };
+}
+
+/* Noon's selling prices (owner, 2026-12-24): Noon's e-mails have no price, so its price file is uploaded in the app and kept in
+ * the sheet NoonPrices (one row per product; the last file replaces all). New prices are only made into a file for a person to
+ * upload on Noon (orders/noon-prices.js): nothing here changes a price on Noon or in Shopify. */
+const NOON_PRICE_SHEET = 'NoonPrices', NOON_PRICE_MAX = 3000;
+function noonPriceRows_() {
+  const s = marketBook_(NOON_PRICE_SHEET), n = s ? s.getLastRow() : 0;
+  if (n < 2) return [];
+  return s.getRange(2, 1, n - 1, 2).getValues().map(function (r) { try { return JSON.parse(String(r[1])); } catch (e) { return null; } }).filter(function (x) { return x && x.sku; });
+}
+function noonPriceInfo_() { try { return JSON.parse(P.getProperty('NOON_PRICES') || '{}'); } catch (e) { return {}; } }
+function noonPrices_() { const i = noonPriceInfo_(); return { ok: true, at: i.at || '', heads: i.heads || [], items: i.at ? noonPriceRows_() : [] }; }
+function setNoonPrices_(r) {
+  const text = function (v) { return String(v == null ? '' : v).slice(0, 300); }, price = function (v) { const n = Number(v); return v !== null && v !== '' && n > 0 && n <= 1e6 ? r2(n) : null; };
+  const day = function (v) { return /^\d{4}-\d\d-\d\d$/.test(String(v || '')) ? String(v) : ''; };
+  const heads = (Array.isArray(r.heads) ? r.heads : []).slice(0, 60).map(function (h) { return text(h).slice(0, 60); }), seen = {};
+  if (Array.isArray(r.items) && r.items.length > NOON_PRICE_MAX) throw uerr_('The file is too large: at most ' + NOON_PRICE_MAX + ' products.');
+  const items = (Array.isArray(r.items) ? r.items : []).map(function (x) {
+    const it = { sku: text(x && x.sku).trim().slice(0, 100), title: text(x && x.title), price: price(x && x.price), sale: price(x && x.sale), from: day(x && x.from), to: day(x && x.to), cells: (Array.isArray(x && x.cells) ? x.cells : []).slice(0, heads.length).map(text) };
+    if (it.sale === null || !it.from || !it.to) { it.sale = null; it.from = it.to = ''; }
+    return it;
+  }).filter(function (x) { if (!x.sku || x.price === null || seen[x.sku]) return false; seen[x.sku] = 1; return true; });
+  if (!heads.length || !items.length) throw uerr_('No products with a price were found in this file.');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  let at;
+  try {
+    if ((noonPriceInfo_().at || '') !== String(r.base || '')) throw uerr_('The Noon prices were changed on another device. Open them again.');
+    at = new Date().toISOString();
+    const s = marketBook_(NOON_PRICE_SHEET, ['Sku', 'Data', 'Product', 'Price', 'SalePrice', 'SaleFrom', 'SaleTo']), had = s.getLastRow() - 1;
+    s.getRange(2, 1, items.length, 7).setValues(items.map(function (x) { return [sheetText_(x.sku), JSON.stringify(x), sheetText_(x.title), x.price, x.sale === null ? '' : x.sale, sheetText_(x.from), sheetText_(x.to)]; }));
+    if (had > items.length) deleteDataRows_(s, items.length + 2, had - items.length);
+    P.setProperty('NOON_PRICES', JSON.stringify({ at: at, heads: heads }));
+  } finally { lock.releaseLock(); }
+  logActivity_('Orders', 'noon prices', '', items.length, {});
+  return { ok: true, at: at };
+}
+/** The Noon price of each SKU: { sku: {price, sale, from, to, at} }: the same SKU, else the same without FBN- / FBP- / PF- and
+ *  leading zeros when only one product has it. Never throws: without it the last order's price is suggested. */
+function noonPricesOf_(skus) {
+  const out = {};
+  try {
+    const at = noonPriceInfo_().at, rows = at ? noonPriceRows_() : [], bare = function (s) { return codeNorm_(String(s).trim().replace(/^(?:FBN|FBP|PF)-(?=.*\d)/i, '')); };
+    skus.forEach(function (k) {
+      let hit = rows.filter(function (x) { return x.sku.toUpperCase() === k.toUpperCase(); });
+      if (!hit.length) hit = rows.filter(function (x) { return bare(x.sku) === bare(k); });
+      if (hit.length === 1) out[k] = { price: hit[0].price, sale: hit[0].sale, from: hit[0].from, to: hit[0].to, at: at };
+    });
+  } catch (e) { /* only a suggestion */ }
+  return out;
 }
 
 /* Orders read from e-mails (owner, 2026-12-24). A SEPARATE small script (mail-reader/Code.gs) has the permission to read the

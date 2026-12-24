@@ -1982,6 +1982,24 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Mail: the last price of each marketplace; orders typed by hand without a number', [r.last, r.loose], r.last.noon[gid(2)] === 499 && r.last.amazon[gid(1)] === 375 && r.loose.map(x => x.name).join() === '#A1,#N2' && r.loose[0].qty[gid(1)] === 1);
   ctx.__recentFail = true; r = M('marketPreview', { numbers: [N], skus: ['FBN-911280'] }); ctx.__recentFail = false; delete ctx.__recent;
   check('Mail: these hints failing never stops the review', r, r.ok && !r.loose.length && r.skus['FBN-911280'].variantId === gid(2));
+  // Noon's price file: the reading in the app, then the server
+  const w = { window: {} }; require('vm').runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '../orders/noon-prices.js'), 'utf8'), w); const F = w.window.pfNoonFile;
+  const heads = 'psku_code,country_code,id_partner,partner_sku,x_noon_title,x_seller_price_min,current_price,current_sale_price,current_sale_start_date,current_sale_end_date,price,sale_price,sale_start,sale_end'.split(',');
+  const line = (sku, title, p, s, f, t) => ['c' + sku, 'eg', '1', sku, title, '', p, s || '', f || '', t || '', '', '', '', ''];
+  const pf = F.read([heads, line('FBN-0911280', 'Kitten, 400 g', '499.99'), line('801041', 'Tablets', '650', '585', '2026-12-22 00:00:00', '2027-01-05 23:59:59'), line('', 'no sku', '5'), line('X1', 'no price', '')]);
+  check('Noon prices: the file is read, other files are not', pf, F.is([heads]) && !F.is([['order-id', 'sku', 'price']]) && pf.items.length === 2 && pf.items[0].price === 499.99 && pf.items[0].sale === null && pf.items[1].sale === 585 && pf.items[1].from === '2026-12-22' && pf.items[1].to === '2027-01-05');
+  const ch = { 'FBN-0911280': { price: 520, sale: 480.5, from: '2026-12-25', to: '2026-12-31' } }, csv = F.write(pf.heads, pf.items, ch);
+  check('Noon prices: the file for Noon has the same columns, only the changed products', csv, csv === heads.join(',') + '\ncFBN-0911280,eg,1,FBN-0911280,"Kitten, 400 g",,499.99,,,,520,480.5,2026-12-25 00:00:00,2026-12-31 23:59:59\n');
+  check('Noon prices: none saved, the review still works', 0, M('noonPrices').at === '' && JSON.stringify(M('marketPreview', { numbers: [N], skus: ['FBN-911280'] }).prices) === '{}');
+  const send = (base, items) => M('setNoonPrices', { base, heads: pf.heads, items });
+  r = send('', pf.items);
+  check('Noon prices: saved, and an older copy on another phone never replaces them', r, r.ok && !send('', pf.items).ok && M('noonPrices').items.length === 2 && JSON.stringify(M('noonPrices').items[0].cells) === JSON.stringify(pf.items[0].cells));
+  let q = M('marketPreview', { numbers: [N], skus: ['FBP-911280', '801041', 'NOPE-1'] }).prices;
+  check('Noon prices: found with another prefix or zeros; an unknown SKU has none', q, q['FBP-911280'].price === 499.99 && q['801041'].sale === 585 && !q['NOPE-1']);
+  check('Noon prices: only for Noon orders', 0, JSON.stringify(M('marketPreview', { numbers: [A], skus: ['801041'] }).prices) === '{}');
+  r = send(r.at, F.apply(pf.heads, pf.items, ch).slice(0, 1)); q = M('noonPrices');
+  check('Noon prices: a new list replaces the old one', q, r.ok && q.items.length === 1 && q.items[0].price === 520 && q.items[0].cells[6] === '520' && sheets.NoonPrices.getLastRow() === 2);
+  check('Noon prices: an empty file changes nothing', 0, !send(r.at, []).ok && M('noonPrices').items.length === 1);
   ctx.__mk = { drafts: [], orders: {}, deleted: [], n: 40 };
   r = M('marketCreate', { number: A, lines: [{ variantId: pv.variantId, qty: 1, price: 375 }], shipping: { title: 'Amazon Shipping', price: 26 } });
   check('Mail: created = off the waiting list', r, r.ok && r.total === 401 && M('listOrders').mailNew === 1 && M('marketMailList').orders[0].number === N);
