@@ -782,6 +782,8 @@
     // A variant can have several barcodes (Shopify 2026): any of them counts
     const matches = state.items.filter((i) => codesOf(i).some((b) => sameCode(code, b)) || (i.sku && sameCode(code, i.sku)));
     if (!matches.length && !isRcv() && !isRet() && marketNo(code)) { linkMarket(marketNo(code)); return; }   // its Noon / Amazon number
+    // nothing matches: a barcode changed in Shopify may not be here yet (the server remembers them for a while)
+    if (!matches.length && !looksLikeWaybill(code) && recheckCodes(code, typed, gun)) return;
     if (!matches.length && !isRcv() && !isRet() && !state.tracking) {   // Returns: no shipment step (owner, 2026-12-05)
       if (looksLikeWaybill(code)) { checkWaybill(code); return; }
       // not a product of this order and not a Bosta-like number: maybe another carrier's label (offer it)
@@ -828,6 +830,24 @@
       feedback('ok');
     } else if (left === 0) { say(T('All items scanned.') + ' ' + T(readyMsg()), 'ok'); feedback('ok'); }
     else { say(item.title + ': ' + item.got + ' of ' + item.need, item.got === item.need ? 'ok' : 'warn'); feedback(item.got === item.need ? 'ok' : 'warn'); }
+  }
+
+  /* The items' barcodes read from Shopify again, once per unknown code and order; then the scan is handled again. */
+  const rechecked = new Set();
+  function recheckCodes(code, typed, gun) {
+    const key = state.loadedAt + '|' + code, items = state.items, ids = items.map((i) => i.variantId).filter(Boolean);
+    if (rechecked.has(key) || !ids.length || (state.order.done && !isRcv() && !isRet())) return false;
+    if (state.busy) return false;
+    rechecked.add(key); state.busy = true; say('Checking with Shopify...');
+    api({ action: 'itemCodes', variantIds: ids }).then(function (d) {
+      const by = {}; d.items.forEach((i) => { by[i.variantId] = i.barcodes; });
+      items.forEach((i) => { if (by[i.variantId] && by[i.variantId].length) { i.barcodes = by[i.variantId]; i.barcode = by[i.variantId][0]; } });
+    }).catch(function () {}).then(function () {     // not reached: the scan is judged with the codes we have
+      state.busy = false;
+      if (state.items !== items) return;            // another order was opened meanwhile
+      state.lastCode = ''; onScan(code, typed, gun);
+    });
+    return true;
   }
 
   // Fulfill: a custom item (a line added by hand in Shopify, not a store product) has no barcode to scan:
@@ -920,12 +940,16 @@
   async function checkWaybill(code) {
     if (state.busy || !state.order) return;
     const order = state.order;
+    let rechecking = false;
     state.busy = true;
     say('Checking waybill ' + code + ' with Bosta...');
     try {
       const w = await api({ action: 'checkWaybill', code: code, orderName: order.name });
       if (state.order !== order) return;
       if (!w.bosta) {
+        state.busy = false;
+        rechecking = recheckCodes(code);    // a 9-10 digit code can be a product's new barcode
+        if (rechecking) return;             // it holds the lock now
         state.pendingRef = order.done ? '' : code; render();
         say('Not in this order, and not a Bosta waybill: ' + code + (order.done ? '' : '\n' + T('If it is another carrier\'s label, tap Other carrier.')), 'bad'); feedback('bad'); return;
       }
@@ -935,7 +959,7 @@
       render(); feedback('ok'); pfReveal($('trackLine'), 'ok', 'nearest');
       say(T('Bosta waybill scanned:') + ' ' + w.tn + '\n' + T(readyMsg()), 'ok');
     } catch (e) { say(e.message, 'bad'); feedback('bad'); }
-    finally { state.busy = false; }
+    finally { if (!rechecking) state.busy = false; }
   }
 
   async function toggleCamera() {

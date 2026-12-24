@@ -524,8 +524,18 @@ check('Pick list: tells when the 1000-order limit was not reached', bp.truncated
 r = post({ action: 'getOrder', key: 'kkk', query: '1007' });
 check('Fulfill: items carry bins and expiry', r.items && r.items[0], r.ok && r.items.find(i => i.title === 'Shelf A-10').binVariant === 'A-10' && r.items[0].expProduct === '2027-01-01');
 check('Fulfill: every barcode of a variant is sent (first one first, no repeats)', r.items.find(i => i.title === 'Shelf A-10').barcodes, JSON.stringify(r.items.find(i => i.title === 'Shelf A-10').barcodes) === '["3","6221234567890"]');
-ctx.__bcFail = true; const rbf = post({ action: 'getOrder', key: 'kkk', query: '1007' }); ctx.__bcFail = false;
+ctx.__cache = {}; ctx.__bcFail = true; const rbf = post({ action: 'getOrder', key: 'kkk', query: '1007' }); ctx.__bcFail = false;
 check('Fulfill: barcode list failing -> order still opens with the first barcode', rbf, rbf.ok && JSON.stringify(rbf.items.find(i => i.title === 'Shelf A-10').barcodes) === '["3"]');
+// barcodes are remembered (fewer requests); a scan that matches nothing asks again
+{
+  const a10 = x => JSON.stringify(x.items.find(i => i.title === 'Shelf A-10').barcodes);
+  post({ action: 'getOrder', key: 'kkk', query: '1007' });
+  ctx.__bcFail = true; const hit = post({ action: 'getOrder', key: 'kkk', query: '1007' });
+  check('Barcodes: a second open uses the remembered list', a10(hit), a10(hit) === '["3","6221234567890"]');
+  const id = 'gid://shopify/ProductVariant/5'; ctx.__cache = { ['bc_' + id]: '["111"]' }; ctx.__bcFail = false;
+  const asked = post({ action: 'itemCodes', key: 'kkk', variantIds: [id, 'junk'] });
+  check('Barcodes: itemCodes reads Shopify again, only for real variant ids', asked, asked.ok && asked.items.length === 1 && JSON.stringify(asked.items[0].barcodes) !== '["111"]');
+}
 check('Fulfill: items sorted by bin (A-2, A-10, B-2, no bin last)', r.items && r.items.map(i => i.title), r.items.map(i => i.title).join() === 'Shelf A-2,Shelf A-10,Shelf B-2,No bin');
 r = post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, tracking: '2222222222', photo: PH, items: [{ foId: 'FO7', foliId: 'L1', qty: 2 }, { foId: 'FO7', foliId: 'L2', qty: 1 }] });
 const actRows = (sheets.Activity && sheets.Activity.rows) || [];
@@ -1954,6 +1964,13 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Mail reader: sends nothing but the order', Object.keys(s1[1]), Object.keys(s1[1]).join() === 'number,kind,date,lines,ship,codFee,extras,check');
   const n1 = sent.length; rc.readMail();
   check('Mail reader: nothing new = no request to the app', sent.length - n1, sent.length === n1);
+  {
+    let h = '03'; rc.Utilities.formatDate = () => h; const listed = rc.Gmail.Users.Messages.list; let reads = 0;
+    rc.Gmail.Users.Messages.list = () => { reads++; return listed(); };
+    rc.readMail({ triggerUid: 't' });
+    const night = reads; rc.readMail(); const hand = reads; h = '08'; rc.readMail({ triggerUid: 't' });
+    check('Mail reader: the timer rests at night; run by hand or by day it reads', [night, hand, reads], night === 0 && hand === 1 && reads === 2);
+  }
   check('Mail reader: may only read mail', 0, /gmail\.readonly/.test(read('mail-reader/appsscript.json')) && !/mail\.google\.com|gmail\.(modify|send|compose)/.test(read('mail-reader/appsscript.json')));
   check('Mail: the live server needs no permission to read mail', 0, !/GmailApp|Gmail\.Users|MailApp/.test(code));
 

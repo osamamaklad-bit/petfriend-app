@@ -616,3 +616,16 @@
     }, { passive: true });
   })();
 })();
+
+/* A screen that refreshes itself (owner, 2026-12-24): not while the app is hidden (phone locked) or left untouched for
+ * 5 minutes, and at once when someone comes back. `run` returns false when its screen is not the one shown. */
+window.pfAutoRefresh = function (every, run) {
+  var IDLE = 5 * 60 * 1000, used = Date.now(), last = Date.now();
+  function go() { if (run() !== false) last = Date.now(); }
+  function back(idle) { used = Date.now(); if (idle && !document.hidden && Date.now() - last > 30000) go(); }
+  setInterval(function () { if (!document.hidden && Date.now() - used < IDLE) go(); }, every);
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
+    document.addEventListener(ev, function () { back(Date.now() - used >= IDLE); }, { capture: true, passive: true });
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) back(true); });
+};

@@ -28,7 +28,12 @@ function uninstall() {
 }
 
 /** The timer. An e-mail is marked as read here only after the app has its orders, so a failure is tried again next time. */
-function readMail() {
+function readMail(e) {
+  // the timer rests from 23:00 to 08:00 Cairo (owner, 2026-12-24): the night's e-mails are read in the morning. Run by hand, it always reads.
+  if (e && e.triggerUid) {
+    const h = Number(Utilities.formatDate(new Date(), 'Africa/Cairo', 'H'));
+    if (h >= 23 || h < 8) return;
+  }
   const start = Number(P.getProperty('START') || 0), seen = JSON.parse(P.getProperty('SEEN') || '[]'), done = [], orders = [];
   const ids = ((Gmail.Users.Messages.list('me', { q: FIND, maxResults: 100 }) || {}).messages || []).map(function (m) { return m.id; });
   ids.filter(function (id) { return seen.indexOf(id) === -1; }).slice(0, 40).forEach(function (id) {

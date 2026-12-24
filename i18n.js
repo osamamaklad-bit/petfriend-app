@@ -179,6 +179,7 @@
     'Make a new pick list with the orders that are on finished lists but not fulfilled yet?': 'هل تريد إنشاء قائمة تجميع جديدة بالطلبات الموجودة في قوائم منتهية ولم تُجهَّز بعد؟',
     'Nothing changed in Shopify: the order is up to date.': 'لم يتغير شيء في شوبيفاي: الطلب محدَّث.',
     'Checking the order in Shopify...': 'جارٍ التحقق من الطلب في شوبيفاي...',
+    'Checking with Shopify...': 'جارٍ التحقق في شوبيفاي...',
     '↻ Update from Shopify': '↻ تحديث من شوبيفاي',
     'Updating from Shopify...': 'جارٍ التحديث من شوبيفاي...',
     'Nothing changed in Shopify: the list is up to date.': 'لم يتغير شيء في شوبيفاي: القائمة محدَّثة.',
