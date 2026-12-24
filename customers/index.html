@@ -51,19 +51,15 @@
   .card .t { font-weight: 800; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
   .card.done .t { text-decoration: line-through; }
   .card .who { color: var(--muted); font-size: 13px; margin-top: 2px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
-  .card .due { font-weight: 700; color: var(--ink); }
-  .card.late .due { color: var(--bad); }
   .card .notes { font-size: 14px; margin-top: 6px; white-space: pre-line; overflow-wrap: anywhere; color: var(--ink); background: var(--soft); border-radius: 8px; padding: 6px 8px; }
   .card .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
   .card .acts button { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 9px; padding: 6px 12px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
   .card .acts button.done { background: var(--ok); border-color: var(--ok); color: #fff; }
-  .card .acts button.del { color: var(--bad); }
   .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--soft); color: var(--muted); }
   .tag.late { background: var(--bad-bg); color: var(--bad); }
   .tag.ok { background: var(--ok-bg); color: var(--ok); }
   .tag.warn { background: var(--warn-bg); color: var(--warn); }
   .empty { color: var(--muted); text-align: center; padding: 26px 8px; }
-  h2.sec { font-size: 15px; color: var(--muted); margin: 16px 2px 8px; }
 
   /* the form window (same look as Settings) */
   .tform { border: 0; border-radius: 14px; padding: 0; width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 30px); color: var(--ink); background: var(--card); box-shadow: 0 12px 40px #0004; }

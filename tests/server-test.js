@@ -55,6 +55,8 @@ function shopifyAnswer(url, body, headers) {
   if (/inventoryAdjustQuantities/.test(q)) { ctx.__adjust = body.variables; return { data: { inventoryAdjustQuantities: { inventoryAdjustmentGroup: { id: 'G1' }, userErrors: [] } } }; }
   if (/fulfillmentOrders\(first: 10\)/.test(q) && /1008/.test(JSON.stringify(body.variables))) return { data: { orders: { edges: [{ node: { id: 'gid://Order/8', name: '#1008', cancelledAt: null,
     displayFulfillmentStatus: 'FULFILLED', fulfillmentOrders: { edges: [{ node: { id: 'FO8', status: 'CLOSED', assignedLocation: { name: 'Main' }, lineItems: { edges: [] } } }] } } }] } } };
+  if (/fulfillmentOrders\(first: 10\)/.test(q) && /1077/.test(JSON.stringify(body.variables))) return { data: { orders: { edges: [{ node: { id: 'gid://Order/77', name: '#1077', cancelledAt: null,
+    displayFulfillmentStatus: 'UNFULFILLED', fulfillmentOrders: { edges: [{ node: { id: 'FO77', status: 'ON_HOLD', assignedLocation: { name: 'Main' }, lineItems: { edges: [] } } }] } } }] } } };
   if (/fulfillments\(first: 20\)/.test(q)) { const done = /1008/.test(JSON.stringify(body.variables));
     return { data: { orders: { nodes: [{ id: 'gid://Order/' + (done ? 8 : 9), name: done ? '#1008' : '#1009', cancelledAt: null, fulfillments: done ? [
       { id: 'FUL0', status: 'CANCELLED', createdAt: '2026-11-21T10:00:00Z', trackingInfo: [] },
@@ -107,15 +109,24 @@ function shopifyAnswer(url, body, headers) {
   if (/MarketDraftWas/.test(q)) { const o = ctx.__mk.orders[body.variables.id]; return { data: { draftOrder: { id: body.variables.id, status: o ? 'COMPLETED' : 'OPEN', order: o ? { name: o } : null } } }; }
   if (/MarketDraftDel/.test(q)) { ctx.__mk.deleted.push(body.variables.i.id); return { data: { draftOrderDelete: { deletedId: body.variables.i.id, userErrors: [] } } }; }
   if (/draftOrderCreate/.test(q)) { ctx.__posOrders = (ctx.__posOrders || 0) + 1; return { data: { draftOrderCreate: { draftOrder: { id: 'D' + ctx.__posOrders }, userErrors: [] } } }; }
-  if (/draftOrderComplete/.test(q)) return { data: { draftOrderComplete: { draftOrder: { order: { id: 'O', name: '#P' + ctx.__posOrders, totalPriceSet: { shopMoney: { amount: '100.0' } }, fulfillmentOrders: { nodes: [{ id: 'FO' }] } } }, userErrors: [] } } };
+  const posOrder = { id: 'O', name: '#P' + ctx.__posOrders, totalPriceSet: { shopMoney: { amount: '100.0' } }, fulfillmentOrders: { nodes: [{ id: 'FO', status: ctx.__posClosed ? 'CLOSED' : 'OPEN' }] } };
+  if (/PosDraftWas/.test(q)) return { data: { draftOrder: { id: body.variables.id, order: ctx.__posDone && ctx.__posDone[body.variables.id] ? posOrder : null } } };
+  if (/PosOrderOpen/.test(q)) return { data: { order: { fulfillmentOrders: posOrder.fulfillmentOrders } } };
+  if (/draftOrderComplete/.test(q)) { (ctx.__posDone = ctx.__posDone || {})[body.variables.id] = 1; ctx.__posCompleted = (ctx.__posCompleted || 0) + 1;
+    if (ctx.__posLost) { ctx.__posLost = false; return { errors: [{ message: 'timeout' }] }; } }
+  if (/fulfillmentCreate\(fulfillment:\$f\)/.test(q)) { ctx.__posFul = (ctx.__posFul || 0) + 1; if (ctx.__posFulFail > 0) { ctx.__posFulFail--; return { data: { fulfillmentCreate: { userErrors: [{ message: 'busy' }] } } }; } }
+  if (/draftOrderComplete/.test(q)) return { data: { draftOrderComplete: { draftOrder: { order: { id: 'O', name: '#P' + ctx.__posOrders, totalPriceSet: { shopMoney: { amount: '100.0' } }, fulfillmentOrders: { nodes: [{ id: 'FO', status: 'OPEN' }] } } }, userErrors: [] } } };
   if (/fulfillmentCreate\(fulfillment: \$f\)\{userErrors/.test(q) || /fulfillmentCreate\(fulfillment:\$f\)/.test(q)) return { data: { fulfillmentCreate: { userErrors: [] } } };
   if (/shop\{currencyCode\}/.test(q)) return { data: { shop: { currencyCode: 'EGP' }, nodes: body.variables.ids.map(id => ({ id, price: '100.00' })) } };
+  if (/inventoryShipmentReceive/.test(q) && ctx.__rcvFail && body.variables.id === ctx.__rcvFail) return { errors: [{ message: 'shipment down' }] };
   if (/inventoryShipmentReceive/.test(q)) { ctx.__received = (ctx.__received || []).concat([{ id: body.variables.id, li: body.variables.li, key: body.variables.key, idem: /@idempotent\(key: \$key\)/.test(q) }]); return { data: { inventoryShipmentReceive: { inventoryShipment: { id: body.variables.id, status: 'PARTIALLY_RECEIVED' }, userErrors: [] } } }; }
   if (/productVariant\(id/.test(q)) { const st = ctx.__meta || (ctx.__meta = { vBin: { value: 'A-12', type: 'single_line_text_field' }, pBin: { value: '["B-3"]', type: 'list.single_line_text_field' }, pExp: null });
     return { data: { productVariant: { id: 'V1', vBin: st.vBin, product: { id: 'P1', pBin: st.pBin, pExp: st.pExp, pExpPrev: st.pExpPrev || null } } } }; }
   if (/metafieldDefinitions/.test(q)) { ctx.__defAsked = (ctx.__defAsked || []).concat([body.variables]); return { data: { metafieldDefinitions: { nodes: body.variables.key === 'expiry_date' ? [{ type: { name: 'date' } }] : [] } } }; }
   if (/metafieldsSet/.test(q)) { ctx.__sets = body.variables.m; body.variables.m.forEach(m => { const al = m.ownerId === 'V1' ? 'vBin' : (m.key === 'expiry_date' ? 'pExp' : m.key === 'expiry_date_of_previous_batch' ? 'pExpPrev' : 'pBin'); ctx.__meta[al] = { value: m.value, type: m.type }; }); return { data: { metafieldsSet: { metafields: [], userErrors: [] } } }; }
   if (/metafieldsDelete/.test(q)) { ctx.__dels = body.variables.m; body.variables.m.forEach(m => { const al = m.ownerId === 'V1' ? 'vBin' : (m.key === 'expiry_date' ? 'pExp' : m.key === 'expiry_date_of_previous_batch' ? 'pExpPrev' : 'pBin'); ctx.__meta[al] = null; }); return { data: { metafieldsDelete: { userErrors: [] } } }; }
+  if (/query PickLines/.test(q)) { ctx.__moreLines = body.variables; return { data: { order: { lineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [
+    { currentQuantity: 7, title: 'Toy', variantTitle: 'Default Title', variant: { id: 'v2', sku: 'TOY', title: 'Default Title', media: { nodes: [] }, metafield: null, product: { id: 'Pv2', title: 'Prod v2' } } } ] } } } }; }
   if (/query pickWaiting/.test(q)) return { data: { orders: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [
     { id: 'o1', name: '#1001', tags: [], cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PAID' },
     { id: 'o2', name: '#1002', tags: ['Confirmed'], cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PENDING' },
@@ -129,10 +140,10 @@ function shopifyAnswer(url, body, headers) {
       product: { id: 'P' + id, title: 'Prod ' + id, featuredMedia: { preview: { image: { url: 'https://cdn/p-' + id + '.jpg' } } }, metafield: pb ? { value: pb } : null,
         pExp: id === 'v1' ? { value: '2027-05-01' } : null, pExpPrev: id === 'v1' ? { value: '2026-12-15' } : null } });
     const O = (id, name, extra, items) => Object.assign({ id, name, cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', displayFinancialStatus: 'PENDING', tags: [] }, extra,
-      { lineItems: { nodes: items } });
-    const LI = (q, title, vt, v) => ({ quantity: q, title, variantTitle: vt, variant: v });
+      { lineItems: { nodes: items.slice(0, 40), pageInfo: { hasNextPage: items.length > 40, endCursor: 'after40' } } });
+    const LI = (q, title, vt, v) => ({ quantity: q + 5, currentQuantity: q, title, variantTitle: vt, variant: v });
     const kitten = V('v1', '6723085', 'Kitten 2kg', 'A-10', 'A-1', 'https://cdn/v1.jpg'), toy = V('v2', 'TOY', 'Default Title', '', 'B-2', ''), food = V('v3', 'FD', '12kg', 'A-2', '', '');
-    const o1Items = ctx.__o1 === 'kitten3' ? [LI(3, 'Kitten', '2kg', kitten)] : ctx.__o1 === 'kitten1' ? [LI(1, 'Kitten', '2kg', kitten)] : [LI(2, 'Kitten', '2kg', kitten), LI(1, 'Toy', 'Default Title', toy)];   // an order edited in Shopify
+    const o1Items = ctx.__o1 === 'removed' ? [LI(2, 'Kitten', '2kg', kitten), LI(0, 'Toy', 'Default Title', toy)] : ctx.__o1 === 'long' ? Array(40).fill(LI(1, 'Kitten', '2kg', kitten)) .concat([LI(1, 'Toy', 'Default Title', toy)]) : ctx.__o1 === 'kitten3' ? [LI(3, 'Kitten', '2kg', kitten)] : ctx.__o1 === 'kitten1' ? [LI(1, 'Kitten', '2kg', kitten)] : [LI(2, 'Kitten', '2kg', kitten), LI(1, 'Toy', 'Default Title', toy)];   // an order edited in Shopify
     const page1 = [ O('o1', '#1001', { displayFinancialStatus: 'PAID' }, o1Items),
                     O('o2', '#1002', { tags: ['Confirmed'] }, [LI(1, 'Kitten', '2kg', kitten)]),
                     O('o3', '#1003', { tags: ['confirmed', 'Not confirmed yet'] }, [LI(9, 'Kitten', '2kg', kitten)]) ];
@@ -154,6 +165,9 @@ function shopifyAnswer(url, body, headers) {
     { name: '#14338', fulfillments: [] } ] } } };
   if (/returnableFulfillments/.test(q)) return { data: { returnableFulfillments: { nodes: [{ fulfillment: { location: { id: 'L1' } }, returnableFulfillmentLineItems: { nodes: [{ quantity: 2, fulfillmentLineItem: { id: 'FLI1', lineItem: { title: 'Food', sku: 'F1', image: null, variant: { barcode: '111', sku: 'F1' } } } }] } }] } } };
   if (/orders\(first: 1, query: \$q\) \{ nodes/.test(q)) return { data: { orders: { nodes: [{ id: 'gid://Order/1', name: '#1001' }] } } };
+  if (/query ReturnWas/.test(q)) return { data: { return: { id: 'R', name: '#1001-R1', reverseFulfillmentOrders: { nodes: [{ lineItems: { nodes: [{ id: 'RLI1', totalQuantity: 1, dispositions: ctx.__disposed ? [{ quantity: 1 }] : [], fulfillmentLineItem: { id: 'FLI1' } }] } }] } } } };
+  if (/returnCreate/.test(q)) ctx.__returns = (ctx.__returns || 0) + 1;
+  if (/reverseFulfillmentOrderDispose/.test(q)) { ctx.__disposes = (ctx.__disposes || 0) + 1; if (ctx.__dispFail) return { data: { reverseFulfillmentOrderDispose: { userErrors: [{ message: 'no stock' }] } } }; }
   if (/returnCreate/.test(q)) return { data: { returnCreate: { return: { id: 'R', name: '#1001-R1', reverseFulfillmentOrders: { nodes: [{ lineItems: { nodes: [{ id: 'RLI1', totalQuantity: 1, fulfillmentLineItem: { id: 'FLI1' } }] } }] } }, userErrors: [] } } };
   if (/reverseFulfillmentOrderDispose/.test(q)) return { data: { reverseFulfillmentOrderDispose: { userErrors: [] } } };
   if (/status:open/.test(q)) return { data: { orders: { edges: [{ node: { name: '#1002', createdAt: ctx.__openAt || 'x', cancelledAt: null, displayFulfillmentStatus: 'UNFULFILLED', currentSubtotalLineItemsQuantity: 3, shippingAddress: { name: 'Mona', city: 'Cairo' } } }] } } };
@@ -235,6 +249,16 @@ check('Returns: create + restock', r, r.ok && r.returnName === '#1001-R1' && fet
     (sheets.Shipments ? sheets.Shipments.rows.length : 0) === b0 && !fetches.slice(f0).some(f => /bosta/i.test(f.url || '')));
   r = post({ action: 'processReturn', key: 'kkk', orderId: 'gid://Order/1', orderName: '#1001', reason: 'DEFECTIVE', shipment: '2222222222', photo: PH, items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] });
   check('Returns: a shipment / photo sent by an older app is ignored', [r, sheets.Shipments && sheets.Shipments.rows.length], r.ok && (sheets.Shipments ? sheets.Shipments.rows.length : 0) === b0); }
+{ const ret = { action: 'processReturn', key: 'kkk', requestId: 'ret-req-0001', orderId: 'gid://Order/1', orderName: '#1001', reason: 'DEFECTIVE', items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] };
+  const rows = () => sheets.Activity.rows.filter(x => x[2] === 'return').length, n0 = rows();
+  ctx.__returns = 0; ctx.__disposes = 0; const a = post(ret), b = post(ret);
+  check('Returns: the same request sent twice -> one return, restocked once, logged once', [a, b, ctx.__returns, ctx.__disposes, rows() - n0],
+    a.ok && b.ok && b.returnName === '#1001-R1' && ctx.__returns === 1 && ctx.__disposes === 1 && rows() - n0 === 1);
+  ctx.__dispFail = true; const r2 = Object.assign({}, ret, { requestId: 'ret-req-0002' }), c = post(r2); ctx.__dispFail = false; const d = post(r2);
+  check('Returns: restocking failed -> sent again: the same return is restocked, no second return', [c, d, ctx.__returns, ctx.__disposes],
+    c.ok === false && /was created, but restocking failed/.test(c.error) && d.ok && ctx.__returns === 2 && ctx.__disposes === 3);
+  ctx.__dispFail = true; const r3 = Object.assign({}, ret, { requestId: 'ret-req-0003' }); post(r3); ctx.__dispFail = false; ctx.__disposed = true; const e = post(r3); ctx.__disposed = false;
+  check('Returns: pieces already put back are not put back again', [e, ctx.__disposes], e.ok && ctx.__returns === 3 && ctx.__disposes === 4); }
 r = post({ fn: 'checkPin', args: ['2222'] }); check('Shipments PIN ok', r, r.result === true);
 r = post({ fn: 'checkPin', args: ['0'] }); check('Shipments wrong PIN', r, r.error === 'Wrong PIN');
 r = post({ fn: 'saveShipment', args: ['2222', '9022895919', ['data:image/jpeg;base64,AA', 'data:image/jpeg;base64,AA'], 'note', false] }); check('Shipments save photo', r, r.result && r.result.saved === 2);
@@ -498,6 +522,16 @@ const s1 = post(sale), s2 = post(sale);
 check('POS: same saleId sent twice -> one order, same answer', [s1, s2, ctx.__posOrders], s1.ok && s2.ok && ctx.__posOrders === 1 && s1.data.name === s2.data.name);
 post(Object.assign({}, sale, { saleId: 'other-sale-123' }));
 check('POS: a new saleId makes a new order', ctx.__posOrders, ctx.__posOrders === 2);
+ctx.__posLost = true; ctx.__posOrders = 0; ctx.__posDone = {}; ctx.__posCompleted = 0; ctx.__posFul = 0;
+{ const s = Object.assign({}, sale, { saleId: 'lost-sale-1234' }), a = post(s), b = post(s);
+  check('POS: the answer of Shopify was lost after the order was made -> sent again: the same order, closed, no second one', [a, b, ctx.__posOrders, ctx.__posCompleted],
+    a.ok === false && b.ok && b.data.name === '#P1' && !b.data.open && ctx.__posOrders === 1 && ctx.__posCompleted === 1 && ctx.__posFul === 1); }
+ctx.__posFulFail = 1; r = post(Object.assign({}, sale, { saleId: 'fail-once-1234' }));
+check('POS: fulfilling failed once -> tried again', r, r.ok && !r.data.open && ctx.__posFul === 3);
+ctx.__posFulFail = 2; ctx.__posOrders = 0; { const e0 = sheets.Errors ? sheets.Errors.getLastRow() : 0, s = Object.assign({}, sale, { saleId: 'fail-twice-123' }); r = post(s); const again = post(s);
+  check('POS: a paid sale that could not be fulfilled is still a sale (open: true, one Errors line), never made twice', [r, again, ctx.__posOrders],
+    r.ok && r.data.open === true && again.ok && ctx.__posOrders === 1 && sheets.Errors.getLastRow() === e0 + 1 && /is saved and paid, but it was not fulfilled/.test(sheets.Errors.rows[e0][3])); }
+check('POS: only the last 20 sales are remembered', (() => { for (let i = 0; i < 25; i++) post(Object.assign({}, sale, { saleId: 'many-sales-' + i })); return JSON.parse(props.POS_DRAFTS).length; })(), JSON.parse(props.POS_DRAFTS).length === 20);
 ctx.__s1draft = true; ctx.__marked = []; ctx.__received = [];
 r = post({ action: 'getPO', key: 'kkk', query: '1003' });
 check('Receive: DRAFT shipment lines are offered (no second shipment)', r.items && r.items[0], r.ok && r.items[0].shipmentId === 'S1' && r.items[0].draft === true);
@@ -739,6 +773,8 @@ check('Fulfill: another carrier is kept as typed (no Bosta check), photo saved w
 // ---- Bosta tracking on an order that is already fulfilled
 r = post({ action: 'getOrder', key: 'kkk', query: '1008' });
 check('Fulfilled order: refused without allowDone (unchanged)', r, r.ok === false && /nothing left to fulfill/.test(r.error));
+r = post({ action: 'getOrder', key: 'kkk', query: '1077', allowDone: true });
+check('Order on hold: not shown as already fulfilled, says it is on hold', r, r.ok === false && r.error === 'Order #1077 is on hold in Shopify. Release it there first, then open it here.');
 r = post({ action: 'getOrder', key: 'kkk', query: '1008', allowDone: true });
 check('Fulfilled order: opens as done with its tracking numbers', r, r.ok && r.done === true && r.items.length === 0 && r.order.name === '#1008' && Array.isArray(r.tracking));
 r = post({ action: 'addOrderTracking', key: 'kkk', orderName: '#1008', photo: PH, tracking: '8888888888', notify: true });
@@ -846,9 +882,20 @@ const ubRows = sheets.UnloadBonus.rows.filter(x => x[2] === "'PO-7001" || x[2] =
 check('Unloading bonus: one UnloadBonus row per receive', ubRows.map(x => x[9] + ':' + x[11]), ubRows.length === 2 && ubRows[0][9] === 3.6 && ubRows[1][9] === 2.4 && /tgr2/.test(ubRows[1][11]));
 r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr2', locationId: 'LOC1', poName: 'PO-7001', items: [{ shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 2 }] });
 check('Unloading bonus: the same receive sent again (same requestId) is not counted twice', sheets.UnloadBonus.rows.filter(x => /PO-7001/.test(x[2])).length, sheets.UnloadBonus.rows.filter(x => /PO-7001/.test(x[2])).length === 2);
+ctx.__tg = []; ctx.__rcvFail = 'S2';
+{ const req = { action: 'receivePO', key: 'kkk', requestId: 'half1', locationId: 'LOC1', poName: 'PO-7002', items: [
+    { shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 3 }, { shipmentId: 'S2', sliId: 'SL9', inventoryItemId: 'I1', need: 5, qty: 5 } ] };
+  const act = () => sheets.Activity.rows.filter(x => x[2] === 'receive' && x[3] === 'PO-7002').map(x => x[4]), bon = () => sheets.UnloadBonus.rows.filter(x => /PO-7002/.test(x[2])).map(x => x[9]);
+  const tg = () => ctx.__tg.map(x => x.body.text).filter(t => /استلام أمر الشراء/.test(t)).map(t => (/المستلمة: (\d+)/.exec(t) || [])[1]);
+  const a = post(req);
+  check('Receive stopped half way: the part recorded is logged, counted in the bonus and told to the group', [a, act(), bon(), tg()],
+    a.ok === false && /^3 items were recorded, then it stopped/.test(a.error) && act().join() === '3' && bon().join() === '3.6' && tg().join() === '3');
+  ctx.__rcvFail = ''; const b = post(req), c = post(req);
+  check('Receive sent again after stopping: only the rest is counted, then never again', [b, act(), bon(), tg()],
+    b.ok && b.received === 5 && c.received === 5 && act().join() === '3,5' && bon().join() === '3.6,6' && tg().join() === '3,5' && b.total.pieces === 8); }
 ctx.__tg = []; props.TELEGRAM_OFF = 'receive';
 r = post({ action: 'receivePO', key: 'kkk', requestId: 'tgr3', locationId: 'LOC1', poName: 'PO-7001', items: [{ shipmentId: 'S1', sliId: 'SL1', inventoryItemId: 'I1', need: 4, qty: 1 }] });
-check('Receive notice: TELEGRAM_OFF receive silences it, the receive still works', ctx.__tg.length, r.ok && ctx.__tg.length === 0 && r.total.receives === 4);   // 4: tgr2 was sent twice above
+check('Receive notice: TELEGRAM_OFF receive silences it, the receive still works', ctx.__tg.length, r.ok && ctx.__tg.length === 0 && r.total.receives === 3);   // tgr2, sent twice above, counts once
 delete props.TELEGRAM_OFF; ctx.__tg = [];
 check('Telegram: daily report sent', ctx.dailyTelegramReport(), ctx.__tg.length === 1 && /ملخص اليوم/.test(ctx.__tg[0].body.text) && /طلبات تم تجهيزها/.test(ctx.__tg[0].body.text));
 check('Telegram: daily report lists stock expired or expiring within 7 days', ctx.__tg[0].body.text, /منتهي الصلاحية وموجود بالمخزون: 1[\s\S]*Expired/.test(ctx.__tg[0].body.text));
@@ -862,8 +909,8 @@ check('Expiry alert: Saturday -> expired and within 30 days, in stock only, with
   && /خلال 30 يومًا \(1\)[\s\S]*In 30\n   2026-12-15 \(بعد 30 يوم\) · المخزون: 4 · الرف: C-1, C-2/.test(exTxt) && !/Today|No date|Far/.test(exTxt));
 ctx.__tg = []; r = ctx.expiryWeeklyAlert();
 check('Expiry alert: once a day only', r, r.skipped === 'sent' && ctx.__tg.length === 0);
-r = ctx.expiryWeeklyAlert(true);
-check('Expiry alert: the menu sends it at once', r, r.sent === 1 && ctx.__tg.length === 1);
+r = ctx.sendExpiryAlertNow();
+check('Expiry alert: sent at once when asked', r, r.sent === 1 && ctx.__tg.length === 1);
 ctx.__tg = []; props.TELEGRAM_OFF = 'expiry'; r = ctx.expiryWeeklyAlert(true); delete props.TELEGRAM_OFF;
 check('Expiry alert: TELEGRAM_OFF=expiry silences it', r, r.sent === 0 && ctx.__tg.length === 0);
 props.EXPIRY_ALERT_DAYS = '7'; ctx.__tg = []; r = ctx.expiryWeeklyAlert(true); delete props.EXPIRY_ALERT_DAYS;
@@ -907,17 +954,10 @@ check('POS: login refused and no Orders app for this store -> clear error', r.er
 props.SHOPIFY_STORE = keepStore;
 ctx.UrlFetchApp.fetch = realF2; clearTok(); ['pos_use_orders_app', 'pos_fallback_noted'].forEach(k => ctx.__cache && delete ctx.__cache[k]);
 
-// ---- Shopify logins set from the sheet menu (checked first) and watched for changes
-const realF3 = ctx.UrlFetchApp.fetch;
-ctx.UrlFetchApp.fetch = (url, o) => /oauth\/access_token/.test(url) && o && o.payload && o.payload.client_secret === 'WRONG' ? { getResponseCode: () => 400, getContentText: () => '<!DOCTYPE html>oauth error' } : realF3(url, o);
+// ---- the secrets are watched for changes
 const secretBefore = props.CLIENT_SECRET;
-r = ctx.setShopifyLogin_('pos', 'c', 'WRONG');
-check('Login menu: a secret Shopify refuses is NOT saved', r, r.ok === false && /refused/.test(r.error) && props.CLIENT_SECRET === secretBefore);
-r = ctx.setShopifyLogin_('pos', '', 'NEW-SECRET');
-check('Login menu: an accepted secret is saved (empty Client ID keeps the current one)', [props.CLIENT_ID, props.CLIENT_SECRET], r.ok && props.CLIENT_SECRET === 'NEW-SECRET' && props.CLIENT_ID === 'c' && !ctx.__cache.pos_use_orders_app);
-check('Login menu: the save is noted in Activity, not as an error', sheets.Activity.rows.at(-1).slice(1, 4), sheets.Activity.rows.at(-1)[2] === 'login saved' && /CLIENT_SECRET changed/.test(sheets.Activity.rows.at(-1)[3]));
+ctx.watchSecrets_(); props.CLIENT_SECRET = 'NEW-SECRET'; ctx.watchSecrets_();
 check('Secret watch: stores fingerprints, never the secret', props.SECRET_WATCH, !/NEW-SECRET|kkk|1111/.test(props.SECRET_WATCH) && JSON.parse(props.SECRET_WATCH).CLIENT_SECRET.length >= 1);
-ctx.UrlFetchApp.fetch = realF3;
 let eb2 = sheets.Errors.getLastRow();
 props.CLIENT_SECRET = secretBefore; ctx.watchSecrets_();
 check('Secret watch: going back to an older value is reported', sheets.Errors.rows[eb2] && sheets.Errors.rows[eb2][3], sheets.Errors.getLastRow() === eb2 + 1 && /CLIENT_SECRET went BACK to an older value/.test(sheets.Errors.rows[eb2][3]) && !/NEW-SECRET/.test(sheets.Errors.rows[eb2][3]));
@@ -1304,6 +1344,18 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Update from Shopify: a finished list is refused', r, r.ok === false && /finished/.test(r.error));
   r = post({ action: 'refreshPickList', key: 'nope', id: plLast });
   check('Update from Shopify: needs the Orders pass', r, r.ok === false);
+  // a product removed from the order stays in Shopify's `quantity` and is 0 in `currentQuantity`; an order of more than 40 lines
+  sheets.PickLists.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1; ctx.__o1 = '';
+  r = post({ action: 'createPickList', key: 'kkk' }); ctx.__o1 = 'removed';
+  r = post({ action: 'refreshPickList', key: 'kkk', id: r.pickList.id });
+  g = r.pickList && post({ action: 'getPickList', key: 'kkk', id: r.pickList.id }).pickList;
+  check('Pick list: a product removed from the order is not picked, and is told to be put back', g && [g.items.map(p => p.sku + 'x' + p.quantity), g.removed],
+    r.ok && r.changed && !g.items.some(p => p.sku === 'TOY') && g.removed.map(p => p.sku + 'x' + p.quantity).join() === 'TOYx1');
+  sheets.PickLists.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1; ctx.__o1 = 'long';
+  r = post({ action: 'createPickList', key: 'kkk' }); g = post({ action: 'getPickList', key: 'kkk', id: r.pickList.id }).pickList;
+  check('Pick list: an order of more than 40 lines is read to its end', [g.items.map(p => p.sku + 'x' + p.quantity), ctx.__moreLines],
+    ctx.__moreLines.after === 'after40' && g.items.some(p => p.sku === 'TOY' && p.quantity === 7) && g.items.some(p => p.sku === '6723085' && p.quantity === 41));
+  ctx.__o1 = 'kitten1';
   // the order is on no open list: a new pick list takes it
   sheets.PickLists.rows.length = 1; sheets.Requests.rows.length = 1; if (sheets.PickListsDone) sheets.PickListsDone.rows.length = 1;
   r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'edit', order: '1001', details: 'x' } });

@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-24.4';
+const SERVER_VERSION = '2026-12-24.5';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -258,13 +258,50 @@ function posSaleOnce_(r) {
   try {
     const done = cache.get(key);
     if (done) return JSON.parse(done);
-    const res = posSale_(r);
+    const res = posSale_(r, id);
     cache.put(key, JSON.stringify(res), 6 * 60 * 60);
     return res;
   } finally { lock.releaseLock(); }
 }
 
-function posSale_(r) {
+/* The draft order of each of the last sales, saved before it is completed: a sale that stopped half way and is sent
+ * again (same saleId) goes on with the SAME draft, and Shopify never completes a draft twice, so never a second order. */
+const POS_ORDER = 'order{id name totalPriceSet{shopMoney{amount}} fulfillmentOrders(first:5){nodes{id status}}}';
+function posDrafts_() { try { return JSON.parse(P.getProperty('POS_DRAFTS') || '[]') || []; } catch (e) { return []; } }
+function posSale_(r, saleId) {
+  const was = saleId && posDrafts_().filter(function (x) { return x[0] === saleId; })[0];
+  const d = was && posGql_(`query PosDraftWas($id:ID!){draftOrder(id:$id){id ${POS_ORDER}}}`, { id: was[1] }).draftOrder;
+  let o = d && d.order;
+  if (!o) {
+    const id = d ? d.id : posDraft_(r);
+    if (!d && saleId) P.setProperty('POS_DRAFTS', JSON.stringify(posDrafts_().filter(function (x) { return x[0] !== saleId; }).concat([[saleId, id]]).slice(-20)));
+    const c = posGql_(`mutation($id:ID!){draftOrderComplete(id:$id,paymentPending:false){draftOrder{${POS_ORDER}} userErrors{message}}}`, { id: id }).draftOrderComplete;
+    posChk_(c.userErrors, 'complete');
+    o = c.draftOrder.order;
+  }
+  const out = { name: o.name, total: o.totalPriceSet.shopMoney.amount };
+  // The sale is made and paid from here on: a problem closing it never fails it (the cashier would sell it again)
+  try { posFulfill_(o); } catch (e) {
+    out.open = true;
+    logError_('POS', 'fulfill', new Error('Sale ' + o.name + ' is saved and paid, but it was not fulfilled, so its stock was not deducted. Fulfill it from Orders. ' + e.message));
+  }
+  return out;
+}
+/** Fulfills a sale immediately, so stock is deducted and the order closes. A failure is tried once more, with what is still open. */
+function posFulfill_(o) {
+  const run = function (list) {
+    const open = list.filter(function (n) { return n.status !== 'CLOSED' && n.status !== 'CANCELLED'; });
+    if (!open.length) return;
+    const f = posGql_(`mutation($f:FulfillmentInput!){fulfillmentCreate(fulfillment:$f){userErrors{message}}}`,
+      { f: { notifyCustomer: false, lineItemsByFulfillmentOrder: open.map(n => ({ fulfillmentOrderId: n.id })) } });
+    posChk_(f.fulfillmentCreate.userErrors, 'fulfill');
+  };
+  try { run(o.fulfillmentOrders.nodes); } catch (e) {
+    run(posGql_(`query PosOrderOpen($id:ID!){order(id:$id){fulfillmentOrders(first:5){nodes{id status}}}}`, { id: o.id }).order.fulfillmentOrders.nodes);
+  }
+}
+/** Makes the draft order of a sale; returns its id. */
+function posDraft_(r) {
   // Verify listed prices on the server, then set any lower price as an exact price override (no % rounding issues)
   const lp = {};
   const v = posGql_(`query($ids:[ID!]!){shop{currencyCode} nodes(ids:$ids){... on ProductVariant{id price}}}`, { ids: r.items.map(i => i.id) });
@@ -287,20 +324,9 @@ function posSale_(r) {
     input.appliedDiscount = { valueType: r.discountType === 'amount' ? 'FIXED_AMOUNT' : 'PERCENTAGE', value: dv, title: 'POS discount' };
   }
 
-  let d = posGql_(`mutation($i:DraftOrderInput!){draftOrderCreate(input:$i){draftOrder{id} userErrors{message}}}`, { i: input });
-  posChk_(d.draftOrderCreate.userErrors, 'create');
-
-  d = posGql_(`mutation($id:ID!){draftOrderComplete(id:$id,paymentPending:false){draftOrder{order{id name totalPriceSet{shopMoney{amount}} fulfillmentOrders(first:5){nodes{id}}}} userErrors{message}}}`,
-    { id: d.draftOrderCreate.draftOrder.id });
-  posChk_(d.draftOrderComplete.userErrors, 'complete');
-  const o = d.draftOrderComplete.draftOrder.order;
-
-  // Fulfill immediately so stock is deducted and the order closes
-  const f = posGql_(`mutation($f:FulfillmentInput!){fulfillmentCreate(fulfillment:$f){userErrors{message}}}`,
-    { f: { notifyCustomer: false, lineItemsByFulfillmentOrder: o.fulfillmentOrders.nodes.map(n => ({ fulfillmentOrderId: n.id })) } });
-  posChk_(f.fulfillmentCreate.userErrors, 'fulfill');
-
-  return { name: o.name, total: o.totalPriceSet.shopMoney.amount };
+  const d = posGql_(`mutation($i:DraftOrderInput!){draftOrderCreate(input:$i){draftOrder{id} userErrors{message}}}`, { i: input }).draftOrderCreate;
+  posChk_(d.userErrors, 'create');
+  return d.draftOrder.id;
 }
 
 function posToday_() {
@@ -702,8 +728,8 @@ function noonPricesOf_(skus) {
 }
 
 /* Orders read from e-mails (owner, 2026-12-24). A SEPARATE small script (mail-reader/Code.gs) has the permission to read the
- * mailbox and sends only number, date, SKU, name, quantity and amounts here, with its own key (MARKET_MAIL_KEY, saved from
- * the sheet menu). They wait in the sheet MarketMail until a person reviews them; nothing is made in Shopify by itself. */
+ * mailbox and sends only number, date, SKU, name, quantity and amounts here, with its own key (MARKET_MAIL_KEY, saved in
+ * the app's Settings). They wait in the sheet MarketMail until a person reviews them; nothing is made in Shopify by itself. */
 const MARKET_MAIL_SHEET = 'MarketMail', MARKET_MAIL_DAYS = 14;
 function mailOrders_(q) {
   try {
@@ -778,16 +804,6 @@ function mailKeySave_(r, who) {
   if (key !== P.getProperty('MARKET_MAIL_KEY')) { P.setProperty('MARKET_MAIL_KEY', key); P.deleteProperty('MARKET_MAIL_LAST'); }
   logActivity_('Tasks', 'e-mail reader key', '', 0);
   return mailKeyState_();
-}
-/** Sheet menu: the key the e-mail reader made (its install() writes it in the log). */
-function menuSetMailKey() {
-  const ui = SpreadsheetApp.getUi();
-  const a = ui.prompt('ربط قارئ إيميلات الطلبات', 'الصق المفتاح الذي ظهر في سجل التنفيذ بعد تشغيل install في سكربت قارئ الإيميلات.', ui.ButtonSet.OK_CANCEL);
-  if (a.getSelectedButton() !== ui.Button.OK) return;
-  const key = String(a.getResponseText() || '').trim();
-  if (!/^[\w-]{32,100}$/.test(key)) { ui.alert('❌ هذا ليس المفتاح الصحيح. انسخه كاملًا من سجل التنفيذ.'); return; }
-  P.setProperty('MARKET_MAIL_KEY', key);
-  ui.alert('✅ تم الحفظ. ستظهر طلبات نون وأمازون الجديدة في تبويب الطلبات.');
 }
 /** The customer and address of the newest order of that marketplace, so the new ones look the same in Shopify. */
 function marketBuyer_(kind) {
@@ -1027,11 +1043,14 @@ function getOrder_(raw, allowDone, fresh) {
 
   if (!items.length) {
     // Fulfill can still add a Bosta tracking number to an order that is already fulfilled
-    if (allowDone && /FULFILLED/.test(String(order.displayFulfillmentStatus))) {
+    // (the whole status is compared: 'UNFULFILLED' also contains the word FULFILLED)
+    if (allowDone && ['FULFILLED', 'PARTIALLY_FULFILLED'].indexOf(order.displayFulfillmentStatus) !== -1) {
       const t = orderFulfillments_(order.name);
       return { ok: true, order: { id: order.id, name: order.name, market: market, isMarket: isMarket }, items: [], done: true, status: order.displayFulfillmentStatus,
         tracking: t.target ? t.target.numbers : [] };
     }
+    if (order.fulfillmentOrders.edges.some(function (fe) { return fe.node.status === 'ON_HOLD' || fe.node.status === 'SCHEDULED'; }))
+      return { ok: false, error: 'Order ' + order.name + ' is on hold in Shopify. Release it there first, then open it here.' };
     return { ok: false, error: 'Order ' + order.name + ' has nothing left to fulfill (' + order.displayFulfillmentStatus + ')' };
   }
   addBarcodes_(items, fresh);
@@ -1115,7 +1134,7 @@ function needShipmentPhoto_(code, photo) {
   if (!(Array.isArray(photo) ? photo : [photo]).some(function (p) { return /^data:image\/(jpeg|png|webp);base64,/.test(String(p || '')); })) throw uerr_('Step 2: take the shipment photo first');
   orderPhotos_(photo);
 }
-/** Saves the shipment photo of an order (after Shopify accepted the fulfillment / return). Never fails the action:
+/** Saves the shipment photo of an order (after Shopify accepted the fulfillment). Never fails the action:
  *  a problem is reported back as photo: false. */
 function saveOrderPhoto_(o) {
   try {
@@ -1126,16 +1145,16 @@ function saveOrderPhoto_(o) {
       photos.forEach(function (ph, i) {
         const mime = (/^data:(image\/\w+);/.exec(ph) || [])[1] || 'image/jpeg';
         const file = folder_().createFile(Utilities.newBlob(Utilities.base64Decode(String(ph).split(',')[1]), mime,
-          (o.isReturn ? 'RETURN_' : '') + tn.replace(/[^\w-]/g, '_') + '_' + Utilities.formatDate(now, 'Africa/Cairo', 'yyyyMMdd-HHmmss') + '_' + (i + 1) + '.jpg'));
-        carrierCol_().appendRow([now, "'" + tn, file.getId(), file.getUrl(), sheetText_('Order ' + (o.order || '')), user, sheetText_(o.carrier + (o.isReturn ? ' return' : ''))]);
+          tn.replace(/[^\w-]/g, '_') + '_' + Utilities.formatDate(now, 'Africa/Cairo', 'yyyyMMdd-HHmmss') + '_' + (i + 1) + '.jpg'));
+        carrierCol_().appendRow([now, "'" + tn, file.getId(), file.getUrl(), sheetText_('Order ' + (o.order || '')), user, sheetText_(o.carrier)]);
       });
-      if (!o.isReturn && o.carrier === 'Bosta') {                       // followed by the bulky check, like a Shipments photo
+      if (o.carrier === 'Bosta') {                       // followed by the bulky check, like a Shipments photo
         const r = findRow_('Tracking', tn), t = sh_('Tracking');
         if (r) t.getRange(r, 3).setValue(Number(t.getRange(r, 3).getValue()) + photos.length);
         else t.appendRow(["'" + tn, now, photos.length, '', '', false]);
       }
     } finally { lock.releaseLock(); }
-    logActivity_('Shipments', o.isReturn ? 'return photo' : 'photo', tn, photos.length, { order: o.order || '', carrier: o.carrier });
+    logActivity_('Shipments', 'photo', tn, photos.length, { order: o.order || '', carrier: o.carrier });
     return true;
   } catch (e) { logError_('Shipments', 'order photo', e); return false; }
 }
@@ -1237,7 +1256,9 @@ function getReturnable_(body) {
 /** Returns: creates the return in Shopify and ALWAYS restocks the items returned (owner, 2026-12-03). No refund is
  *  made here. A partial return is fine (only the items scanned). Damaged pieces (`damaged`) are NOT returned at all:
  *  left on the order as if they never came back, never restocked; the group is told (kind `returns`) with the
- *  optional photos (`damagedPhotos`, never required). */
+ *  optional photos (`damagedPhotos`, never required).
+ *  requestId (the app sends the same one when the same return is sent again): the return is made once. A return whose
+ *  answer was lost gives the same answer; one that stopped before restocking goes on from there. */
 function processReturn_(body) {
   const items = (body.items || []).filter(function (i) { return i.fliId && i.qty > 0; });
   const damaged = (Array.isArray(body.damaged) ? body.damaged : []).map(function (i) {
@@ -1248,12 +1269,40 @@ function processReturn_(body) {
   // not tied to a return shipment (owner, 2026-12-05): no shipment barcode / photo; those go to Return shipments
   const reason = body.reason || 'UNKNOWN';
   const orderName = String(body.orderName || '').slice(0, 40);
-  if (!items.length) {                          // only damaged pieces came back: no return in Shopify
-    const dmgSent = returnDamaged_(orderName, damaged, dmgPhotos, '');
-    logActivity_('Orders', 'damaged', orderName, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { photos: dmgPhotos.length });
-    return { ok: true, returnName: '', damaged: damaged.length, told: dmgSent };
+  const rid = /^[\w-]{8,80}$/.test(String(body.requestId || '')) ? String(body.requestId) : '';   // older app: none
+  const cache = CacheService.getScriptCache(), key = 'ret_done_' + rid;
+  const out = { ok: true, returnName: '', damaged: damaged.length, told: false };
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const before = rid && cache.get(key);
+    if (before) return JSON.parse(before);
+    if (items.length) {
+      out.returnName = returnMake_(body, items, reason, rid);
+      logActivity_('Orders', 'return', out.returnName, items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), { restock: true, reason: reason, damaged: damaged.length || undefined });
+    }
+    if (rid) cache.put(key, JSON.stringify(out), 6 * 3600);
+  } finally { lock.releaseLock(); }
+  if (damaged.length) {                         // told once, after the return is saved (only damaged pieces: no return in Shopify)
+    out.told = returnDamaged_(orderName || out.returnName, damaged, dmgPhotos, out.returnName);
+    logActivity_('Orders', 'damaged', orderName || out.returnName, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { photos: dmgPhotos.length });
+    if (rid) cache.put(key, JSON.stringify(out), 6 * 3600);
   }
-
+  return out;
+}
+/** Creates the return and restocks it; returns its name. The return is remembered by rid as soon as it exists. */
+function returnMake_(body, items, reason, rid) {
+  const cache = CacheService.getScriptCache(), key = 'ret_made_' + rid, was = rid && cache.get(key);
+  let ret = was && shopify_('query ReturnWas($id: ID!) { return(id: $id) { id name reverseFulfillmentOrders(first: 10) { nodes {' +
+    ' lineItems(first: 100) { nodes { id totalQuantity dispositions { quantity } fulfillmentLineItem { id } } } } } } }', { id: was }).return;
+  if (!ret) {
+    ret = returnCreate_(body, items, reason);
+    if (rid) cache.put(key, ret.id, 6 * 3600);
+  }
+  try { returnRestock_(ret, items); }           // always restocked (owner, 2026-12-03: not a choice any more)
+  catch (e) { throw new Error('Return ' + ret.name + ' was created, but restocking failed: ' + e.message); }   // it exists already, so say so
+  return ret.name;
+}
+function returnCreate_(body, items, reason) {
   const created = shopify_(
     'mutation($input: ReturnInput!) {' +
     '  returnCreate(returnInput: $input) {' +
@@ -1275,45 +1324,34 @@ function processReturn_(body) {
     }
   );
   userErrors_(created.returnCreate.userErrors);
-  const ret = created.returnCreate.return;
-
-  {                                             // always restocked (owner, 2026-12-03: not a choice any more)
-    const locByFli = {};
-    items.forEach(function (i) { locByFli[i.fliId] = i.locationId; });
-    let fallbackLoc = null;
-    const inputs = [];
-    ret.reverseFulfillmentOrders.nodes.forEach(function (rfo) {
-      rfo.lineItems.nodes.forEach(function (li) {
-        let loc = li.fulfillmentLineItem && locByFli[li.fulfillmentLineItem.id];
-        if (!loc) loc = fallbackLoc || (fallbackLoc = defaultLocation_());
-        inputs.push({
-          reverseFulfillmentOrderLineItemId: li.id,
-          quantity: li.totalQuantity,
-          dispositionType: 'RESTOCKED',
-          locationId: loc
-        });
+  return created.returnCreate.return;
+}
+/** Puts the pieces of a return back into stock (only those not put back yet, when it is tried again). */
+function returnRestock_(ret, items) {
+  const locByFli = {}, inputs = [];
+  items.forEach(function (i) { locByFli[i.fliId] = i.locationId; });
+  let fallbackLoc = null;
+  ret.reverseFulfillmentOrders.nodes.forEach(function (rfo) {
+    rfo.lineItems.nodes.forEach(function (li) {
+      const left = li.totalQuantity - (li.dispositions || []).reduce(function (t, d) { return t + d.quantity; }, 0);
+      if (left < 1) return;
+      const loc = li.fulfillmentLineItem && locByFli[li.fulfillmentLineItem.id];
+      inputs.push({
+        reverseFulfillmentOrderLineItemId: li.id,
+        quantity: left,
+        dispositionType: 'RESTOCKED',
+        locationId: loc || fallbackLoc || (fallbackLoc = defaultLocation_())
       });
     });
-    if (inputs.length) {
-      const disp = shopify_(
-        'mutation($d: [ReverseFulfillmentOrderDisposeInput!]!) {' +
-        '  reverseFulfillmentOrderDispose(dispositionInputs: $d) { userErrors { field message } }' +
-        '}',
-        { d: inputs }
-      );
-      // The return already exists at this point, so say so if restocking fails
-      try { userErrors_(disp.reverseFulfillmentOrderDispose.userErrors); }
-      catch (e) { throw new Error('Return ' + ret.name + ' was created, but restocking failed: ' + e.message); }
-    }
-  }
-
-  logActivity_('Orders', 'return', ret.name, items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), { restock: true, reason: reason, damaged: damaged.length || undefined });
-  let told = false;
-  if (damaged.length) {
-    told = returnDamaged_(orderName || ret.name, damaged, dmgPhotos, ret.name);
-    logActivity_('Orders', 'damaged', orderName || ret.name, damaged.reduce(function (t, i) { return t + Number(i.qty); }, 0), { photos: dmgPhotos.length });
-  }
-  return { ok: true, returnName: ret.name, damaged: damaged.length, told: told };
+  });
+  if (!inputs.length) return;
+  const disp = shopify_(
+    'mutation($d: [ReverseFulfillmentOrderDisposeInput!]!) {' +
+    '  reverseFulfillmentOrderDispose(dispositionInputs: $d) { userErrors { field message } }' +
+    '}',
+    { d: inputs }
+  );
+  userErrors_(disp.reverseFulfillmentOrderDispose.userErrors);
 }
 
 /** Damaged pieces in a return shipment: told in the group (kind `returns`), with the photos when taken. Never fails
@@ -1649,7 +1687,9 @@ function getPO_(body) {
  *  rejected / canceled = units refused or not coming, need = units expected on that line.
  *  Up to `need`: accepted / rejected / canceled are recorded on the shipment (inventoryShipmentReceive).
  *  Above `need`: the extra accepted units are added to stock at the PO's location (inventoryAdjustQuantities,
- *  reason "received"). requestId makes a repeated tap safe (Shopify idempotency keys). */
+ *  reason "received"). requestId makes a repeated tap safe (Shopify idempotency keys; a finished receive sent again gives
+ *  the same answer). When it stops half way, what was recorded is still logged, counted in the bonus and told to the
+ *  group (receiveFinish_); the same request sent again then counts only the rest. */
 function receivePO_(body) {
   const items = (body.items || []).map(function (i) {
     const need = Math.max(0, Number(i.need) || 0), qty = Math.max(0, Number(i.qty) || 0);
@@ -1660,14 +1700,18 @@ function receivePO_(body) {
   }).filter(function (x) { return x.acc + x.rej + x.can + x.extra > 0; });
   if (!items.length) throw new Error('Nothing to receive');
   const rid = String(body.requestId || Utilities.getUuid());
+  const cache = CacheService.getScriptCache(), doneKey = 'rcv_done_' + rid, partKey = 'rcv_part_' + rid;
+  const before = cache.get(doneKey);
+  if (before) return JSON.parse(before);
   const lines = function (id, x) {   // receive entries for one shipment line
     const out = [];
+    byLine[id] = x;
     if (x.acc) out.push({ shipmentLineItemId: id, quantity: x.acc, reason: 'ACCEPTED' });
     if (x.rej) out.push({ shipmentLineItemId: id, quantity: x.rej, reason: 'REJECTED' });
     if (x.can) out.push({ shipmentLineItemId: id, quantity: x.can, reason: 'CANCELED' });
     return out;
   };
-  const byShip = {}, byTransfer = {}, extras = [];
+  const byShip = {}, byTransfer = {}, extras = [], byLine = {};
   items.forEach(function (x) {
     const i = x.i;
     if (x.extra) {
@@ -1680,7 +1724,6 @@ function receivePO_(body) {
   });
 
   let step = 0;
-  const done = { accepted: 0, rejected: 0, canceled: 0, extra: 0 };
   try {
     // Transfers without a shipment yet: create one for exactly what is handled now, then receive it
     Object.keys(byTransfer).forEach(function (tid) {
@@ -1718,11 +1761,7 @@ function receivePO_(body) {
         '  }' +
         '}', { id: sid, li: byShip[sid], key: rid + '-s' + (step++) });
       userErrors_(res.inventoryShipmentReceive.userErrors);
-      byShip[sid].forEach(function (l) {
-        if (l.reason === 'ACCEPTED') done.accepted += l.quantity;
-        else if (l.reason === 'REJECTED') done.rejected += l.quantity;
-        else done.canceled += l.quantity;
-      });
+      byShip[sid].forEach(function (l) { const x = byLine[l.shipmentLineItemId]; x.got = { acc: x.acc, rej: x.rej, can: x.can }; });
     });
     // Units beyond what the purchase order expected: add them to stock at the PO's location
     if (extras.length) {
@@ -1737,13 +1776,31 @@ function receivePO_(body) {
                  changes: extras.map(function (e) { return { inventoryItemId: e.inventoryItemId, locationId: body.locationId, delta: e.delta, changeFromQuantity: null }; }) },
                key: rid + '-x' });
       userErrors_(a.inventoryAdjustQuantities.userErrors);
-      done.extra = extras.reduce(function (t, e) { return t + e.delta; }, 0);
+      items.forEach(function (x) { x.gotExtra = x.extra; });
     }
   } catch (e) {
-    const got = done.accepted + done.rejected + done.canceled;
-    if (got) throw new Error(got + ' items were recorded, then it stopped: ' + e.message + '. Load the purchase order again to see what is left.');
-    throw e;
+    const n = items.reduce(function (t, x) { return t + (x.got ? x.got.acc + x.got.rej + x.got.can : 0); }, 0);
+    if (!n) throw e;
+    receiveFinish_(body, items, rid, partKey);
+    throw new Error(n + ' items were recorded, then it stopped: ' + e.message + '. Load the purchase order again to see what is left.');
   }
+  const out = receiveFinish_(body, items, rid, partKey);
+  cache.put(doneKey, JSON.stringify(out), 6 * 3600);
+  return out;
+}
+/** After a receive, or the part of it that was recorded before it stopped: Activity, running total, bonus and the group.
+ *  What an earlier try of the same request already counted (partKey) is left out. */
+function receiveFinish_(body, all, rid, partKey) {
+  const cache = CacheService.getScriptCache(), was = JSON.parse(cache.get(partKey) || '[]'), again = was.length > 0;
+  const now = all.map(function (x) { const g = x.got || { acc: 0, rej: 0, can: 0 }; return [g.acc, g.rej, g.can, x.gotExtra || 0]; });
+  cache.put(partKey, JSON.stringify(now), 6 * 3600);
+  const items = now.map(function (n, k) {
+    const w = was[k] || [0, 0, 0, 0];
+    return { i: all[k].i, acc: n[0] - w[0], rej: n[1] - w[1], can: n[2] - w[2], extra: n[3] - w[3] };
+  });
+  const units = now.reduce(function (t, n) { return t + n[0] + n[1] + n[2] + n[3]; }, 0);      // grows with each part: its own bonus row
+  const add = function (k) { return items.reduce(function (t, x) { return t + x[k]; }, 0); };
+  const done = { accepted: add('acc'), rejected: add('rej'), canceled: add('can'), extra: add('extra') };
   const sum = receivedSummary_(items), poName = String(body.poName || '').slice(0, 50);
   logActivity_('Orders', 'receive', poName, done.accepted + done.extra, { extra: done.extra, rejected: done.rejected, canceled: done.canceled,
     products: sum.products, weightKg: sum.weightKg, noWeight: sum.noWeight });
@@ -1752,7 +1809,7 @@ function receivePO_(body) {
   if (poName) { try { out.total = poReceivedTotal_(poName); } catch (e) { console.warn('poReceivedTotal_', e.message); } }
   if (sum.bonus && sum.bonus.pieces) {           // unloading bonus (owner, 2026-12-16): worked out at once
     out.bonus = { amount: sum.bonus.bonus, kg: sum.bonus.kg, packs: sum.bonus.packs, small: sum.bonus.small, noWeight: sum.bonus.noWeight };
-    try { out.bonus.month = bonusRecord_(poName, String(body.supplier || '').slice(0, 80), sum.bonus, rid); }
+    try { out.bonus.month = bonusRecord_(poName, String(body.supplier || '').slice(0, 80), sum.bonus, again ? rid + '-' + units : rid); }
     catch (e) { console.warn('bonusRecord_', e.message); logError_('Orders', 'bonus', e); }
   }
   receiveNotify_(poName, String(body.supplier || '').slice(0, 80), out);
@@ -1936,18 +1993,33 @@ function addVariantBarcode_(vid, code, o) {
 
 const PICK_API = RECEIVE_API;   // 2026-10
 
-function pickOrdersQuery_() {
+/** currentQuantity = what is on the order now; `quantity` still counts pieces removed or refunded after it was placed. */
+function pickLineFields_() {
   const img = 'preview { image { url(transform: { maxWidth: 200, maxHeight: 200 }) } }';
   const bv = metaKey_('binVariant'), bp = metaKey_('binProduct'), ex = metaKey_('expProduct'), ep = metaKey_('expPrevProduct');
+  return '{ pageInfo { hasNextPage endCursor } nodes { currentQuantity title variantTitle' +
+    ' variant { id sku title media(first: 1) { nodes { ' + img + ' } }' +
+    '  metafield(namespace: "' + bv.namespace + '", key: "' + bv.key + '") { value }' +
+    '  product { id title featuredMedia { ' + img + ' } metafield(namespace: "' + bp.namespace + '", key: "' + bp.key + '") { value }' +
+    '   pExp: metafield(namespace: "' + ex.namespace + '", key: "' + ex.key + '") { value } pExpPrev: metafield(namespace: "' + ep.namespace + '", key: "' + ep.key + '") { value } } } } }';
+}
+function pickOrdersQuery_() {
   // small pages keep each request under Shopify's query-cost limit (1000)
   return 'query($cursor: String, $q: String, $sort: OrderSortKeys) { orders(first: 10, after: $cursor, query: $q, sortKey: $sort) {' +
     ' pageInfo { hasNextPage endCursor }' +
     ' nodes { id name cancelledAt displayFulfillmentStatus displayFinancialStatus tags' +
-    '  lineItems(first: 40) { nodes { quantity title variantTitle' +
-    '   variant { id sku title media(first: 1) { nodes { ' + img + ' } }' +
-    '    metafield(namespace: "' + bv.namespace + '", key: "' + bv.key + '") { value }' +
-    '    product { id title featuredMedia { ' + img + ' } metafield(namespace: "' + bp.namespace + '", key: "' + bp.key + '") { value }' +
-    '     pExp: metafield(namespace: "' + ex.namespace + '", key: "' + ex.key + '") { value } pExpPrev: metafield(namespace: "' + ep.namespace + '", key: "' + ep.key + '") { value } } } } } } } }';
+    '  lineItems(first: 40) ' + pickLineFields_() + ' } } }';
+}
+/** The lines of an order after its first 40. */
+function pickMoreLines_(orderId, cursor) {
+  const out = [];
+  for (let k = 0; cursor && k < 10; k++) {
+    const o = shopifyAt_(PICK_API, 'query PickLines($id: ID!, $after: String) { order(id: $id) { lineItems(first: 100, after: $after) ' + pickLineFields_() + ' } }', { id: orderId, after: cursor }).order;
+    if (!o) break;
+    o.lineItems.nodes.forEach(function (l) { out.push(l); });
+    cursor = o.lineItems.pageInfo.hasNextPage ? o.lineItems.pageInfo.endCursor : null;
+  }
+  return out;
 }
 
 function pickEligible_(order) {
@@ -1967,9 +2039,10 @@ function buildPickList_(q, sort, skip, opts) {
     d.nodes.forEach(function (order) {
       if ((!all && !pickEligible_(order)) || (skip && skip(order.id, order.name)) || orderIds.indexOf(order.id) !== -1) return;
       orderIds.push(order.id);
-      (order.lineItems.nodes || []).forEach(function (li) {
-        const v = li.variant;
-        if (!v) return;
+      const page = order.lineItems.pageInfo;
+      order.lineItems.nodes.concat(page.hasNextPage ? pickMoreLines_(order.id, page.endCursor) : []).forEach(function (li) {
+        const v = li.variant, qty = Number(li.currentQuantity) || 0;
+        if (!v || qty < 1) return;      // a custom item, or a product removed from the order
         const prod = v.product || {};
         const title = li.title || prod.title || v.title || 'Unknown Product';
         const rawVar = li.variantTitle || v.title || '';
@@ -1978,7 +2051,6 @@ function buildPickList_(q, sort, skip, opts) {
         const image = pick(v.media && v.media.nodes && v.media.nodes[0]) || pick(prod.featuredMedia);
         const productBin = binValue_(prod.metafield), variantBin = binValue_(v.metafield);
         const expiry = binValue_(prod.pExp), expPrev = binValue_(prod.pExpPrev);   // the previous batch is picked first
-        const qty = Number(li.quantity) || 0;
         const e = products[v.id];
         if (!e) products[v.id] = { key: v.id, image: image, title: title, variantName: variantName, sku: v.sku || '', quantity: qty,
           productBin: productBin, variantBin: variantBin, expiry: expiry, expPrev: expPrev, orders: [order.name || ''] };
@@ -2057,7 +2129,6 @@ function plData_(row) {
   const d = data ? JSON.parse(data) : [];
   return Array.isArray(d) ? { items: d } : d;      // older lists: just the items
 }
-function plWrite_(s, rowNo, values) { s.getRange(rowNo, 1, 1, values.length).setValues([values]); }
 /** Saves a pick list row. extra (revised lists): { replaces, removed, note } kept with the items. */
 function plAppend_(kind, pl, extra) {
   const now = new Date(), tz = Session.getScriptTimeZone(), s = plSheet_();
@@ -2418,10 +2489,10 @@ function scheduledPicklistCheck(e) {
   Logger.log(r.created ? 'Pick list ' + r.pickList.id + ' published: ' + r.pickList.orders + ' order(s)' : 'No new eligible orders.');
 }
 
-/** Run once: installs the 10-minute trigger (and removes the old email triggers). */
+/** Run once: installs the 10-minute trigger. */
 function createPicklistTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'scheduledPicklistCheck' || t.getHandlerFunction() === 'checkNewOrdersAndEmailPicklist') ScriptApp.deleteTrigger(t);
+    if (t.getHandlerFunction() === 'scheduledPicklistCheck') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('scheduledPicklistCheck').timeBased().everyMinutes(10).create();
 }
@@ -2605,17 +2676,15 @@ function lookupProduct_(r) {
 }
 
 /* =====================================================================================
- * Shopify logins: set from a menu in the spreadsheet, and watched for changes
+ * Shopify logins, and watching the secrets for changes
  * The Project Settings page of Apps Script saves ALL Script Properties at once, with the values it showed when it was
- * opened: saving from a stale page (or a second tab) puts old secrets back. So:
- *  - menu "بتفريند" in the spreadsheet: enter a new Client ID / secret; it is checked with Shopify first and saved
- *    only if Shopify accepts it (no Project Settings page involved)
- *  - watchSecrets_ (every hour, with the Bosta check, and when a login is refused) keeps a short fingerprint of each
- *    secret (never the secret) and logs to Errors (and Telegram) when one changes, or goes back to an older value.
+ * opened: saving from a stale page (or a second tab) puts old secrets back. So watchSecrets_ (every hour, with the
+ * Bosta check, and when a login is refused) keeps a short fingerprint of each secret (never the secret) and logs to
+ * Errors (and Telegram) when one changes, or goes back to an older value.
  * ===================================================================================== */
 const LOGINS = {
-  pos:    { name: 'POS',    id: 'CLIENT_ID',         secret: 'CLIENT_SECRET',         host: function () { return posHost_(); },   cache: 'tok' },
-  orders: { name: 'Orders', id: 'SHOPIFY_CLIENT_ID', secret: 'SHOPIFY_CLIENT_SECRET', host: function () { return storeHost_(); }, cache: 'shopify_token' }
+  pos:    { id: 'CLIENT_ID',         secret: 'CLIENT_SECRET',         cache: 'tok' },
+  orders: { id: 'SHOPIFY_CLIENT_ID', secret: 'SHOPIFY_CLIENT_SECRET', cache: 'shopify_token' }
 };
 /** Cache key of a saved Shopify token: tied to a fingerprint of its Client ID + secret, so when the secret changes in
  *  Script Properties the token made from the old secret is never used again (a new one is fetched at once). */
@@ -2624,72 +2693,13 @@ function tokKey_(kind) {
   return L.cache + '_' + fingerprint_(String(P.getProperty(L.id) || '') + ':' + String(P.getProperty(L.secret) || ''));
 }
 const WATCHED_SECRETS = ['CLIENT_ID', 'CLIENT_SECRET', 'SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET', 'APP_KEY', 'POS_PIN', 'APP_PIN', 'MANAGER_PIN', 'BOSTA_API_KEY', 'TELEGRAM_BOT_TOKEN'];
-function onOpen() {
-  try {
-    SpreadsheetApp.getUi().createMenu('بتفريند')
-      .addItem('تحديث بيانات دخول شوبيفاي للكاشير', 'menuSetPosLogin')
-      .addItem('تحديث بيانات دخول شوبيفاي للطلبات', 'menuSetOrdersLogin')
-      .addSeparator()
-      .addItem('كلمة مرور المدير للمهام', 'menuSetManagerPin')
-      .addItem('تشغيل نظام المهام (تيليجرام)', 'installTasksTriggers')
-      .addItem('الشحنات كبيرة الحجم لآخر 14 يومًا', 'bulkyLast14Days')
-      .addItem('إرسال تنبيه الصلاحية الآن', 'menuExpiryAlert')
-      .addItem('ربط قارئ إيميلات الطلبات', 'menuSetMailKey')
-      .addItem('فحص كل الإعدادات', 'testAll')
-      .addToUi();
-  } catch (e) { /* not opened from the spreadsheet */ }
-}
-/** Sheet menu: the manager's Tasks pass, saved without the Project Settings page (which can put old secrets back). */
-function menuSetManagerPin() {
-  const ui = SpreadsheetApp.getUi();
-  const a = ui.prompt('كلمة مرور المدير للمهام', 'اكتب كلمة مرور المدير (4 أحرف أو أرقام على الأقل). بها تفتح تبويب المهام وتضيف الموظفين والمهام.', ui.ButtonSet.OK_CANCEL);
-  if (a.getSelectedButton() !== ui.Button.OK) return;
-  const pin = String(a.getResponseText() || '').trim();
-  if (pin.length < 4) { ui.alert('❌ يجب أن تتكون كلمة المرور من 4 أحرف أو أرقام على الأقل.'); return; }
-  if (isSectionPass_(pin)) { ui.alert('❌ هذه كلمة مرور أحد الأقسام ويعرفها الموظفون. اختر كلمة مرور أخرى للمدير.'); return; }
-  P.setProperty('MANAGER_PIN', pin);
-  watchSecrets_('saved from the menu');
-  ui.alert('✅ تم الحفظ. اكتبها في إعدادات تبويب المهام في التطبيق.');
-}
-function menuSetPosLogin() { menuSetLogin_('pos'); }
-function menuSetOrdersLogin() { menuSetLogin_('orders'); }
-function menuSetLogin_(kind) {
-  const ui = SpreadsheetApp.getUi(), L = LOGINS[kind];
-  const a = ui.prompt('Shopify ' + L.name + ': Client ID', 'From Shopify: Settings > Apps > Develop apps > the ' + L.name + ' app > API credentials.\nLeave empty to keep the current Client ID.', ui.ButtonSet.OK_CANCEL);
-  if (a.getSelectedButton() !== ui.Button.OK) return;
-  const b = ui.prompt('Shopify ' + L.name + ': Client secret', 'Paste the Client secret. It is checked with Shopify before it is saved.', ui.ButtonSet.OK_CANCEL);
-  if (b.getSelectedButton() !== ui.Button.OK) return;
-  const r = setShopifyLogin_(kind, a.getResponseText(), b.getResponseText());
-  ui.alert(r.ok ? '✅ تم: قبِل شوبيفاي البيانات وحُفظت.' : '❌ لم يتم الحفظ: ' + r.error);
-}
-/** Checks a Client ID / secret with Shopify (client credentials) and saves them only if Shopify gives a token. */
-function setShopifyLogin_(kind, id, secret) {
-  const L = LOGINS[kind];
-  if (!L) return { ok: false, error: 'Unknown login' };
-  id = String(id || '').trim() || String(P.getProperty(L.id) || '');
-  secret = String(secret || '').trim();
-  if (!id || !secret) return { ok: false, error: 'Client ID and Client secret are needed' };
-  let res;
-  try {
-    res = UrlFetchApp.fetch('https://' + L.host() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
-      payload: { grant_type: 'client_credentials', client_id: id, client_secret: secret } });
-  } catch (e) { return { ok: false, error: 'Shopify could not be reached: ' + e.message }; }
-  let j = null; try { j = JSON.parse(res.getContentText()); } catch (e) {}
-  if (!j || !j.access_token) return { ok: false, error: 'Shopify refused this Client ID / secret (HTTP ' + res.getResponseCode() + '). Nothing was changed.' };
-  P.setProperties((function () { const o = {}; o[L.id] = id; o[L.secret] = secret; return o; })());
-  const c = CacheService.getScriptCache();
-  c.put(tokKey_(kind), j.access_token, kind === 'pos' ? 21000 : 20 * 3600);
-  if (kind === 'pos') c.remove('pos_use_orders_app');
-  watchSecrets_('saved from the menu');
-  return { ok: true };
-}
 /** Short fingerprint of a secret (FNV-1a, 8 hex characters): shows that a value changed, never what it is. */
 function fingerprint_(v) {
   let h = 2166136261; const s = String(v);
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0).toString(16);
 }
-function watchSecrets_(why) {
+function watchSecrets_() {
   let seen = {};
   try { seen = JSON.parse(P.getProperty('SECRET_WATCH') || '{}'); } catch (e) { seen = {}; }
   const now = new Date().toISOString(), notes = [];
@@ -2698,14 +2708,12 @@ function watchSecrets_(why) {
     if (!h.length) { h.push({ fp: fp, at: now }); return; }
     if (h[h.length - 1].fp === fp) return;
     const older = h.slice(0, -1).filter(function (x) { return x.fp === fp; })[0];
-    notes.push(k + (older ? ' went BACK to an older value (first seen ' + older.at.slice(0, 16).replace('T', ' ') + ' UTC)' : fp === '-' ? ' was deleted' : ' changed') +
-      (why === 'saved from the menu' ? ' (saved from the menu)' : ''));
+    notes.push(k + (older ? ' went BACK to an older value (first seen ' + older.at.slice(0, 16).replace('T', ' ') + ' UTC)' : fp === '-' ? ' was deleted' : ' changed'));
     h.push({ fp: fp, at: now });
     if (h.length > 6) h.shift();
   });
   try { P.setProperty('SECRET_WATCH', JSON.stringify(seen)); } catch (e) {}
-  if (notes.length && why !== 'saved from the menu') logError_('Settings', 'secret changed', new Error(notes.join('; ') + '. Did someone save the Project Settings page? Use the بتفريند menu in the sheet instead.'));
-  else if (notes.length) logActivity_('Settings', 'login saved', notes.join('; '), 0);
+  if (notes.length) logError_('Settings', 'secret changed', new Error(notes.join('; ') + '. Did someone save the Project Settings page? Reload that page before changing anything on it.'));
   return notes;
 }
 
@@ -2715,7 +2723,6 @@ function watchSecrets_(why) {
  * found with telegramFindChat), TELEGRAM_OFF (optional, comma list of kinds to silence: picklist, bulky, errors,
  * daily, tasks, requests, expiry, returns, receive). Without a token or chat id nothing is sent. Run installTelegramTrigger once for the 9 pm daily report.
  * ===================================================================================== */
-const TG_KINDS = ['picklist', 'bulky', 'errors', 'daily', 'tasks', 'requests', 'expiry', 'returns', 'receive'];
 function tgNotify_(kind, text) {
   const off = String(P.getProperty('TELEGRAM_OFF') || '').toLowerCase().split(/[\s,]+/);
   if (off.indexOf(kind) !== -1) return false;
@@ -2806,14 +2813,14 @@ function dailyTelegramReport() {
 /* Weekly expiry alert (Telegram group, kind "expiry"): every Saturday around 10:00 (Friday is the day off), the
  * products still in stock that have expired or expire within EXPIRY_ALERT_DAYS (default 30), with stock, bin and
  * date, so the staff can pull them; plus how many expire within 90 days. The daily trigger is installed by itself
- * (ensureExpiryTrigger_, from the hourly syncBosta); the sheet menu sends it at once. */
+ * (ensureExpiryTrigger_, from the hourly syncBosta); sendExpiryAlertNow (editor) sends it at once. */
 const EXPIRY_ALERT_WEEKDAY = 6;   // Utilities 'u': 1 = Monday .. 6 = Saturday .. 7 = Sunday
 function ensureExpiryTrigger_() {
   const has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'expiryWeeklyAlert'; });
   if (!has) ScriptApp.newTrigger('expiryWeeklyAlert').timeBased().atHour(10).everyDays(1).create();
   return !has;
 }
-/** Time trigger (daily at 10): sends only on Saturday, once a day. force = send now (sheet menu). */
+/** Time trigger (daily at 10): sends only on Saturday, once a day. force = send now. */
 function expiryWeeklyAlert(force) {
   force = force === true;
   const tz = Session.getScriptTimeZone(), now = new Date(), today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
@@ -2849,15 +2856,8 @@ function expiryWeeklyAlert(force) {
   if (!force) P.setProperty('EXPIRY_ALERT_LAST', today);
   return { ok: true, expired: past.length, soon: soon.length, later: later, messages: msgs.length, sent: sent };
 }
-/** Sheet menu: sends the expiry alert now. */
-function menuExpiryAlert() {
-  const r = expiryWeeklyAlert(true);
-  try {
-    SpreadsheetApp.getUi().alert(r.sent ? '✅ أُرسل تنبيه الصلاحية إلى مجموعة تيليجرام (منتهي: ' + r.expired + ' · قريب الانتهاء: ' + r.soon + ').'
-      : '❌ لم يُرسل التنبيه: تحقق من إعدادات تيليجرام، أو أن نوع التنبيه expiry غير موقوف في TELEGRAM_OFF.');
-  } catch (e) {}
-  return r;
-}
+/** Run from the editor: sends the expiry alert now. */
+function sendExpiryAlertNow() { return expiryWeeklyAlert(true); }
 
 /* =====================================================================================
  * Tasks: jobs for the staff, reminders and done buttons on Telegram
@@ -2868,7 +2868,7 @@ function menuExpiryAlert() {
  * Sheets: TaskStaff (employees), Tasks (every task), TaskRepeats (weekly / monthly tasks that are made on their day).
  * Telegram (same bot as the group notices): each employee opens the bot once from their link in the app
  * (t.me/<bot>?start=<code>); after that every new task comes to them with a "done" button, and every morning a summary.
- * tgPoll (every minute) reads the bot's messages and button taps. Run installTasksTriggers once (or the sheet menu).
+ * tgPoll (every minute) reads the bot's messages and button taps. Run installTasksTriggers once.
  * ===================================================================================== */
 const TASK_SHEETS = {
   TaskStaff: ['Id', 'Name', 'PassHash', 'ChatId', 'LinkCode', 'Active', 'CreatedAt', 'Perms'],
@@ -3363,7 +3363,7 @@ function tasksMorning() {
     try { sendOpenList_(e, '☀️ صباح الخير ' + e.Name + '\nمهامك اليوم:'); } catch (x) { console.error('morning', e.Name, x.message); }
   });
 }
-/** Editor or the sheet menu, once: the bot inbox (every minute) and the morning summary (around 9:00). */
+/** Run from the editor, once: the bot inbox (every minute) and the morning summary (around 9:00). */
 function installTasksTriggers() {
   ScriptApp.getProjectTriggers().filter(function (t) { return ['tgPoll', 'tasksMorning'].indexOf(t.getHandlerFunction()) !== -1; })
     .forEach(function (t) { ScriptApp.deleteTrigger(t); });
@@ -3566,8 +3566,6 @@ function reqSave_(r, who) {
   let saved = { ids: [], blobs: [] };
   if (photos.length) { saved = reqSavePhotoFiles_(row, photos); row.Photos = JSON.stringify(saved.ids); }
   withTaskLock_(function () {
-    const s = tSheet_('Requests');
-    if (!s.getRange(1, TASK_SHEETS.Requests.length).getValue()) s.getRange(1, TASK_SHEETS.Requests.length).setValue('Photos');   // older sheet
     tPut_('Requests', row);
   });
   logActivity_('Customers', kind, order || row.Customer, 0, { by: who.name });
@@ -3847,7 +3845,7 @@ function noteFile_(r, who) {
  * Perms empty = not chosen yet: the employee's pass opens only what it always did (Tasks and Customer service).
  * The shared section passes (POS_PIN, APP_KEY, APP_PIN) keep working with full access, so nobody is stopped on the day
  * this ships, until the manager turns them off (SHARED_PASSES = 'off'); they can be turned on again at any time.
- * The owner cannot be locked out: the manager's pass is set from the spreadsheet menu.
+ * The owner cannot be locked out: the manager's pass is set in Script Properties (MANAGER_PIN).
  * ===================================================================================== */
 const PERMS = ['fulfill', 'market', 'returns', 'picklist', 'check', 'receive', 'edit', 'pos', 'shipments', 'retships', 'customers', 'dashboard'];
 const SECTION_PASSES = ['POS_PIN', 'APP_KEY', 'APP_PIN'];
@@ -3923,7 +3921,7 @@ function permsSave_(r, who) {
 function sharedPasses_(r, who) {
   needManager_(who);
   if (r.on !== true && r.on !== false) throw uerr_('Choose on or off');
-  if (!r.on && isSectionPass_(P.getProperty('MANAGER_PIN'))) throw uerr_('The manager\'s pass is the same as a shared section pass. Change it first from the spreadsheet menu.');
+  if (!r.on && isSectionPass_(P.getProperty('MANAGER_PIN'))) throw uerr_('The manager\'s pass is the same as a shared section pass. Change MANAGER_PIN first in Script Properties.');
   if (r.on) P.deleteProperty('SHARED_PASSES'); else P.setProperty('SHARED_PASSES', 'off');
   logActivity_('Tasks', r.on ? 'section passes on' : 'section passes off', '', 0);
   return { ok: true, shared: !sharedOff_() };
@@ -4712,7 +4710,7 @@ function bulkyRecent_(days) {
   const fees = list.reduce(function (t, x) { return t + (x.final != null ? x.final : x.expected || 0); }, 0);
   return { ok: true, days: days, since: cutoff, count: list.length, fees: Math.round(fees * 100) / 100, items: list };
 }
-/* Bulky shipments of the last N days, as a background job (the app's button and the sheet menu start it):
+/* Bulky shipments of the last N days, as a background job (started by the app's button, or bulkyLast14Days in the editor):
  * 1. brings in the Bosta numbers of those days from every source: Bosta's own shipment list (deliveries/search),
  *    the wallet feed (more pages) and Shopify fulfillments;
  * 2. checks every shipment not finished yet with Bosta (syncBosta), in rounds of 4.5 minutes: when time runs out the
@@ -4818,7 +4816,7 @@ function importFromBostaList_(days) {
   }
   return { pages: pages, found: Object.keys(found).length, added: addTracking_(Object.keys(found)) };
 }
-/** Sheet menu / editor: starts the check of the last 14 days (result on Telegram and in the Today tab). */
+/** Run from the editor: starts the check of the last 14 days (result on Telegram and in the Today tab). */
 function bulkyLast14Days() {
   const r = bulkyBackfill_(14);
   const msg = r.already ? 'يوجد فحص قيد التشغيل بالفعل. ستصل النتيجة إلى مجموعة تيليجرام وتظهر في تبويب اليوم.'
