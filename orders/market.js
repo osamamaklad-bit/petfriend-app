@@ -183,7 +183,7 @@
     '.mkt textarea{width:100%;box-sizing:border-box;min-height:74px;font:14px/1.4 ui-monospace,monospace;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}' +
     '.mkt select{font:inherit;min-height:44px;width:100%;margin-top:5px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:6px}' +
     '.mkt input{font-size:16px;min-height:44px;box-sizing:border-box;padding:8px 10px;border-color:var(--line);background:var(--card)}' +
-    '.mkt .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.mkt fieldset{border:2px solid var(--line);border-radius:12px;padding:10px 12px 0;margin:14px 0;min-width:0}' +
+    '.mkt .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}.mkt .grid input{width:100%;min-width:0;padding:8px 6px}.mkt fieldset{border:2px solid var(--line);border-radius:12px;padding:10px 12px 0;margin:14px 0;min-width:0}' +
     '.mkt legend{font-weight:700;padding:0 6px}.mkt details{margin:14px 0}.mkt summary{font-weight:700;min-height:40px;cursor:pointer}' +
     '.mkt .msg2{border-radius:10px;padding:10px 12px;margin:0 0 12px;font-weight:600;white-space:pre-line;overflow-wrap:anywhere}.mkt .msg2.bad{background:var(--bad-bg);color:var(--bad)}' +
     '.mkt .msg2.warn{background:var(--warn-bg);color:var(--warn)}.mkt .msg2.good{background:var(--ok-bg);color:var(--ok)}.mkt .msg2.info{background:var(--soft);color:var(--ink)}' +
@@ -238,6 +238,7 @@
         head('Noon / Amazon orders');
         if (err) message(err, 'bad');
         fromMail();
+        var np = el('button', 'btn', '🏷 Noon prices', form); np.type = 'button'; np.id = 'mktPrices'; np.style.cssText = 'width:100%;margin-top:12px'; np.addEventListener('click', function () { prices(); });
         el('h3', '', 'From a file', form);
         var f = el('input', '', '', form); f.type = 'file'; f.hidden = true; f.id = 'mktFile';
         f.accept = '.csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -309,8 +310,15 @@
         el('option', '', 'One piece', sel).value = ''; el('option', '', 'The whole line (all its pieces)', sel).value = '1';
         sel.value = g.lineTotal ? '1' : ''; sel.addEventListener('change', function () { g.lineTotal = !!sel.value; });
       }
+      /** Noon's price file: its prices for the orders, and new prices for Noon (noon-prices.js). */
+      function prices(list) {
+        window.pfNoonPrices({ form: form, el: el, data: data, input: input, api: api, head: head, message: message, fileRows: fileRows, rows: list,
+          today: function () { return ymd(new Date()); }, day: function (at) { return ymd(new Date(at)); }, back: function () { start(); } });
+      }
       function load(r) {
-        rows = r.filter(function (x) { return x.some(Boolean); }); g = guess(rows);
+        rows = r.filter(function (x) { return x.some(Boolean); });
+        if (window.pfNoonFile.is(rows)) { var pr = rows; rows = null; return prices(pr); }
+        g = guess(rows);
         if (g.cols.number < 0) { rows = null; return start('No Noon or Amazon order numbers were found in this file.'); }
         if (g.cols.sku < 0) return start('The SKU column was not found. Choose it below, then tap Continue.');
         readRows();
@@ -332,7 +340,7 @@
             var x = { number: o.number, kind: o.kind, date: o.date, exists: a.orders[o.number] || '', check: o.check, custom: [], shipping: { title: '', price: '' } };
             var last = (a.last || {})[o.kind] || {};
             x.lines = o.lines.map(function (l) {
-              var n = { sku: l.sku, name: l.name, qty: l.qty, price: l.price, noPrice: l.price === null, last: last };
+              var n = { sku: l.sku, name: l.name, qty: l.qty, price: l.price, noPrice: l.price === null, last: last, noon: o.kind === 'noon' ? noonPrice((a.prices || {})[l.sku], o.date) : null };
               setItem(n, (l.sku && a.skus[l.sku]) || { error: l.sku ? 'missing' : 'none' });
               return n;
             });
@@ -349,11 +357,18 @@
           busy = false; review();
         } catch (e) { busy = false; start(e.message); }
       }
+      /** The price on Noon on the day of the order, from Noon's price file: the sale price on the days of the sale. */
+      function noonPrice(p, date) {
+        if (!p) return null;
+        var on = date || ymd(new Date()), sale = p.sale !== null && p.from <= on && on <= p.to;
+        return { price: sale ? p.sale : p.price, sale: sale, at: ymd(new Date(p.at)) };
+      }
       /** The Shopify product of a line, or why there is none. */
       function setItem(l, v) {
         l.v = v.error ? null : v;
         l.err = v.error === 'none' ? 'A product of this order has no SKU' : v.error === 'missing' ? 'This SKU is not in Shopify: ' + l.sku : v.error ? 'This SKU is on more than one product in Shopify: ' + l.sku : '';
-        if (l.v && l.noPrice) { l.wasLast = l.v.variantId in l.last; l.price = l.wasLast ? l.last[l.v.variantId] : l.v.price; }
+        if (l.v && l.noPrice && l.noon) l.price = l.noon.price;
+        else if (l.v && l.noPrice) { l.wasLast = l.v.variantId in l.last; l.price = l.wasLast ? l.last[l.v.variantId] : l.v.price; }
       }
       /** What stops an order, an order typed by hand that may be the same one, and whether it starts ticked. */
       function settle(o) {
@@ -425,7 +440,7 @@
           if (l.sku) data(el('small', '', '', w), 'SKU ' + l.sku + (l.v && l.v.sku && l.v.sku !== l.sku ? ' = ' + l.v.sku : '')).dir = 'ltr';
           if (!o.exists && l.sku && (!l.v || l.v.chosen || l.v.guessed)) chooser(l, w, r);
           if (!l.v) return;
-          if (l.noPrice) el('small', 'w', l.wasLast ? 'No price given: this is the price of the last order. Check it.' : 'No price given: this is the price in Shopify. Check it.', w);
+          if (l.noPrice) el('small', 'w', l.noon ? (l.noon.sale ? 'The sale price in Noon\'s price file, saved on ' : 'The price in Noon\'s price file, saved on ') + l.noon.at : l.wasLast ? 'No price given: this is the price of the last order. Check it.' : 'No price given: this is the price in Shopify. Check it.', w);
           if (l.v.stock !== null && l.v.stock < l.qty) el('small', 'w', 'Stock in Shopify: ' + l.v.stock, w);
           if (l.price !== l.v.price) el('small', 'w', 'Price in Shopify: ' + l.v.price, w);
           if (!open) return;

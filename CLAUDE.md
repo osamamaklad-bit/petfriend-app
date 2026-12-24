@@ -225,6 +225,15 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
       KittyCalm's (eyada00125457675 = our 4311011) is built in (`MARKET_SKU_ALIAS`, owner 2026-12-24).
     - Waiting e-mail orders: sheet `MarketMail` (shown 14 days, kept 60; "Take off the list" = `marketMailHide`). An order that
       looks like one typed by hand without its number shows "Maybe already made by hand: #…" and is not ticked.
+  - Noon prices (owner, 2026-12-24; `orders/noon-prices.js`, "🏷 Noon prices" in the same window, permission `market`): Noon's price
+    file (`noon_catalog_pricing_priceupdate.csv`) is uploaded there (`setNoonPrices`, sheet `NoonPrices`, the last file replaces all;
+    also recognised when picked as an orders file). `marketPreview` returns `prices`: Noon orders get the price of the order's day
+    (`current_sale_price` on the days of the sale, else `current_price`), before the last order's price.
+    - Changing prices: new price / sale / dates are typed and downloaded as the SAME file with only the changed products
+      (`price`, `sale_price`, `sale_start`, `sale_end`; dates written like Noon's own `current_*` columns). Nothing changes on Noon until
+      the owner uploads it in Seller Lab, then "Noon accepted it" makes them the app's prices. No Noon API (owner dropped it).
+    - Noon's help says dates are YYYY-DD-MM, its file uses YYYY-MM-DD: not tried yet. It does not say what an empty sale price
+      does, so a running sale is stopped by its last day, never by emptying it. Over 30% change = a warning.
   - Fee lines ("COD fee", `feeName_`) are not packed: Fulfill shows "A fee: nothing to pack" and sends them with the products.
 - Bin locations (`custom.bin_location` on the variant and on the product) can be edited **only in Receive and Check**
   (Purchase orders tab and Check: "Edit bin / expiry"; the server only accepts bins with `where: 'receive'` or `'check'`,
