@@ -3943,14 +3943,14 @@ const EVAL_DEFAULT = { v: 3, employeeId: '', day: 24, pass: 66, code: 'Aya', sal
   { key: 'rate', name: 'Response rate', nameAr: 'معدل الرد', unit: 'percent', better: 'higher', target: 96, half: 95, sanction: 95, bonus: 120 },
   { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 30, half: 45, sanction: 60, bonus: 120 },
   { key: 'conv', name: 'Conversations started', nameAr: 'المحادثات الجديدة', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 80 },
-  { key: 'reach', name: 'Reach', nameAr: 'الوصول غير المدفوع', unit: 'count', better: 'higher', target: 4000, half: 3200, sanction: 2000, bonus: 40 },
+  { key: 'reach', name: 'Reach', nameAr: 'الوصول', unit: 'count', better: 'higher', target: 33000, half: 26500, sanction: 16500, bonus: 40 },
   { key: 'follows', name: 'Net follows', nameAr: 'صافي المتابعين الجدد', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 40 }
 ] };
 const EVAL_MONEY = ['salary', 'rate1', 'tier', 'rate2', 'step1', 'step2', 'cap'];
 /* The targets are reviewed every 3 saved months (owner, 2026-12-25): an item reached 110% or more on average gets a target
  * 10% harder, under 70% 10% easier but never easier than its floor. The response rate stays (it cannot pass 100%). The
  * manager approves before anything changes. */
-const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 45, conv: 40, reach: 3200, follows: 40 } };
+const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 45, conv: 40, reach: 26500, follows: 40 } };
 Object.assign(TASK_ACTIONS, {
   evalInit: function (r, who) { return evalInit_(who); },
   evalSave: function (r, who) { return evalSave_(r, who); },
@@ -3964,10 +3964,9 @@ function evalConfig_() {
     const c = JSON.parse(P.getProperty('EVAL_CONFIG') || 'null');
     if (c && c.v === 2) { c.v = d.v; if (c.rate1 == 3 && c.rate2 == 5) { c.rate1 = d.rate1; c.rate2 = d.rate2; } }   // commission is now 2% and 3% (owner, 2026-12-25)
     if (c && c.v === d.v) {
-      if (c.reach2) return c;
-      // the first reach targets came from the whole page's 27.6K; only hand-published posts are counted (owner, 2026-12-25)
+      // the names are the app's (reach is no longer "unpaid"), the numbers are the manager's
       (c.items || []).forEach(function (it) {
-        if (it.key === 'reach' && it.target == 33000 && it.half == 26500 && it.sanction == 16500) { it.target = 4000; it.half = 3200; it.sanction = 2000; }
+        d.items.forEach(function (x) { if (x.key === it.key) { it.name = x.name; it.nameAr = x.nameAr; } });
       });
       return c;
     }
@@ -4032,11 +4031,10 @@ function evalSales_(cfg, month) {
  * Script Property META_TOKEN (typed only in the project's Script Properties) = a Page access token, or a token that lists
  * the page in me/accounts (a business "system user" token, which never expires; META_PAGE_ID chooses among several
  * pages). Each number is read
- * on its own: what Meta refuses stays to be typed, and the app shows why. Reading conversations (response rate / time)
- * needs Meta's "Advanced Access" (app review). Meta has no unpaid reach any more, so "reach" = the people who saw each
- * post the employee published by hand (Facebook + Instagram), added up; posts the automation published are left out. */
+ * on its own: what Meta refuses stays to be typed, and the app shows why. Reach and follows come from Page Insights
+ * (owner, 2026-12-25) and Instagram's insights. Page Insights has no response rate or time: those are worked out from
+ * the messages, which needs Meta's "Advanced Access" (app review). */
 const META_API = 'https://graph.facebook.com/v25.0/';
-const META_AUTO_POSTS = 'PetFriend — Social Posts';   // the sheet of the automatic posts (Script Property SOCIAL_SHEET_ID overrides)
 let metaPageToken_ = '';   // the page's own token, when META_TOKEN is a user's / system user's
 function metaUsePage_() {
   metaPageToken_ = '';
@@ -4133,32 +4131,20 @@ function metaTalks_(page, ig, from, to) {
     detail: { chats: chats, turns: turns, answered: waits.length, ignored: ignored, firsts: firsts.length,
       firstAverage: Math.round(average(of)), allMedian: Math.round(median(waits)) } };
 }
-/** The last part of a post's link or id: what the automation's sheet and Meta have in common. */
-function metaPostKey_(link) { return String(link || '').split('?')[0].replace(/\/+$/, '').split('/').pop(); }
-function metaAutoPosts_() {
-  let id = P.getProperty('SOCIAL_SHEET_ID');
-  if (!id) { const f = DriveApp.getFilesByName(META_AUTO_POSTS); if (f.hasNext()) id = f.next().getId(); }
-  if (!id) throw new Error('The sheet of the automatic posts was not found');
-  const keys = {};
-  SpreadsheetApp.openById(id).getSheets().forEach(function (sh) {
-    const rows = sh.getLastRow();
-    if (rows < 2) return;
-    const v = sh.getRange(1, 1, rows, sh.getLastColumn()).getValues(), col = v[0].indexOf('لينك البوست');
-    if (col === -1) return;
-    v.slice(1).forEach(function (r) { const k = metaPostKey_(r[col]); if (k) { keys[k] = true; keys[k.split('_').pop()] = true; } });
-  });
-  return keys;
-}
-/** People who saw each post published by hand in the period, added up. */
-function metaReach_(page, ig, from, to, posts) {
-  const auto = metaAutoPosts_(), mine = function (link, id) { return !auto[metaPostKey_(link)] && !auto[id] && !auto[String(id).split('_').pop()]; };
-  const value = function (p) { const d = p.insights && p.insights.data && p.insights.data[0]; return d ? Number(d.values[0].value) || 0 : 0; };
-  let n = 0;
-  metaList_(page + '/published_posts', { fields: 'id,permalink_url,created_time,insights.metric(post_total_media_view_unique)', since: from / 1000, until: to / 1000, limit: 50 })
-    .forEach(function (p) { if (mine(p.permalink_url, p.id)) { n += value(p); posts.fb++; } });
-  if (ig) metaList_(ig + '/media', { fields: 'id,permalink,timestamp,insights.metric(reach)', limit: 50 }, function (p) { return metaTime_(p.timestamp) < from; })
-    .forEach(function (p) { if (metaTime_(p.timestamp) < to && mine(p.permalink, p.id)) { n += value(p); posts.ig++; } });
-  return n;
+/** Page Insights: the people who saw anything of the page in the 28 days ending with the period, and the Instagram
+ *  accounts reached in it (at most 30 days). Ads and automatic posts are inside: Meta does not take them out here. */
+function metaReach_(page, ig, from, to) {
+  const d = metaGet_(page + '/insights', { metric: 'page_total_media_view_unique', period: 'days_28', since: to / 1000 - 2 * 86400, until: to / 1000 }).data;
+  const v = d && d[0] && d[0].values;
+  if (!v || !v.length) throw new Error('Meta: no data for page_total_media_view_unique');
+  const out = { fb: Number(v[v.length - 1].value) || 0, ig: 0 };
+  if (ig) {
+    const i = metaGet_(ig + '/insights', { metric: 'reach', period: 'day', metric_type: 'total_value', since: Math.max(from, to - 30 * 86400e3) / 1000, until: to / 1000 }).data;
+    const n = i && i[0] && i[0].total_value && i[0].total_value.value;
+    if (n === undefined) throw new Error('Meta: no Instagram reach');
+    out.ig = Number(n) || 0;
+  }
+  return out;
 }
 /** Every number Meta gives for the period: { values, errors: { item: why }, messengerOnly, at }. */
 function evalMeta_(per) {
@@ -4185,8 +4171,8 @@ function evalMeta_(per) {
     out.values.follows = n;
   });
   step(['reach'], function () {
-    const posts = { fb: 0, ig: 0 };
-    out.values.reach = metaReach_(page, ig, from, to, posts); out.detail.posts = posts;
+    const n = metaReach_(page, ig, from, to);
+    out.values.reach = n.fb + n.ig; out.detail.reach = n;
   });
   return out;
 }
@@ -4413,7 +4399,7 @@ function evalConfigSave_(r, who) {
     return Object.assign({}, it, { target: num(n.target, it.unit, it.name, it.target), half: num(n.half, it.unit, it.name, it.half, true),
       sanction: num(n.sanction, it.unit, it.name, it.sanction, true), bonus: num(n.bonus, 'count', it.name, it.bonus) });
   });
-  const cfg = { v: EVAL_DEFAULT.v, reach2: true, employeeId: emp ? emp.Id : '', day: day, pass: pass, code: cur.code, items: items };
+  const cfg = { v: EVAL_DEFAULT.v, employeeId: emp ? emp.Id : '', day: day, pass: pass, code: cur.code, items: items };
   EVAL_MONEY.forEach(function (k) { cfg[k] = num(c[k], 'count', k, cur[k]); });
   if (cur.reviewed) cfg.reviewed = cur.reviewed;
   if (cur.prev && JSON.stringify(items) === JSON.stringify(cur.items)) cfg.prev = cur.prev;   // targets typed by hand apply as before

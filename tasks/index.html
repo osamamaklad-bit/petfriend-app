@@ -356,7 +356,7 @@
       else if (m.errors[it.key]) { kvRow(c, it.name, T('Type it'), 'warn'); const why = el('div', 'who', m.errors[it.key], true); why.dir = 'ltr'; c.appendChild(why); }
     });
     const d = m.detail || {};
-    if (d.posts) kvRow(c, 'Posts counted (Facebook / Instagram)', d.posts.fb + ' / ' + d.posts.ig);
+    if (d.reach) kvRow(c, 'Reach (Facebook / Instagram)', d.reach.fb + ' / ' + d.reach.ig);
     if (d.talks) {
       kvRow(c, 'Conversations read', String(d.talks.chats));
       kvRow(c, 'Customer messages answered', d.talks.answered + ' / ' + d.talks.turns);

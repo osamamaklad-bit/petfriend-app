@@ -465,8 +465,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   starts with `code` "Aya", from the 24th of the month before to the 23rd; paid, not cancelled, current subtotal; notes
   only "A" / "Ay" are listed, not counted; saved in `EVAL_SALES`) and makes the task to type the rest (Meta numbers, no
   source in the app): response rate (96, half 95, sanction below 95, 120 EGP), response time in minutes (30, half 45,
-  sanction above 60, 120), conversations (50, half 40, 80), unpaid reach of their own content, automatic posts not
-  included (4000, half 3200, sanction below 2000, 40; first real reading 3,237), net follows (50, half 40, 40). Commission 2% up to 12,000 and
+  sanction above 60, 120), conversations (50, half 40, 80), reach
+  (33000, half 26500, sanction below 16500, 40), net follows (50, half 40, 40). Commission 2% up to 12,000 and
   3% above (owner, 2026-12-25). A sanction is a warning the first month, then 65, then 130 for months in a row, at most 200. The basic
   salary is typed by the manager in the app (the repository is public: never write it in code). Money is shown in the
   app only (the manager and that employee); the group gets the scores.
@@ -475,8 +475,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   rate / median time (Conversations API, needs Meta's Advanced Access; DMs only; replies under 10 s ignored; time = median
   wait of the first message after 6 quiet hours, not of every line of a live chat; `detail` shows the counts for the
   latest month), follows,
-  and "reach" = viewers of each hand-published post added up, posts listed in the Drive sheet "PetFriend — Social Posts"
-  left out (Meta has no unpaid-only figure). What Meta refuses is typed (values changed by hand are tagged); when all
+  and reach from Page Insights (owner, 2026-12-25: `page_total_media_view_unique` 28 days + Instagram `reach`; ads and
+  automatic posts are inside, Meta cannot take them out there). What Meta refuses is typed (values changed by hand are tagged); when all
   five are read on day 24 the month is saved by itself. First real reading 2026-12-25. Result = the average of each item's value / target (response time: target / value),
   each capped at 150% (owner, 2026-12-25), `pass` 66%; the bonus is paid only
   when it is met (owner, 2026-12-25; `held` keeps what was not paid), commission and penalty do not depend on it.

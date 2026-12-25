@@ -840,7 +840,7 @@
     'Sales are filled automatically on day': 'تُسجَّل المبيعات تلقائيًا يوم',
     'Sales could not be read from Shopify.': 'تعذّرت قراءة المبيعات من شوبيفاي.',
     'Update the numbers': 'تحديث الأرقام',
-    'Posts counted (Facebook / Instagram)': 'المنشورات المحتسبة (فيسبوك / إنستغرام)',
+    'Reach (Facebook / Instagram)': 'الوصول (فيسبوك / إنستغرام)',
     'Customer messages answered': 'رسائل العملاء التي رُدّ عليها',
     'Conversations read': 'المحادثات المقروءة',
     'First replies measured': 'الردود الأولى المحسوبة',
