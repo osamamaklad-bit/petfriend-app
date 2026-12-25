@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-25.3';
+const SERVER_VERSION = '2026-12-25.4';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3939,7 +3939,7 @@ function sharedPasses_(r, who) {
  * Money stays in the app: the group gets the scores only. Sheet "Evaluations": one row per month.
  * ===================================================================================== */
 TASK_SHEETS.Evaluations = ['Id', 'Month', 'EmployeeId', 'Name', 'SubmittedAt', 'SubmittedBy', 'Values', 'Results', 'Pct', 'Met', 'Sanctions', 'Pay'];
-const EVAL_DEFAULT = { v: 2, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 3, tier: 12000, rate2: 5, step1: 65, step2: 130, cap: 200, items: [
+const EVAL_DEFAULT = { v: 3, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 2, tier: 12000, rate2: 3, step1: 65, step2: 130, cap: 200, items: [
   { key: 'rate', name: 'Response rate', nameAr: 'معدل الرد', unit: 'percent', better: 'higher', target: 96, half: 95, sanction: 95, bonus: 120 },
   { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 30, half: 45, sanction: 60, bonus: 120 },
   { key: 'conv', name: 'Conversations started', nameAr: 'المحادثات الجديدة', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 80 },
@@ -3957,6 +3957,7 @@ function evalConfig_() {
   const d = JSON.parse(JSON.stringify(EVAL_DEFAULT));
   try {
     const c = JSON.parse(P.getProperty('EVAL_CONFIG') || 'null');
+    if (c && c.v === 2) { c.v = d.v; if (c.rate1 == 3 && c.rate2 == 5) { c.rate1 = d.rate1; c.rate2 = d.rate2; } }   // commission is now 2% and 3% (owner, 2026-12-25)
     if (c && c.v === d.v) return c;
     if (c) { d.employeeId = c.employeeId || ''; d.pass = c.pass || d.pass; }   // settings of the old scheme: keep who and the pass mark
   } catch (e) {}
@@ -4219,12 +4220,18 @@ function evalScore_(cfg, values, rows, month) {
       out.streak = evalStreak_(rows, month, it.key);
       out.penalty = out.streak === 1 ? 0 : Number(out.streak === 2 ? cfg.step1 : cfg.step2) || 0;
     }
+    // how far the item got, for the month's percentage: above the target lifts it, up to 150% (owner, 2026-12-25)
+    const t = Number(it.target), r = !(t > 0) ? (ok ? 1 : 0) : it.better === 'lower' ? (v > 0 ? t / v : 1.5) : v / t;
+    out.ratio = Math.round(Math.max(0, Math.min(1.5, r)) * 100);
     bonus += out.bonus; penalty += out.penalty;
     return out;
   });
-  const got = results.filter(function (x) { return x.achieved; }).length;
-  const pct = Math.round(got / results.length * 100);
-  return { results: results, pct: pct, met: pct >= Number(cfg.pass || 66), bonus: bonus, penalty: Math.min(penalty, Number(cfg.cap) || 0),
+  const pct = Math.round(results.reduce(function (n, x) { return n + x.ratio; }, 0) / results.length);
+  const met = pct >= Number(cfg.pass || 66);
+  // the bonus is paid only when the month meets the target (owner, 2026-12-25); commission and penalty do not depend on it
+  let held = 0;
+  if (!met) { held = bonus; bonus = 0; results.forEach(function (x) { x.bonus = 0; }); }
+  return { results: results, pct: pct, met: met, bonus: bonus, held: held, penalty: Math.min(penalty, Number(cfg.cap) || 0),
     sanctions: results.filter(function (x) { return x.sanction; }).map(function (x) { return x.key; }) };
 }
 function evalOut_(x) {
@@ -4280,7 +4287,7 @@ function evalSave_(r, who) {
   const row = withTaskLock_(function () {
     const all = tRows_('Evaluations'), old = all.filter(function (x) { return x.Month === month; })[0];
     sc = evalScore_(cfg, values, all.map(evalOut_), month);
-    const pay = evalTotal_(cfg, { salary: Number(cfg.salary) || 0, bonus: sc.bonus, penalty: sc.penalty, typed: typed }, sales);
+    const pay = evalTotal_(cfg, { salary: Number(cfg.salary) || 0, bonus: sc.bonus, held: sc.held, penalty: sc.penalty, typed: typed }, sales);
     const x = Object.assign(old || { Id: tId_('V') }, { Month: month, EmployeeId: cfg.employeeId, Name: emp.Name || '', SubmittedAt: new Date(), SubmittedBy: who.name,
       Values: JSON.stringify(values), Results: JSON.stringify(sc.results), Pct: sc.pct, Met: sc.met, Sanctions: JSON.stringify(sc.sanctions), Pay: JSON.stringify(pay) });
     tPut_('Evaluations', x);
