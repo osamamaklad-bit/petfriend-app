@@ -831,6 +831,7 @@
     'Commission': 'العمولة',
     'Sales not read yet': 'لم تُقرأ المبيعات بعد',
     'Quality bonus': 'حافز الجودة',
+    'Achieved': 'المحقق',
     'Bonus not paid: target not met': 'حافز لم يُصرف لعدم تحقق المستهدف',
     'Penalty': 'الجزاء',
     'Basic salary': 'الراتب الأساسي',

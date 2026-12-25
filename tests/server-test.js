@@ -1435,7 +1435,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: bad });
   let ev = r.evaluation;
   check('Evaluation: commission 3% to 12,000 + 5% above, half bonuses, first sanction is a warning', ev,
-    r.ok && ev.values.reach === 27600 && ev.pay.commission === 410 && ev.pay.bonus === 0 && ev.pay.held === 80 && ev.pay.penalty === 0 && ev.pay.total === 1410 && ev.sanctions.join() === 'rate,time');
+    r.ok && ev.values.reach === 27600 && ev.pay.commission === 410 && ev.pay.bonus === 80 && ev.pay.held === 0 && ev.pay.penalty === 0 && ev.pay.total === 1490 && ev.pct === 82 && ev.sanctions.join() === 'rate,time');
   check('Evaluation: the group gets the scores, never the money', grp().map(x => x.body.text), grp().length === 1 && /تقييم السوشيال ميديا — 2026-11/.test(grp()[0].body.text) && !/1490|410|1000/.test(grp()[0].body.text));
   check('Evaluation: the reminder task is closed', 1, sheets.Tasks.rows.find(x => x[9] === 'EVAL-2026-11')[5] === 'done');
   ctx.__today = '2026-12-24'; ctx.__evalOrders = [];
@@ -1450,9 +1450,11 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
     r.ok && r.evaluation.pay.commission === 0 && r.evaluation.pay.bonus === 400 && r.evaluation.pay.penalty === 0 && r.evaluation.pct === 100 && sheets.Evaluations.rows.length === 4);
   ctx.__evalFail = false;
   r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '10', rate: '96', time: '30', reach: '33,000', follows: '50' } });
-  check('Evaluation: 4 of 5 meets the 66% rule, so the bonus is paid', r.evaluation, r.evaluation.met && r.evaluation.pay.bonus === 320 && r.evaluation.pay.held === 0);
-  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '10', rate: '96', time: '30', reach: '30000', follows: '10' } });
-  check('Evaluation: 2 of 5 -> no bonus, not even for the items reached', r.evaluation, !r.evaluation.met && r.evaluation.pay.bonus === 0 && r.evaluation.pay.held === 260 && r.evaluation.results.every(x => x.bonus === 0));
+  check('Evaluation: the average of the items meets 66%, so the bonus is paid', r.evaluation, r.evaluation.met && r.evaluation.pay.bonus === 320 && r.evaluation.pay.held === 0);
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '10', rate: '96', time: '75', reach: '10000', follows: '10' } });
+  check('Evaluation: under 66% -> no bonus, not even for the item reached', r.evaluation, !r.evaluation.met && r.evaluation.pct === 42 && r.evaluation.pay.bonus === 0 && r.evaluation.pay.held === 120 && r.evaluation.results.every(x => x.bonus === 0));
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '500', rate: '96', time: '15', reach: '0', follows: '-5' } });
+  check('Evaluation: above the target lifts the percentage, at most 150% an item', r.evaluation, r.evaluation.pct === 80 && r.evaluation.results.map(x => x.ratio).join() === '100,150,150,0,0' && r.evaluation.pay.bonus === 320);
   r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '50', rate: '96', time: '30', reach: '33,000', follows: '50' } });
   r = post({ action: 'evalInit', tpin: '1234' });
   check('Evaluation: she sees this month and her history', r, r.ok && r.allowed && r.current && r.current.pct === 100 && r.history.length === 3);

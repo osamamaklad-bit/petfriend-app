@@ -475,7 +475,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   rate / median time (Conversations API, needs Meta's Advanced Access; automatic replies under 10 s ignored), follows,
   and "reach" = viewers of each hand-published post added up, posts listed in the Drive sheet "PetFriend — Social Posts"
   left out (Meta has no unpaid-only figure). What Meta refuses is typed (values changed by hand are tagged); when all
-  five are read on day 24 the month is saved by itself. Never tried against the real Meta yet. Result = items at target / all, `pass` 66% (4 of 5); the bonus is paid only
+  five are read on day 24 the month is saved by itself. Never tried against the real Meta yet. Result = the average of each item's value / target (response time: target / value),
+  each capped at 150% (owner, 2026-12-25), `pass` 66%; the bonus is paid only
   when it is met (owner, 2026-12-25; `held` keeps what was not paid), commission and penalty do not depend on it.
 - Every employee notice also goes to the group: each new task (also before the employee links Telegram), linking,
   finished tasks, and one morning list of everyone's open tasks.

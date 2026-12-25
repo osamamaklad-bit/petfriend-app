@@ -4219,11 +4219,13 @@ function evalScore_(cfg, values, rows, month) {
       out.streak = evalStreak_(rows, month, it.key);
       out.penalty = out.streak === 1 ? 0 : Number(out.streak === 2 ? cfg.step1 : cfg.step2) || 0;
     }
+    // how far the item got, for the month's percentage: above the target lifts it, up to 150% (owner, 2026-12-25)
+    const t = Number(it.target), r = !(t > 0) ? (ok ? 1 : 0) : it.better === 'lower' ? (v > 0 ? t / v : 1.5) : v / t;
+    out.ratio = Math.round(Math.max(0, Math.min(1.5, r)) * 100);
     bonus += out.bonus; penalty += out.penalty;
     return out;
   });
-  const got = results.filter(function (x) { return x.achieved; }).length;
-  const pct = Math.round(got / results.length * 100);
+  const pct = Math.round(results.reduce(function (n, x) { return n + x.ratio; }, 0) / results.length);
   const met = pct >= Number(cfg.pass || 66);
   // the bonus is paid only when the month meets the target (owner, 2026-12-25); commission and penalty do not depend on it
   let held = 0;

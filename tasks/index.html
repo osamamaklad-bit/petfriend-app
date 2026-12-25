@@ -386,6 +386,7 @@
       const sm = el('small'); sm.appendChild(el('span', '', T('Target') + ' ')); sm.appendChild(el('span', '', unitText(it, x.target), true));
       if (x.sanction) sm.appendChild(el('span', 'tag late', ' ' + T('Past the sanction limit')));
       n.appendChild(sm);
+      if (x.ratio != null) { sm.appendChild(el('span', '', ' · ' + T('Achieved') + ' ')); sm.appendChild(el('span', '', x.ratio + '%', true)); }
       if (e.pay && e.pay.typed && e.pay.typed.indexOf(it.key) !== -1 && state.ev.metaConnected) sm.appendChild(el('span', 'tag warn', ' ' + T('Typed by hand')));
       if (x.penalty) sm.appendChild(el('span', 'tag late', ' −' + egp(x.penalty), true));
       else if (x.sanction && e.pay) sm.appendChild(el('span', 'tag warn', ' ' + T('Warning')));
