@@ -4800,7 +4800,7 @@ function bostaKeyBad_(code) {
 }
 function bostaKeyOk_() {
   if (!P.getProperty('BOSTA_KEY_BAD')) return;
-  P.setProperty('BOSTA_KEY_BAD', '');
+  P.deleteProperty('BOSTA_KEY_BAD');   // never '': the Project Settings page cannot save an empty value
   tgNotify_('errors', '✅ عاد مفتاح بوسطة إلى العمل، واستُؤنف فحص الشحنات.');
 }
 /* A Bosta tracking number is the LAST 10 digits of the label's barcode, but sometimes only the last 9 (owner,
