@@ -84,6 +84,8 @@
   .ev .row small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
   .ev .big { font-size: 30px; font-weight: 900; line-height: 1; }
   .ev .row .v.money { color: var(--ok); }
+  .ev .row .v small.money { color: var(--ok); text-align: end; }
+  .ev .row .v.warn { color: var(--muted); }
   .bn .big { color: var(--ok); }
   .ev .row small.bl { display: flex; flex-wrap: wrap; gap: 2px 10px; }
   .seg { flex-wrap: wrap; } .seg button { min-width: 0; font-size: 15px; }
@@ -337,6 +339,24 @@
   // ---------- monthly evaluation ----------
   const unitText = (it, v) => it.unit === 'percent' ? v + '%' : it.unit === 'minutes' ? v + ' ' + T('min') : String(v);
   const monthName = (m) => new Date(m + '-15T12:00:00').toLocaleDateString(loc(), { month: 'long', year: 'numeric' });
+  const egp = (n) => (Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + T('EGP');
+  function salesRows(c, s) {
+    if (!s) return;
+    kvRow(c, 'Sales period', s.from + ' → ' + s.to);
+    kvRow(c, 'Sales from Shopify', egp(s.sales));
+    kvRow(c, 'Orders counted', String(s.orders));
+    if (s.left) kvRow(c, 'Left out (cancelled, refunded or unpaid)', String(s.left));
+    if (s.unclear.length) kvRow(c, 'Not counted, the note is only "A" or "Ay"', s.unclear.join(' '));
+  }
+  function payRows(c, p) {
+    salesRows(c, p.sales);
+    if (p.commission == null) kvRow(c, 'Commission', T('Sales not read yet'), 'warn');
+    else kvRow(c, 'Commission', egp(p.commission));
+    kvRow(c, 'Quality bonus', egp(p.bonus));
+    if (p.penalty) kvRow(c, 'Penalty', '−' + egp(p.penalty));
+    if (p.salary) kvRow(c, 'Basic salary', egp(p.salary));
+    kvRow(c, p.salary ? 'Total pay' : 'Total without salary', egp(p.total), 'money');
+  }
   function evalCard(e, cfg, title) {
     const c = el('div', 'card ev');
     const h = el('div', 'head'), l = el('div');
@@ -347,17 +367,23 @@
     r.appendChild(el('div', 'big', e.pct + '%', true));
     r.appendChild(el('span', 'tag ' + (e.met ? 'ok' : 'late'), e.met ? 'Target met' : 'Target not met'));
     h.appendChild(r); c.appendChild(h);
-    cfg.items.forEach(function (it) {
+    // months saved before 2026-12-25 also had posts and stories
+    cfg.items.concat([{ key: 'posts', name: 'Posts', unit: 'count' }, { key: 'stories', name: 'Stories', unit: 'count' }]).forEach(function (it) {
       const x = (e.results || []).filter((y) => y.key === it.key)[0];
       if (!x) return;
       const row = el('div', 'row ' + (x.achieved ? 'yes' : 'no')), n = el('div', 'n');
       n.appendChild(el('span', '', (x.achieved ? '✅ ' : '❌ ') + T(it.name)));
       const sm = el('small'); sm.appendChild(el('span', '', T('Target') + ' ')); sm.appendChild(el('span', '', unitText(it, x.target), true));
       if (x.sanction) sm.appendChild(el('span', 'tag late', ' ' + T('Past the sanction limit')));
-      n.appendChild(sm); row.appendChild(n);
-      row.appendChild(el('div', 'v', unitText(it, x.value), true));
+      n.appendChild(sm);
+      if (x.penalty) sm.appendChild(el('span', 'tag late', ' −' + egp(x.penalty), true));
+      else if (x.sanction && e.pay) sm.appendChild(el('span', 'tag warn', ' ' + T('Warning')));
+      const v = el('div', 'v', unitText(it, x.value), true);
+      if (x.bonus) v.appendChild(el('small', 'money', '+' + egp(x.bonus), true));
+      row.appendChild(n); row.appendChild(v);
       c.appendChild(row);
     });
+    if (e.pay) payRows(c, e.pay);
     if (e.submittedBy) { const m = el('div', 'who'); m.appendChild(el('span', '', T('Filled by') + ' ')); m.appendChild(el('span', '', e.submittedBy, true)); c.appendChild(m); }
     return c;
   }
@@ -377,14 +403,21 @@
       box.appendChild(s);
     }
     box.appendChild(el('h2', 'sec', monthName(ev.month)));
-    if (ev.current) box.appendChild(evalCard(ev.current, cfg));
-    else {
+    if (ev.current) {
+      box.appendChild(evalCard(ev.current, cfg));
+      // a month saved before the sales were counted: they are shown until it is saved again
+      if (!ev.current.pay && ev.sales) { const c = el('div', 'card ev'); salesRows(c, ev.sales); box.appendChild(c); }
+    } else {
       const c = el('div', 'card');
       c.appendChild(el('div', 't', 'Not filled yet this month.'));
+      if (ev.sales) { c.classList.add('ev'); salesRows(c, ev.sales); }
+      else if (cfg.employeeId) c.appendChild(el('div', 'who', T('Sales are filled automatically on day') + ' ' + cfg.day));
+      if (ev.salesError) c.appendChild(el('span', 'tag late', 'Sales could not be read from Shopify.'));
       box.appendChild(c);
     }
     if (cfg.employeeId) {
       const a = el('div', 'bar'); a.appendChild(btn(ev.current ? 'Edit this month\'s evaluation' : '＋ Fill the evaluation', 'primary', () => fillEval()));
+      a.appendChild(btn('Update sales from Shopify', '', updateSales));
       box.appendChild(a);
     }
     const past = ev.history.filter((x) => x.month !== ev.month);
@@ -392,6 +425,13 @@
       box.appendChild(el('h2', 'sec', 'Previous months'));
       past.forEach((x) => box.appendChild(evalCard(x, cfg)));
     }
+  }
+  async function updateSales() {
+    await run('Reading sales from Shopify...', async function () {
+      const r = await api({ action: 'evalSales', month: state.ev.month });
+      await load(true);
+      say(T('Sales from Shopify') + ': ' + egp(r.sales.sales), 'ok');
+    });
   }
   async function fillEval() {
     const ev = state.ev, cfg = ev.config, cur = ev.current;
@@ -408,20 +448,29 @@
       say(T('Saved and sent to the Telegram group.') + ' ' + r.evaluation.pct + '% — ' + T(r.evaluation.met ? 'Target met' : 'Target not met'), r.evaluation.met ? 'ok' : 'bad');
     });
   }
+  const MONEY = [['salary', 'Basic salary'], ['tier', 'Higher commission above (EGP)'], ['rate1', 'Commission (%)'], ['rate2', 'Higher commission (%)'],
+    ['step1', 'Penalty, second month in a row'], ['step2', 'Penalty, third month and after'], ['cap', 'Most penalty in a month']];
   async function editEvalConfig() {
     const cfg = state.ev.config;
     const fields = [
       { key: 'employeeId', label: 'Filled by', type: 'select', options: [['', T('Not chosen yet')]].concat(staffOpts()), value: cfg.employeeId || '' },
-      { key: 'day', label: 'Every month on day', type: 'number', min: 1, max: 31, value: String(cfg.day), half: true },
+      { key: 'day', label: 'Every month on day', type: 'number', min: 1, max: 28, value: String(cfg.day), half: true },
       { key: 'pass', label: 'Target met at (%)', type: 'number', min: 1, max: 100, value: String(cfg.pass), half: true }];
+    MONEY.forEach(function (m) { fields.push({ key: m[0], label: m[1], value: String(cfg[m[0]]), half: true, data: true }); });
     cfg.items.forEach(function (it) {
-      fields.push({ key: 't_' + it.key, label: T(it.name) + ': ' + T('target'), value: String(it.target), half: true, data: true });
-      fields.push({ key: 's_' + it.key, label: it.better === 'lower' ? 'Sanction above' : 'Sanction below', value: it.sanction == null ? '' : String(it.sanction), half: true, data: true });
+      const opt = (v) => v == null ? '' : String(v);
+      fields.push({ key: 't_' + it.key, label: T(it.name) + ': ' + T('target'), value: opt(it.target), half: true, data: true });
+      fields.push({ key: 'b_' + it.key, label: T(it.name) + ': ' + T('bonus'), value: opt(it.bonus), half: true, data: true });
+      fields.push({ key: 'h_' + it.key, label: T(it.name) + ': ' + T('half bonus at'), value: opt(it.half), half: true, data: true });
+      fields.push({ key: 's_' + it.key, label: T(it.name) + ': ' + T(it.better === 'lower' ? 'Sanction above' : 'Sanction below'), value: opt(it.sanction), half: true, data: true });
     });
     const v = await form(T('Evaluation settings'), fields);
     if (!v) return;
+    const config = { employeeId: v.employeeId, day: v.day, pass: v.pass,
+      items: cfg.items.map((it) => ({ key: it.key, target: v['t_' + it.key], bonus: v['b_' + it.key], half: v['h_' + it.key], sanction: v['s_' + it.key] })) };
+    MONEY.forEach((m) => { config[m[0]] = v[m[0]]; });
     await run('Saving...', async function () {
-      await api({ action: 'evalConfig', config: { employeeId: v.employeeId, day: v.day, pass: v.pass, items: cfg.items.map((it) => ({ key: it.key, target: v['t_' + it.key], sanction: v['s_' + it.key] })) } });
+      await api({ action: 'evalConfig', config: config });
       await load(true); say('Saved.', 'ok');
     });
   }

@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-24.5';
+const SERVER_VERSION = '2026-12-25.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3928,34 +3928,46 @@ function sharedPasses_(r, who) {
 }
 
 /* =====================================================================================
- * Monthly evaluation (Tasks tab, "Evaluation"): the social media employee fills her numbers every month (day 23 by
- * default). Each item is achieved when it reaches its target (higher is better, or lower for response time); an item
- * past its sanction limit is flagged. Result = achieved items / all items; target met at PASS % (default 66).
- * Settings (employee, day, pass %, items with targets and sanction limits) are edited by the manager in the app and
- * kept in the Script Property EVAL_CONFIG. Sheet "Evaluations": one row per month.
+ * Monthly evaluation (Tasks tab, "Evaluation"; scheme of owner, 2026-12-25): the social media employee's month.
+ * - Filled automatically on the evaluation day (24): the sales of their orders, read from Shopify (orders whose note
+ *   starts with their code, "Aya"), for the period from that day of the month before to the day before it.
+ * - Typed in the app (Meta has these numbers, the app does not): conversations, response rate, response time, reach,
+ *   net follows. Each item pays its bonus at the target, half of it at the "half" limit; an item past its sanction limit
+ *   is a warning the first month, then step1, then step2 EGP for each month in a row, at most cap a month.
+ * - Commission: rate1 % of sales up to tier, rate2 % above it. Pay = salary + commission + bonus - penalty.
+ * Settings are edited by the manager in the app (Script Property EVAL_CONFIG; the salary is never in the code).
+ * Money stays in the app: the group gets the scores only. Sheet "Evaluations": one row per month.
  * ===================================================================================== */
-TASK_SHEETS.Evaluations = ['Id', 'Month', 'EmployeeId', 'Name', 'SubmittedAt', 'SubmittedBy', 'Values', 'Results', 'Pct', 'Met', 'Sanctions'];
-const EVAL_DEFAULT = { employeeId: '', day: 23, pass: 66, items: [
-  { key: 'conv', name: 'Conversations started', nameAr: 'المحادثات الجديدة', unit: 'count', better: 'higher', target: 70, sanction: 0 },
-  { key: 'posts', name: 'Posts', nameAr: 'المنشورات', unit: 'count', better: 'higher', target: 8, sanction: 3 },
-  { key: 'stories', name: 'Stories', nameAr: 'القصص (ستوري)', unit: 'count', better: 'higher', target: 8, sanction: 3 },
-  { key: 'rate', name: 'Response rate', nameAr: 'معدل الرد', unit: 'percent', better: 'higher', target: 96.4, sanction: 95 },
-  { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 90, sanction: 100 },
-  { key: 'follows', name: 'Net follows', nameAr: 'صافي المتابعين الجدد', unit: 'count', better: 'higher', target: 100, sanction: 0 }
+TASK_SHEETS.Evaluations = ['Id', 'Month', 'EmployeeId', 'Name', 'SubmittedAt', 'SubmittedBy', 'Values', 'Results', 'Pct', 'Met', 'Sanctions', 'Pay'];
+const EVAL_DEFAULT = { v: 2, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 3, tier: 12000, rate2: 5, step1: 65, step2: 130, cap: 200, items: [
+  { key: 'rate', name: 'Response rate', nameAr: 'معدل الرد', unit: 'percent', better: 'higher', target: 96, half: 95, sanction: 95, bonus: 120 },
+  { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 30, half: 45, sanction: 60, bonus: 120 },
+  { key: 'conv', name: 'Conversations started', nameAr: 'المحادثات الجديدة', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 80 },
+  { key: 'reach', name: 'Reach', nameAr: 'الوصول غير المدفوع', unit: 'count', better: 'higher', target: 33000, half: 26500, sanction: 16500, bonus: 40 },
+  { key: 'follows', name: 'Net follows', nameAr: 'صافي المتابعين الجدد', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 40 }
 ] };
+const EVAL_MONEY = ['salary', 'rate1', 'tier', 'rate2', 'step1', 'step2', 'cap'];
 Object.assign(TASK_ACTIONS, {
   evalInit: function (r, who) { return evalInit_(who); },
   evalSave: function (r, who) { return evalSave_(r, who); },
+  evalSales: function (r, who) { return evalSalesNow_(r, who); },
   evalConfig: function (r, who) { return evalConfigSave_(r, who); }
 });
 function evalConfig_() {
-  try { const c = JSON.parse(P.getProperty('EVAL_CONFIG') || 'null'); if (c && c.items && c.items.length) return c; } catch (e) {}
-  return JSON.parse(JSON.stringify(EVAL_DEFAULT));
+  const d = JSON.parse(JSON.stringify(EVAL_DEFAULT));
+  try {
+    const c = JSON.parse(P.getProperty('EVAL_CONFIG') || 'null');
+    if (c && c.v === d.v) return c;
+    if (c) { d.employeeId = c.employeeId || ''; d.pass = c.pass || d.pass; }   // settings of the old scheme: keep who and the pass mark
+  } catch (e) {}
+  return d;
 }
-/** "75", "1:15", "1 hr 15m", "1h15", "90 min" -> minutes; "95.2%" -> 95.2 */
+/** "75", "1:15", "1 hr 15m", "1h15", "90 min" -> minutes; "95.2%" -> 95.2; "27.6K" -> 27600 */
 function evalNumber_(v, unit) {
-  const s = String(v == null ? '' : v).trim().toLowerCase().replace(/,/g, '.');
+  let s = String(v == null ? '' : v).trim().toLowerCase();
   if (!s) return null;
+  if (unit === 'count') s = s.replace(/,(?=\d{3}(\D|$))/g, '');   // "33,000" is thirty-three thousand
+  s = s.replace(/,/g, '.');
   if (unit === 'minutes') {
     let m = /^(\d+):(\d{1,2})$/.exec(s);
     if (m) return +m[1] * 60 + +m[2];
@@ -3963,39 +3975,133 @@ function evalNumber_(v, unit) {
     if (m && (m[1] || m[2])) return Math.round((+(m[1] || 0)) * 60 + (+(m[2] || 0)));
     return NaN;
   }
-  const n = Number(s.replace(/%$/, '').trim());
-  return isFinite(n) ? n : NaN;
+  let times = 1;
+  if (unit === 'count' && /k$/.test(s)) { times = 1000; s = s.slice(0, -1); }
+  const n = Number(s.replace(/%$/, '').trim()) * times;
+  return isFinite(n) ? Math.round(n * 100) / 100 : NaN;
 }
-function evalScore_(cfg, values) {
+function evalMonth_(ymd) { return String(ymd || taskToday_()).slice(0, 7); }
+function evalMonthBefore_(month) { return addDays_(month + '-01', -1).slice(0, 7); }
+/** The sales period of a month: from the evaluation day of the month before to the day before it. */
+function evalPeriod_(cfg, month) {
+  const day = ('0' + Math.min(Math.max(Number(cfg.day) || 24, 1), 28)).slice(-2);
+  return { from: evalMonthBefore_(month) + '-' + day, to: addDays_(month + '-' + day, -1) };
+}
+/** The employee's orders of the period: the note starts with their code ("Aya", "AYA", "Aya + a remark"). Counted: not
+ *  cancelled and paid (what was refunded or removed is already out of the current subtotal; shipping is not in it).
+ *  Notes that are only "A" / "Ay" are not counted but listed, so they can be corrected in Shopify. */
+function evalSales_(cfg, month) {
+  const per = evalPeriod_(cfg, month), code = String(cfg.code || 'Aya').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const mine = new RegExp('^\\s*' + code + '(?![a-z\\u0600-\\u06ff])', 'i'), unclear = /^\s*(a|ay)\s*$/i;
+  const out = { from: per.from, to: per.to, sales: 0, orders: 0, left: 0, unclear: [], at: new Date().toISOString() };
+  let cursor = null;
+  for (let page = 0; ; page++) {
+    if (page === 30) throw new Error('Too many orders in one period');
+    const d = shopify_('query EvalOrders($cursor: String, $q: String!) { orders(first: 100, after: $cursor, query: $q, sortKey: CREATED_AT) {' +
+      ' pageInfo { hasNextPage endCursor } nodes { name note createdAt cancelledAt displayFinancialStatus currentSubtotalPriceSet { shopMoney { amount } } } } }',
+      { cursor: cursor, q: 'created_at:>=' + addDays_(per.from, -1) + ' created_at:<=' + addDays_(per.to, 2) });
+    d.orders.nodes.forEach(function (o) {
+      const day = cairoDay_(o.createdAt);
+      if (day < per.from || day > per.to) return;
+      const note = String(o.note || '');
+      if (!mine.test(note)) { if (!o.cancelledAt && unclear.test(note)) out.unclear.push(o.name); return; }
+      const amount = Number(o.currentSubtotalPriceSet.shopMoney.amount) || 0;
+      if (o.cancelledAt || ['PAID', 'PARTIALLY_REFUNDED'].indexOf(o.displayFinancialStatus) === -1 || !amount) { out.left++; return; }
+      out.sales += amount; out.orders++;
+    });
+    if (!d.orders.pageInfo.hasNextPage) break;
+    cursor = d.orders.pageInfo.endCursor;
+  }
+  out.sales = Math.round(out.sales * 100) / 100;
+  return out;
+}
+function evalSalesSaved_() { try { return JSON.parse(P.getProperty('EVAL_SALES') || '{}') || {}; } catch (e) { return {}; } }
+/** Reads the month's sales from Shopify and keeps them (13 months); an evaluation already saved gets the new commission. */
+function evalSalesFetch_(cfg, month) {
+  const s = evalSales_(cfg, month);
+  withTaskLock_(function () {
+    const all = evalSalesSaved_(); all[month] = s;
+    Object.keys(all).sort().slice(0, -13).forEach(function (k) { delete all[k]; });
+    P.setProperty('EVAL_SALES', JSON.stringify(all));
+    const row = tRows_('Evaluations').filter(function (x) { return x.Month === month; })[0];
+    if (row && row.Pay) {
+      const pay = JSON.parse(row.Pay);
+      row.Pay = JSON.stringify(evalTotal_(cfg, pay, s)); tPut_('Evaluations', row);
+    }
+  });
+  return s;
+}
+function evalCommission_(cfg, sales) {
+  return Math.round((Math.min(sales, cfg.tier) * cfg.rate1 + Math.max(0, sales - cfg.tier) * cfg.rate2) / 100);
+}
+function evalTotal_(cfg, pay, sales) {
+  pay.sales = sales || null;
+  pay.commission = sales ? evalCommission_(cfg, sales.sales) : null;
+  pay.total = Math.round(pay.salary + (pay.commission || 0) + pay.bonus - pay.penalty);
+  return pay;
+}
+/** How many months in a row, this one included, the item was past its sanction limit (counted under this scheme only). */
+function evalStreak_(rows, month, key) {
+  let n = 1;
+  for (let m = evalMonthBefore_(month); n < 24; m = evalMonthBefore_(m), n++) {
+    const x = rows.filter(function (r) { return r.month === m && r.pay; })[0];
+    if (!x || x.sanctions.indexOf(key) === -1) break;
+  }
+  return n;
+}
+function evalScore_(cfg, values, rows, month) {
+  let bonus = 0, penalty = 0;
   const results = cfg.items.map(function (it) {
-    const v = values[it.key];
-    const ok = it.better === 'lower' ? v <= it.target : v >= it.target;
-    const sanction = it.sanction != null && it.sanction !== '' && (it.better === 'lower' ? v > Number(it.sanction) : v < Number(it.sanction));
-    return { key: it.key, value: v, target: it.target, achieved: ok, sanction: !!sanction };
+    const v = values[it.key], set = function (x) { return x != null && x !== ''; };
+    const reaches = function (limit) { return it.better === 'lower' ? v <= limit : v >= limit; };
+    const ok = reaches(it.target), half = !ok && set(it.half) && reaches(Number(it.half));
+    const sanction = set(it.sanction) && (it.better === 'lower' ? v > Number(it.sanction) : v < Number(it.sanction));
+    const out = { key: it.key, value: v, target: it.target, achieved: ok, half: half, sanction: sanction,
+      bonus: ok ? Number(it.bonus) || 0 : half ? (Number(it.bonus) || 0) / 2 : 0, penalty: 0, streak: 0 };
+    if (sanction) {
+      out.streak = evalStreak_(rows, month, it.key);
+      out.penalty = out.streak === 1 ? 0 : Number(out.streak === 2 ? cfg.step1 : cfg.step2) || 0;
+    }
+    bonus += out.bonus; penalty += out.penalty;
+    return out;
   });
   const got = results.filter(function (x) { return x.achieved; }).length;
   const pct = Math.round(got / results.length * 100);
-  return { results: results, pct: pct, met: pct >= Number(cfg.pass || 66), sanctions: results.filter(function (x) { return x.sanction; }).map(function (x) { return x.key; }) };
+  return { results: results, pct: pct, met: pct >= Number(cfg.pass || 66), bonus: bonus, penalty: Math.min(penalty, Number(cfg.cap) || 0),
+    sanctions: results.filter(function (x) { return x.sanction; }).map(function (x) { return x.key; }) };
 }
-function evalMonth_(ymd) { return String(ymd || taskToday_()).slice(0, 7); }
 function evalOut_(x) {
   const j = function (v) { try { return JSON.parse(v || 'null'); } catch (e) { return null; } };
   return { id: x.Id, month: x.Month, employeeId: x.EmployeeId, name: x.Name, submittedAt: x.SubmittedAt ? new Date(x.SubmittedAt).toISOString() : '',
-    submittedBy: x.SubmittedBy, values: j(x.Values) || {}, results: j(x.Results) || [], pct: Number(x.Pct), met: x.Met === true || x.Met === 'TRUE', sanctions: j(x.Sanctions) || [] };
+    submittedBy: x.SubmittedBy, values: j(x.Values) || {}, results: j(x.Results) || [], pct: Number(x.Pct), met: x.Met === true || x.Met === 'TRUE', sanctions: j(x.Sanctions) || [], pay: j(x.Pay) };
 }
+function evalMine_(cfg, who) { return who.manager || cfg.employeeId === who.id; }
 function evalInit_(who) {
-  const cfg = evalConfig_(), mine = who.manager || cfg.employeeId === who.id;
-  if (!mine) return { ok: true, allowed: false };
-  const rows = tRows_('Evaluations').map(evalOut_).sort(function (a, b) { return b.month.localeCompare(a.month); });
+  const cfg = evalConfig_();
+  if (!evalMine_(cfg, who)) return { ok: true, allowed: false };
   const month = evalMonth_();
-  return { ok: true, allowed: true, role: who.manager ? 'manager' : 'employee', config: cfg, month: month,
+  let sales = evalSalesSaved_()[month] || null, salesError = false;
+  // the morning run did not get them (Shopify down, no trigger): read them now that the period has ended
+  if (cfg.employeeId && evalPeriod_(cfg, month).to < taskToday_() && (!sales || cairoDay_(sales.at) <= sales.to)) {
+    try { sales = evalSalesFetch_(cfg, month); } catch (e) { salesError = true; logError_('Tasks', 'evaluation sales', e); }
+  }
+  const rows = tRows_('Evaluations').map(evalOut_).sort(function (a, b) { return b.month.localeCompare(a.month); });
+  return { ok: true, allowed: true, role: who.manager ? 'manager' : 'employee', config: cfg, month: month, period: evalPeriod_(cfg, month), sales: sales, salesError: salesError,
     current: rows.filter(function (x) { return x.month === month; })[0] || null, history: rows.slice(0, 24) };
+}
+function evalAskMonth_(r) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(r.month || '')) ? r.month : evalMonth_(); }
+/** "Update sales from Shopify". Shopify gives only the last 60 days, so only this month and the one before. */
+function evalSalesNow_(r, who) {
+  const cfg = evalConfig_(), month = evalAskMonth_(r);
+  if (!evalMine_(cfg, who)) throw uerr_('Only the manager can do this');
+  if (month !== evalMonth_() && month !== evalMonthBefore_(evalMonth_())) throw uerr_('Sales can be read for this month and the month before only');
+  return { ok: true, sales: evalSalesFetch_(cfg, month) };
 }
 function evalSave_(r, who) {
   const cfg = evalConfig_();
-  if (!who.manager && cfg.employeeId !== who.id) throw uerr_('Only the manager can do this');
+  if (!evalMine_(cfg, who)) throw uerr_('Only the manager can do this');
   if (!cfg.employeeId) throw uerr_('Choose who fills the evaluation first');
-  const month = /^\d{4}-\d{2}$/.test(String(r.month || '')) ? r.month : evalMonth_();
+  const month = evalAskMonth_(r);
   const values = {};
   cfg.items.forEach(function (it) {
     const n = evalNumber_((r.values || {})[it.key], it.unit);
@@ -4003,12 +4109,18 @@ function evalSave_(r, who) {
     if (isNaN(n) || n < 0) throw uerr_('Not a number: ' + it.name);
     values[it.key] = n;
   });
-  const sc = evalScore_(cfg, values);
+  let sales = evalSalesSaved_()[month] || null;
+  if (month === evalMonth_() || month === evalMonthBefore_(evalMonth_())) {
+    try { sales = evalSalesFetch_(cfg, month); } catch (e) { logError_('Tasks', 'evaluation sales', e); }
+  }
   const emp = tRows_('TaskStaff').filter(function (e) { return e.Id === cfg.employeeId; })[0] || {};
+  let sc;
   const row = withTaskLock_(function () {
-    const old = tRows_('Evaluations').filter(function (x) { return x.Month === month; })[0];
+    const all = tRows_('Evaluations'), old = all.filter(function (x) { return x.Month === month; })[0];
+    sc = evalScore_(cfg, values, all.map(evalOut_), month);
+    const pay = evalTotal_(cfg, { salary: Number(cfg.salary) || 0, bonus: sc.bonus, penalty: sc.penalty }, sales);
     const x = Object.assign(old || { Id: tId_('V') }, { Month: month, EmployeeId: cfg.employeeId, Name: emp.Name || '', SubmittedAt: new Date(), SubmittedBy: who.name,
-      Values: JSON.stringify(values), Results: JSON.stringify(sc.results), Pct: sc.pct, Met: sc.met, Sanctions: JSON.stringify(sc.sanctions) });
+      Values: JSON.stringify(values), Results: JSON.stringify(sc.results), Pct: sc.pct, Met: sc.met, Sanctions: JSON.stringify(sc.sanctions), Pay: JSON.stringify(pay) });
     tPut_('Evaluations', x);
     // the reminder task of this month is done now
     tRows_('Tasks').forEach(function (t) { if (t.RepeatId === 'EVAL-' + month && t.Status === 'open') { t.Status = 'done'; t.DoneAt = new Date(); t.DoneVia = 'evaluation'; tPut_('Tasks', t); } });
@@ -4032,33 +4144,43 @@ function evalConfigSave_(r, who) {
   const emp = c.employeeId ? tRows_('TaskStaff').filter(function (e) { return e.Id === c.employeeId && e.Active !== false; })[0] : null;
   if (c.employeeId && !emp) throw uerr_('Choose the employee');
   const day = Math.round(Number(c.day)), pass = Math.round(Number(c.pass));
-  if (!(day >= 1 && day <= 31)) throw uerr_('Choose the day');
+  if (!(day >= 1 && day <= 28)) throw uerr_('Choose a day from 1 to 28');
   if (!(pass >= 1 && pass <= 100)) throw uerr_('The pass mark must be between 1 and 100');
+  // a value not sent keeps the saved one; an empty "half" or sanction limit switches it off
+  const num = function (v, unit, name, old, mayBeEmpty) {
+    if (v === undefined) return old;
+    if (mayBeEmpty && (v === '' || v === null)) return null;
+    const n = evalNumber_(v, unit);
+    if (n == null || isNaN(n) || n < 0) throw uerr_('Not a number: ' + name);
+    return n;
+  };
   const items = cur.items.map(function (it) {
     const n = (c.items || []).filter(function (x) { return x.key === it.key; })[0] || {};
-    const t = evalNumber_(n.target, it.unit), s = n.sanction === '' || n.sanction == null ? null : evalNumber_(n.sanction, it.unit);
-    if (t == null || isNaN(t)) throw uerr_('Not a number: ' + it.name);
-    if (s != null && isNaN(s)) throw uerr_('Not a number: ' + it.name);
-    return Object.assign({}, it, { target: t, sanction: s });
+    return Object.assign({}, it, { target: num(n.target, it.unit, it.name, it.target), half: num(n.half, it.unit, it.name, it.half, true),
+      sanction: num(n.sanction, it.unit, it.name, it.sanction, true), bonus: num(n.bonus, 'count', it.name, it.bonus) });
   });
-  const cfg = { employeeId: emp ? emp.Id : '', day: day, pass: pass, items: items };
+  const cfg = { v: EVAL_DEFAULT.v, employeeId: emp ? emp.Id : '', day: day, pass: pass, code: cur.code, items: items };
+  EVAL_MONEY.forEach(function (k) { cfg[k] = num(c[k], 'count', k, cur[k]); });
   P.setProperty('EVAL_CONFIG', JSON.stringify(cfg));
   logActivity_('Tasks', 'evaluation settings', emp ? emp.Name : '-', 0);
   return { ok: true, config: cfg };
 }
-/** Morning: on the evaluation day (the last day in shorter months), a task for the employee who fills it. */
+/** Morning, on the evaluation day: the sales of the period are read from Shopify, and the employee gets a task to type
+ *  the other numbers. */
 function evalReminder_(ymd) {
   const cfg = evalConfig_();
   if (!cfg.employeeId) return false;
-  const di = dayInfo_(ymd), day = Number(cfg.day) || 23;
-  if (!(di.day === day || (day > di.last && di.day === di.last))) return false;
+  if (dayInfo_(ymd).day !== (Number(cfg.day) || 24)) return false;
   const month = evalMonth_(ymd);
+  let sales = null;
+  try { sales = evalSalesFetch_(cfg, month); } catch (e) { logError_('Tasks', 'evaluation sales', e); }
   if (tRows_('Evaluations').some(function (x) { return x.Month === month; })) return false;
   if (tRows_('Tasks').some(function (t) { return t.RepeatId === 'EVAL-' + month; })) return false;
   const emp = tRows_('TaskStaff').filter(function (e) { return e.Id === cfg.employeeId && e.Active !== false; })[0];
   if (!emp) return false;
   const t = withTaskLock_(function () {
-    return tPut_('Tasks', { Id: tId_('T'), Title: 'تعبئة تقييم السوشيال ميديا لشهر ' + month, Notes: 'من تطبيق بتفريند: تبويب المهام ← التقييم الشهري.',
+    return tPut_('Tasks', { Id: tId_('T'), Title: 'تعبئة تقييم السوشيال ميديا لشهر ' + month,
+      Notes: (sales ? 'المبيعات سُجِّلت تلقائيًا من Shopify. ' : '') + 'أدخِل باقي الأرقام من تطبيق PFOP: تبويب المهام ← التقييم الشهري.',
       EmployeeId: emp.Id, Due: ymd, Status: 'open', CreatedAt: new Date(), DoneAt: '', DoneVia: '', RepeatId: 'EVAL-' + month });
   });
   sendTask_(t, emp, '📊 موعد التقييم الشهري');
