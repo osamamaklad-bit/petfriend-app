@@ -478,6 +478,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   five are read on day 24 the month is saved by itself. Never tried against the real Meta yet. Result = the average of each item's value / target (response time: target / value),
   each capped at 150% (owner, 2026-12-25), `pass` 66%; the bonus is paid only
   when it is met (owner, 2026-12-25; `held` keeps what was not paid), commission and penalty do not depend on it.
+  Target review (owner, 2026-12-25; `evalReview_`, action `evalReview`): every 3 saved months (current scheme) an item
+  averaging 110%+ gets a target 10% harder, under 70% 10% easier but never past `EVAL_REVIEW.floor`; the response rate and
+  the sanction limits stay, the half bonus moves with the target. Nothing changes until the manager approves it in the
+  app; months already saved keep their old targets (`prev` in `EVAL_CONFIG`). The employee's targets page is updated by
+  hand.
 - Every employee notice also goes to the group: each new task (also before the employee links Telegram), linking,
   finished tasks, and one morning list of everyone's open tasks.
 - Returns don't refund money; refunds are done in Shopify admin.

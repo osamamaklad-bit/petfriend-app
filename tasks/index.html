@@ -414,11 +414,12 @@
       const a = el('div', 'acts'); a.appendChild(btn('Edit settings', '', editEvalConfig)); s.appendChild(a);
       box.appendChild(s);
     }
+    if (ev.review) box.appendChild(reviewCard(ev.review));
     box.appendChild(el('h2', 'sec', monthName(ev.month)));
     if (ev.current) {
       box.appendChild(evalCard(ev.current, cfg));
       // a month saved before the sales were counted: they are shown until it is saved again
-      if (!ev.current.pay && (ev.sales || ev.meta)) { const c = el('div', 'card ev'); metaRows(c, cfg, ev.meta); salesRows(c, ev.sales); box.appendChild(c); }
+      if ((!ev.current.pay && (ev.sales || ev.meta)) || (ev.meta && Object.keys(ev.meta.errors).length)) { const c = el('div', 'card ev'); metaRows(c, cfg, ev.meta); if (!ev.current.pay) salesRows(c, ev.sales); box.appendChild(c); }
     } else {
       const c = el('div', 'card');
       c.appendChild(el('div', 't', 'Not filled yet this month.'));
@@ -438,6 +439,36 @@
       box.appendChild(el('h2', 'sec', 'Previous months'));
       past.forEach((x) => box.appendChild(evalCard(x, cfg)));
     }
+  }
+  function reviewCard(p) {
+    const c = el('div', 'card ev');
+    c.appendChild(el('div', 't', 'New targets suggested'));
+    const w = el('div', 'who');
+    w.appendChild(el('span', '', T('From the average of the months') + ': '));
+    w.appendChild(el('span', '', p.months.map(monthName).join('، '), true));
+    c.appendChild(w);
+    p.items.forEach(function (it) {
+      const row = el('div', 'row'), n = el('div', 'n');
+      n.appendChild(el('span', '', it.name));
+      const sm = el('small');
+      sm.appendChild(el('span', '', T('Average') + ' ')); sm.appendChild(el('span', '', unitText(it, it.average) + ' (' + it.pct + '%)', true));
+      if (it.nextHalf != null && it.nextHalf !== '') { sm.appendChild(el('span', '', ' · ' + T('half bonus at') + ' ')); sm.appendChild(el('span', '', unitText(it, it.nextHalf), true)); }
+      n.appendChild(sm); row.appendChild(n);
+      const v = el('div', 'v', unitText(it, it.next), true);
+      v.appendChild(el('small', '', T('instead of') + ' ' + unitText(it, it.target), true));
+      row.appendChild(v); c.appendChild(row);
+    });
+    const a = el('div', 'acts');
+    a.appendChild(btn('Approve the new targets', 'primary', () => decide(p, true)));
+    a.appendChild(btn('Keep the current targets', '', () => decide(p, false)));
+    c.appendChild(a);
+    return c;
+  }
+  async function decide(p, accept) {
+    await run('Saving...', async function () {
+      await api({ action: 'evalReview', through: p.through, accept: accept });
+      await load(true); say(accept ? 'New targets saved.' : 'The targets stay as they are.', 'ok');
+    });
   }
   async function updateNumbers() {
     await run('Reading the numbers...', async function () {

@@ -1501,6 +1501,39 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { rate: '99' } });
   check('Meta: a number changed by hand is marked, the rest stay as read', r.evaluation, r.ok && r.evaluation.values.reach === 34000 && r.evaluation.pay.typed.join() === 'rate');
   delete props.META_TOKEN; delete props.SOCIAL_SHEET_ID; ctx.SpreadsheetApp.openById = realOpen;
+  // ---- target review every 3 months
+  const keptCfg = props.EVAL_CONFIG;
+  sheets.Evaluations.rows.length = 1;
+  const fill = (month, values) => { ctx.__today = month + '-24'; return post({ action: 'evalSave', tpin: '1234', month: month, values: values }); };
+  const strong = (conv) => ({ conv: conv, rate: '99', time: '60', reach: '33,000', follows: '20' });
+  fill('2027-02', strong('55')); fill('2027-03', strong('58'));
+  r = tp({ action: 'evalInit' });
+  check('Review: nothing before 3 months', r.review, r.review === null);
+  ctx.__tg = [];
+  fill('2027-04', strong('60'));
+  r = tp({ action: 'evalInit' });
+  check('Review: 110%+ harder, under 70% easier but not past the floor, the rest stay', r.review, r.review && r.review.through === '2027-04' &&
+    r.review.items.map(i => i.key + ':' + i.next + '/' + i.nextHalf + '/' + i.pct).join() === 'time:33/50/50,conv:55/44/115,follows:45/36/40');
+  check('Review: the group hears it waits for the manager', grp().length, grp().some(x => /مراجعة المستهدفات/.test(x.body.text)));
+  r = post({ action: 'evalInit', tpin: '1234' });
+  check('Review: the employee does not see the proposal', r.review, r.review === null);
+  r = post({ action: 'evalReview', tpin: '1234', through: '2027-04', accept: true });
+  check('Review: only the manager decides', r, r.ok === false);
+  r = tp({ action: 'evalReview', through: '2027-03', accept: true });
+  check('Review: an old proposal is refused', r, r.ok === false && /changed/.test(r.error));
+  r = tp({ action: 'evalReview', through: '2027-04', accept: true });
+  r = tp({ action: 'evalInit' });
+  check('Review: approved -> new targets, not asked again', r.config.items.map(i => i.target).join(), r.config.items.map(i => i.target).join() === '96,33,55,33000,45' && r.review === null);
+  r = fill('2027-04', strong('60'));
+  check('Review: a saved month keeps its old targets', r.evaluation.results.map(x => x.target).join(), r.evaluation.results.map(x => x.target).join() === '96,30,50,33000,50');
+  r = fill('2027-05', strong('60'));
+  check('Review: the next month uses the new ones', r.evaluation.results.map(x => x.target).join(), r.evaluation.results.map(x => x.target).join() === '96,33,55,33000,45');
+  fill('2027-06', strong('80')); fill('2027-07', strong('80'));
+  r = tp({ action: 'evalInit' });
+  r = tp({ action: 'evalReview', through: '2027-07', accept: false });
+  r = tp({ action: 'evalInit' });
+  check('Review: kept -> targets stay and these months are not asked again', r.config.items[2].target, r.config.items[2].target === 55 && r.review === null);
+  props.EVAL_CONFIG = keptCfg;
   ctx.Utilities.formatDate = fakeDate; ctx.__today = '2026-11-23';
 
   // ---- Unloading bonus (owner, 2026-12-16): weight of everything + count of big packages (>= 2 kg, not cans / pouches)
