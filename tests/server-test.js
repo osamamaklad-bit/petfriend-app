@@ -1461,7 +1461,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   // ---- Meta numbers
   props.META_TOKEN = 'EAAsecret';
   const at = (d) => d + '+0000', mMsg = (d, who) => ({ created_time: at(d), from: { id: who } });
-  const series = (n) => ({ data: [{ values: [{ value: n }] }] }), fbPost = (id, link, n) => ({ id, permalink_url: link, permalink: link, timestamp: at(yr + '-01-05T10:00:00'), insights: { data: [{ values: [{ value: n }] }] } });
+  const series = (n) => ({ data: [{ values: [{ value: n }] }] });
   let denyTalks = false, yr = '2026';   // a past period first: the answers do not depend on the computer's clock
   ctx.__meta = (url) => {
     if (/\/me\?/.test(url)) return { id: 'PG', instagram_business_account: { id: 'IG' } };
@@ -1471,21 +1471,26 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
     if (/page_daily_follows/.test(url)) return series(30);
     if (/page_daily_unfollows/.test(url)) return series(5);
     if (/follows_and_unfollows/.test(url)) return { data: [{ total_value: { breakdowns: [{ results: [{ dimension_values: ['FOLLOWER'], value: 12 }, { dimension_values: ['NON_FOLLOWER'], value: 2 }] }] } }] };
-    if (/published_posts/.test(url)) return { data: [fbPost('PG_1', 'https://www.facebook.com/PG_1', 900), fbPost('PG_2', 'https://www.facebook.com/reel/555/', 20000)] };
-    if (/\/media\?/.test(url)) return { data: [fbPost('m1', 'https://www.instagram.com/p/AUTO/', 800), fbPost('m2', 'https://www.instagram.com/reel/MINE/', 14000)] };
+    if (/page_total_media_view_unique/.test(url)) return { data: [{ values: [{ value: 900 }, { value: 30000 }] }] };
+    if (/metric=reach&/.test(url)) return { data: [{ total_value: { value: 4000 } }] };
     return { error: { message: 'unknown ' + url } };
   };
-  const autoRows = [['التاريخ', 'لينك البوست'], ['x', 'https://www.facebook.com/PG_1'], ['x', 'https://www.instagram.com/p/AUTO/']];
-  const realOpen = ctx.SpreadsheetApp.openById;
-  ctx.SpreadsheetApp.openById = (id) => id === 'SOCIAL' ? { getSheets: () => [{ getLastRow: () => autoRows.length, getLastColumn: () => 2, getRange: () => ({ getValues: () => autoRows }) }] } : realOpen.call(ctx.SpreadsheetApp, id);
-  props.SOCIAL_SHEET_ID = 'SOCIAL';
   let m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
-  check('Meta: rate, median time (an instant auto reply ignored), conversations, follows of both, reach without automatic posts', m.values,
+  check('Meta: rate, median time (an instant auto reply ignored), conversations, follows of both, reach from Page Insights + Instagram', m.values,
     m.values.rate === 66.7 && m.values.time === 30 && m.values.conv === 1 && m.values.follows === 45 && m.values.reach === 34000 && !Object.keys(m.errors).length);
   denyTalks = true;
   m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
   check('Meta: messages refused -> rate and time are typed with the reason, conversations from Messenger insights', m,
     m.values.rate === undefined && /Advanced Access/.test(m.errors.time) && m.values.conv === 7 && m.messengerOnly && m.values.reach === 34000);
+  check('Meta: how the numbers came out is shown', m.detail.reach, m.detail.reach.fb === 30000 && m.detail.reach.ig === 4000);
+  denyTalks = false;
+  const plain = ctx.__meta, line = (t, who) => mMsg('2026-01-05T' + t, who);
+  ctx.__meta = (url) => /\/conversations\?/.test(url) ? { data: /messenger/.test(url) ? [{ updated_time: at('2026-01-05T12:00:00'), messages: { data: [
+    line('08:00:00', 'C'), line('08:50:00', 'PG'), line('08:51:00', 'C'), line('08:52:00', 'PG'), line('08:53:00', 'C'), line('08:54:00', 'PG')] } }] : [] } : plain(url);
+  m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
+  check('Meta: response time is the first reply, not every line of a live chat', m.detail.talks,
+    m.values.time === 50 && m.values.rate === 100 && m.detail.talks.firsts === 1 && m.detail.talks.allMedian === 1 && m.detail.talks.chats === 1);
+  ctx.__meta = plain; denyTalks = true;
   const onePage = ctx.__meta, seen = [];
   ctx.__meta = (url, o) => { seen.push(o.headers.Authorization); return /me\/accounts/.test(url) ? { data: [{ id: 'PG', access_token: 'PAGETOKEN' }] } : onePage(url, o); };
   m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
@@ -1500,7 +1505,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
     r.current && r.current.submittedBy === 'Automatic' && r.current.values.reach === 34000 && r.current.pay.typed.length === 0 && !sheets.Tasks.rows.some(x => x[9] === 'EVAL-2027-01'));
   r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { rate: '99' } });
   check('Meta: a number changed by hand is marked, the rest stay as read', r.evaluation, r.ok && r.evaluation.values.reach === 34000 && r.evaluation.pay.typed.join() === 'rate');
-  delete props.META_TOKEN; delete props.SOCIAL_SHEET_ID; ctx.SpreadsheetApp.openById = realOpen;
+  delete props.META_TOKEN;
   // ---- target review every 3 months
   const keptCfg = props.EVAL_CONFIG;
   sheets.Evaluations.rows.length = 1;
