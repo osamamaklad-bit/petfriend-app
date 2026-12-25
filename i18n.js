@@ -844,7 +844,7 @@
     'Customer messages answered': 'رسائل العملاء التي رُدّ عليها',
     'Conversations read': 'المحادثات المقروءة',
     'First replies measured': 'الردود الأولى المحسوبة',
-    'Average first reply': 'المتوسط الحسابي للرد الأول',
+    'Median first reply': 'وسيط الرد الأول',
     'Median of every reply': 'وسيط كل الردود',
     'New targets suggested': 'مستهدفات جديدة مقترحة',
     'From the average of the months': 'من متوسط أشهر',

@@ -460,20 +460,20 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   writer's own follow-up sets it back to open) → closed (by hand, no group message). Files: `reqFiles` (thumbnails,
   names) and `reqFile` (one file as data, only ids kept in that note). Closed notes stay in the list 90 days.
 - Monthly evaluation (Tasks tab, "Evaluation"; owner, 2026-12-25; actions `evalInit`, `evalSave`, `evalSales`,
-  `evalConfig`; sheet `Evaluations`, one row per month; settings in Script Property `EVAL_CONFIG`, version `v: 3`): the
+  `evalConfig`; sheet `Evaluations`, one row per month; settings in Script Property `EVAL_CONFIG`, version `v: 4`): the
   social media employee. On `day` (24) `tasksMorning` reads their sales from Shopify (`evalSales_`: orders whose note
   starts with `code` "Aya", from the 24th of the month before to the 23rd; paid, not cancelled, current subtotal; notes
   only "A" / "Ay" are listed, not counted; saved in `EVAL_SALES`) and makes the task to type the rest (Meta numbers, no
-  source in the app): response rate (96, half 95, sanction below 95, 120 EGP), response time in minutes (30, half 45,
-  sanction above 60, 120), conversations (50, half 40, 80), reach
-  (33000, half 26500, sanction below 16500, 40), net follows (50, half 40, 40). Commission 2% up to 12,000 and
+  source in the app): response rate (96, half 95, sanction below 95, 120 EGP), response time in minutes (90, half 135,
+  sanction above 180, 120), conversations (50, half 40, 80), reach
+  (21500, half 17000, sanction below 11000, 40), net follows (50, half 40, 40). Commission 2% up to 12,000 and
   3% above (owner, 2026-12-25). A sanction is a warning the first month, then 65, then 130 for months in a row, at most 200. The basic
   salary is typed by the manager in the app (the repository is public: never write it in code). Money is shown in the
   app only (the manager and that employee); the group gets the scores.
   Meta (`evalMeta_`, Script Property `META_TOKEN`: a Page token or a
   business system-user token, `META_PAGE_ID` when it lists several pages; `graph.facebook.com`): conversations, response
-  rate / median time (Conversations API, needs Meta's Advanced Access; DMs only; replies under 10 s ignored; time = median
-  wait of the first message after 6 quiet hours, not of every line of a live chat; `detail` shows the counts for the
+  rate / mean time (Conversations API, needs Meta's Advanced Access; DMs only; replies under 10 s ignored; time = MEAN
+  wait (owner, 2026-12-25) of the first message after 6 quiet hours, not of every line of a live chat; `detail` shows the counts for the
   latest month), follows,
   and reach from Page Insights (owner, 2026-12-25: `page_total_media_view_unique` 28 days + Instagram `reach`; ads and
   automatic posts are inside, Meta cannot take them out there). What Meta refuses is typed (values changed by hand are tagged); when all

@@ -1406,7 +1406,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Evaluation: only the manager sets it up', r, r.ok === false && /Only the manager/.test(r.error));
   r = tp({ action: 'evalInit' });
   const shape = r.config.items.map(i => i.key + ':' + i.target + '/' + i.half + '/' + i.sanction + '/' + i.bonus).join();
-  check('Evaluation: default items of the scheme', shape, shape === 'rate:96/95/95/120,time:30/45/60/120,conv:50/40/null/80,reach:33000/26500/16500/40,follows:50/40/null/40' && r.config.day === 24);
+  check('Evaluation: default items of the scheme', shape, shape === 'rate:96/95/95/120,time:90/135/180/120,conv:50/40/null/80,reach:21500/17000/11000/40,follows:50/40/null/40' && r.config.day === 24);
   r = tp({ action: 'evalConfig', config: { employeeId: mona.id, day: 24, pass: 66, salary: '1,000' } });
   check('Evaluation: manager chooses who fills it and types the salary', r, r.ok && r.config.employeeId === mona.id && r.config.salary === 1000 && r.config.items.length === 5);
   const ord = (name, note, amount, extra) => Object.assign({ name: name, note: note, createdAt: '2026-11-10T10:00:00Z', cancelledAt: null, displayFinancialStatus: 'PAID', currentSubtotalPriceSet: { shopMoney: { amount: String(amount) } } }, extra || {});
@@ -1431,11 +1431,11 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = post({ action: 'evalSales', tpin: '5678', month: '2026-11' });
   check('Evaluation: nor read the sales', r, r.ok === false);
   ctx.__tg = [];
-  const bad = { conv: '45', rate: '94', time: '1 hr 15m', reach: '27.6K', follows: '48' };
+  const bad = { conv: '45', rate: '94', time: '3 hr 15m', reach: '17.6K', follows: '48' };
   r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: bad });
   let ev = r.evaluation;
   check('Evaluation: commission 2% to 12,000 + 3% above, half bonuses, first sanction is a warning', ev,
-    r.ok && ev.values.reach === 27600 && ev.pay.commission === 270 && ev.pay.bonus === 80 && ev.pay.held === 0 && ev.pay.penalty === 0 && ev.pay.total === 1350 && ev.pct === 82 && ev.sanctions.join() === 'rate,time');
+    r.ok && ev.values.reach === 17600 && ev.pay.commission === 270 && ev.pay.bonus === 80 && ev.pay.held === 0 && ev.pay.penalty === 0 && ev.pay.total === 1350 && ev.pct === 82 && ev.sanctions.join() === 'rate,time');
   check('Evaluation: the group gets the scores, never the money', grp().map(x => x.body.text), grp().length === 1 && /تقييم السوشيال ميديا — 2026-11/.test(grp()[0].body.text) && !/1350|270|1000/.test(grp()[0].body.text));
   check('Evaluation: the reminder task is closed', 1, sheets.Tasks.rows.find(x => x[9] === 'EVAL-2026-11')[5] === 'done');
   ctx.__today = '2026-12-24'; ctx.__evalOrders = [];
@@ -1445,17 +1445,17 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: bad });
   check('Evaluation: from the third month 130 each, at most 200', r.evaluation.pay, r.evaluation.pay.penalty === 200);
   ctx.__evalFail = true;
-  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '50', rate: '96', time: '30', reach: '33,000', follows: '50' } });
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '50', rate: '96', time: '90', reach: '21,500', follows: '50' } });
   check('Evaluation: Shopify down -> the sales read before are kept; all targets = 400', r.evaluation,
     r.ok && r.evaluation.pay.commission === 0 && r.evaluation.pay.bonus === 400 && r.evaluation.pay.penalty === 0 && r.evaluation.pct === 100 && sheets.Evaluations.rows.length === 4);
   ctx.__evalFail = false;
-  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '10', rate: '96', time: '30', reach: '33,000', follows: '50' } });
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '10', rate: '96', time: '90', reach: '21,500', follows: '50' } });
   check('Evaluation: the average of the items meets 66%, so the bonus is paid', r.evaluation, r.evaluation.met && r.evaluation.pay.bonus === 320 && r.evaluation.pay.held === 0);
-  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '10', rate: '96', time: '75', reach: '10000', follows: '10' } });
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '10', rate: '96', time: '225', reach: '6,450', follows: '10' } });
   check('Evaluation: under 66% -> no bonus, not even for the item reached', r.evaluation, !r.evaluation.met && r.evaluation.pct === 42 && r.evaluation.pay.bonus === 0 && r.evaluation.pay.held === 120 && r.evaluation.results.every(x => x.bonus === 0));
-  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '500', rate: '96', time: '15', reach: '0', follows: '-5' } });
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '500', rate: '96', time: '45', reach: '0', follows: '-5' } });
   check('Evaluation: above the target lifts the percentage, at most 150% an item', r.evaluation, r.evaluation.pct === 80 && r.evaluation.results.map(x => x.ratio).join() === '100,150,150,0,0' && r.evaluation.pay.bonus === 320);
-  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '50', rate: '96', time: '30', reach: '33,000', follows: '50' } });
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '50', rate: '96', time: '90', reach: '21,500', follows: '50' } });
   r = post({ action: 'evalInit', tpin: '1234' });
   check('Evaluation: she sees this month and her history', r, r.ok && r.allowed && r.current && r.current.pct === 100 && r.history.length === 3);
   // ---- Meta numbers
@@ -1476,7 +1476,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
     return { error: { message: 'unknown ' + url } };
   };
   let m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
-  check('Meta: rate, median time (an instant auto reply ignored), conversations, follows of both, reach from Page Insights + Instagram', m.values,
+  check('Meta: rate, mean time (an instant auto reply ignored), conversations, follows of both, reach from Page Insights + Instagram', m.values,
     m.values.rate === 66.7 && m.values.time === 30 && m.values.conv === 1 && m.values.follows === 45 && m.values.reach === 34000 && !Object.keys(m.errors).length);
   denyTalks = true;
   m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
@@ -1510,7 +1510,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   const keptCfg = props.EVAL_CONFIG;
   sheets.Evaluations.rows.length = 1;
   const fill = (month, values) => { ctx.__today = month + '-24'; return post({ action: 'evalSave', tpin: '1234', month: month, values: values }); };
-  const strong = (conv) => ({ conv: conv, rate: '99', time: '60', reach: '33,000', follows: '20' });
+  const strong = (conv) => ({ conv: conv, rate: '99', time: '180', reach: '21,500', follows: '20' });
   fill('2027-02', strong('55')); fill('2027-03', strong('58'));
   r = tp({ action: 'evalInit' });
   check('Review: nothing before 3 months', r.review, r.review === null);
@@ -1518,7 +1518,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   fill('2027-04', strong('60'));
   r = tp({ action: 'evalInit' });
   check('Review: 110%+ harder, under 70% easier but not past the floor, the rest stay', r.review, r.review && r.review.through === '2027-04' &&
-    r.review.items.map(i => i.key + ':' + i.next + '/' + i.nextHalf + '/' + i.pct).join() === 'time:33/50/50,conv:55/44/115,follows:45/36/40');
+    r.review.items.map(i => i.key + ':' + i.next + '/' + i.nextHalf + '/' + i.pct).join() === 'time:99/149/50,conv:55/44/115,follows:45/36/40');
   check('Review: the group hears it waits for the manager', grp().length, grp().some(x => /مراجعة المستهدفات/.test(x.body.text)));
   r = post({ action: 'evalInit', tpin: '1234' });
   check('Review: the employee does not see the proposal', r.review, r.review === null);
@@ -1528,16 +1528,24 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Review: an old proposal is refused', r, r.ok === false && /changed/.test(r.error));
   r = tp({ action: 'evalReview', through: '2027-04', accept: true });
   r = tp({ action: 'evalInit' });
-  check('Review: approved -> new targets, not asked again', r.config.items.map(i => i.target).join(), r.config.items.map(i => i.target).join() === '96,33,55,33000,45' && r.review === null);
+  check('Review: approved -> new targets, not asked again', r.config.items.map(i => i.target).join(), r.config.items.map(i => i.target).join() === '96,99,55,21500,45' && r.review === null);
   r = fill('2027-04', strong('60'));
-  check('Review: a saved month keeps its old targets', r.evaluation.results.map(x => x.target).join(), r.evaluation.results.map(x => x.target).join() === '96,30,50,33000,50');
+  check('Review: a saved month keeps its old targets', r.evaluation.results.map(x => x.target).join(), r.evaluation.results.map(x => x.target).join() === '96,90,50,21500,50');
   r = fill('2027-05', strong('60'));
-  check('Review: the next month uses the new ones', r.evaluation.results.map(x => x.target).join(), r.evaluation.results.map(x => x.target).join() === '96,33,55,33000,45');
+  check('Review: the next month uses the new ones', r.evaluation.results.map(x => x.target).join(), r.evaluation.results.map(x => x.target).join() === '96,99,55,21500,45');
   fill('2027-06', strong('80')); fill('2027-07', strong('80'));
   r = tp({ action: 'evalInit' });
   r = tp({ action: 'evalReview', through: '2027-07', accept: false });
   r = tp({ action: 'evalInit' });
   check('Review: kept -> targets stay and these months are not asked again', r.config.items[2].target, r.config.items[2].target === 55 && r.review === null);
+  const old = JSON.parse(keptCfg);
+  old.v = 3; old.salary = 1000;
+  old.items.forEach(i => { if (i.key === 'time') Object.assign(i, { target: 30, half: 45, sanction: 60 }); if (i.key === 'reach') Object.assign(i, { target: 33000, half: 26500, sanction: 16500 }); if (i.key === 'conv') i.target = 44; });
+  props.EVAL_CONFIG = JSON.stringify(old);
+  r = tp({ action: 'evalInit' });
+  const moved = r.config.items.map(i => i.target + '/' + i.half + '/' + i.sanction).join();
+  check('Evaluation: saved settings take the new time and reach limits, the rest stay', moved, r.config.v === 4 && r.config.salary === 1000 &&
+    moved === '96/95/95,90/135/180,44/40/null,21500/17000/11000,50/40/null');
   props.EVAL_CONFIG = keptCfg;
   ctx.Utilities.formatDate = fakeDate; ctx.__today = '2026-11-23';
 

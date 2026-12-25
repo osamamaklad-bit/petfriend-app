@@ -361,7 +361,7 @@
       kvRow(c, 'Conversations read', String(d.talks.chats));
       kvRow(c, 'Customer messages answered', d.talks.answered + ' / ' + d.talks.turns);
       kvRow(c, 'First replies measured', String(d.talks.firsts));
-      kvRow(c, 'Average first reply', d.talks.firstAverage + ' ' + T('min'));
+      if (d.talks.firstMedian !== undefined) kvRow(c, 'Median first reply', d.talks.firstMedian + ' ' + T('min'));
       kvRow(c, 'Median of every reply', d.talks.allMedian + ' ' + T('min'));
     }
     if (m.messengerOnly) c.appendChild(el('div', 'who', 'Conversations: Messenger only, without Instagram.'));
