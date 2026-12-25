@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-25.6';
+const SERVER_VERSION = '2026-12-25.7';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3939,18 +3939,18 @@ function sharedPasses_(r, who) {
  * Money stays in the app: the group gets the scores only. Sheet "Evaluations": one row per month.
  * ===================================================================================== */
 TASK_SHEETS.Evaluations = ['Id', 'Month', 'EmployeeId', 'Name', 'SubmittedAt', 'SubmittedBy', 'Values', 'Results', 'Pct', 'Met', 'Sanctions', 'Pay'];
-const EVAL_DEFAULT = { v: 3, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 2, tier: 12000, rate2: 3, step1: 65, step2: 130, cap: 200, items: [
+const EVAL_DEFAULT = { v: 4, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 2, tier: 12000, rate2: 3, step1: 65, step2: 130, cap: 200, items: [
   { key: 'rate', name: 'Response rate', nameAr: 'معدل الرد', unit: 'percent', better: 'higher', target: 96, half: 95, sanction: 95, bonus: 120 },
-  { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 30, half: 45, sanction: 60, bonus: 120 },
+  { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 90, half: 135, sanction: 180, bonus: 120 },
   { key: 'conv', name: 'Conversations started', nameAr: 'المحادثات الجديدة', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 80 },
-  { key: 'reach', name: 'Reach', nameAr: 'الوصول', unit: 'count', better: 'higher', target: 33000, half: 26500, sanction: 16500, bonus: 40 },
+  { key: 'reach', name: 'Reach', nameAr: 'الوصول', unit: 'count', better: 'higher', target: 21500, half: 17000, sanction: 11000, bonus: 40 },
   { key: 'follows', name: 'Net follows', nameAr: 'صافي المتابعين الجدد', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 40 }
 ] };
 const EVAL_MONEY = ['salary', 'rate1', 'tier', 'rate2', 'step1', 'step2', 'cap'];
 /* The targets are reviewed every 3 saved months (owner, 2026-12-25): an item reached 110% or more on average gets a target
  * 10% harder, under 70% 10% easier but never easier than its floor. The response rate stays (it cannot pass 100%). The
  * manager approves before anything changes. */
-const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 45, conv: 40, reach: 26500, follows: 40 } };
+const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 135, conv: 40, reach: 17000, follows: 40 } };
 Object.assign(TASK_ACTIONS, {
   evalInit: function (r, who) { return evalInit_(who); },
   evalSave: function (r, who) { return evalSave_(r, who); },
@@ -3962,7 +3962,14 @@ function evalConfig_() {
   const d = JSON.parse(JSON.stringify(EVAL_DEFAULT));
   try {
     const c = JSON.parse(P.getProperty('EVAL_CONFIG') || 'null');
-    if (c && c.v === 2) { c.v = d.v; if (c.rate1 == 3 && c.rate2 == 5) { c.rate1 = d.rate1; c.rate2 = d.rate2; } }   // commission is now 2% and 3% (owner, 2026-12-25)
+    if (c && c.v === 2) { c.v = 3; if (c.rate1 == 3 && c.rate2 == 5) { c.rate1 = d.rate1; c.rate2 = d.rate2; } }   // commission is now 2% and 3% (owner, 2026-12-25)
+    // response time is judged by the mean: its limits and reach's changed with it (owner, 2026-12-25)
+    if (c && c.v === 3) {
+      c.v = d.v;
+      (c.items || []).forEach(function (it) {
+        d.items.forEach(function (x) { if (x.key === it.key && (x.key === 'time' || x.key === 'reach')) { it.target = x.target; it.half = x.half; it.sanction = x.sanction; } });
+      });
+    }
     if (c && c.v === d.v) {
       // the names are the app's (reach is no longer "unpaid"), the numbers are the manager's
       (c.items || []).forEach(function (it) {
@@ -4085,8 +4092,9 @@ function metaIgFollows_(ig, since, until) {
 }
 /** Messenger + Instagram messages of the period (comments are not read; the last 20 messages of each conversation).
  *  A customer's turn is answered when the page replies within 24 hours; replies sent within 10 seconds are automatic ones
- *  and do not count. Response rate = turns answered. Response time (owner, 2026-12-25) = the median wait of the FIRST
- *  message of an exchange (nobody wrote for 6 hours): counting every line of a live chat gave 4 minutes. A conversation
+ *  and do not count. Response rate = turns answered. Response time (owner, 2026-12-25) = the MEAN wait of the FIRST
+ *  message of an exchange (nobody wrote for 6 hours): counting every line of a live chat gave 4 minutes, and Meta's own
+ *  figure is an average too (the median came far under it). A conversation
  *  starts after 7 quiet days. `detail` shows how the numbers came out. */
 function metaTalks_(page, ig, from, to) {
   const ours = [page, ig], waits = [], firsts = [];
@@ -4127,9 +4135,9 @@ function metaTalks_(page, ig, from, to) {
   };
   const average = function (list) { return !list.length ? 24 * 60 : list.reduce(function (n, w) { return n + w; }, 0) / list.length; };
   const of = firsts.length ? firsts : waits;   // no new exchange in the period: every reply
-  return { rate: Math.round(waits.length / turns * 1000) / 10, time: Math.round(median(of)), conv: started,
+  return { rate: Math.round(waits.length / turns * 1000) / 10, time: Math.round(average(of)), conv: started,
     detail: { chats: chats, turns: turns, answered: waits.length, ignored: ignored, firsts: firsts.length,
-      firstAverage: Math.round(average(of)), allMedian: Math.round(median(waits)) } };
+      firstMedian: Math.round(median(of)), allMedian: Math.round(median(waits)) } };
 }
 /** Page Insights: the people who saw anything of the page in the 28 days ending with the period, and the Instagram
  *  accounts reached in it (at most 30 days). Ads and automatic posts are inside: Meta does not take them out here. */
