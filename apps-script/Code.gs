@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-25.4';
+const SERVER_VERSION = '2026-12-25.5';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3947,11 +3947,16 @@ const EVAL_DEFAULT = { v: 3, employeeId: '', day: 24, pass: 66, code: 'Aya', sal
   { key: 'follows', name: 'Net follows', nameAr: 'صافي المتابعين الجدد', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 40 }
 ] };
 const EVAL_MONEY = ['salary', 'rate1', 'tier', 'rate2', 'step1', 'step2', 'cap'];
+/* The targets are reviewed every 3 saved months (owner, 2026-12-25): an item reached 110% or more on average gets a target
+ * 10% harder, under 70% 10% easier but never easier than its floor. The response rate stays (it cannot pass 100%). The
+ * manager approves before anything changes. */
+const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 45, conv: 40, reach: 26500, follows: 40 } };
 Object.assign(TASK_ACTIONS, {
   evalInit: function (r, who) { return evalInit_(who); },
   evalSave: function (r, who) { return evalSave_(r, who); },
   evalSales: function (r, who) { return evalSalesNow_(r, who); },
-  evalConfig: function (r, who) { return evalConfigSave_(r, who); }
+  evalConfig: function (r, who) { return evalConfigSave_(r, who); },
+  evalReview: function (r, who) { return evalDecide_(r, who); }
 });
 function evalConfig_() {
   const d = JSON.parse(JSON.stringify(EVAL_DEFAULT));
@@ -4234,6 +4239,57 @@ function evalScore_(cfg, values, rows, month) {
   return { results: results, pct: pct, met: met, bonus: bonus, held: held, penalty: Math.min(penalty, Number(cfg.cap) || 0),
     sanctions: results.filter(function (x) { return x.sanction; }).map(function (x) { return x.key; }) };
 }
+/** The proposal of new targets, or null: the last full block of 3 months saved since the last decision. */
+function evalReview_(cfg, rows) {
+  const R = EVAL_REVIEW;
+  const got = function (x, key) { return x.results.filter(function (y) { return y.key === key && y.ratio != null; })[0]; };
+  const months = rows.filter(function (x) { return x.pay && x.month > (cfg.reviewed || '') && got(x, 'reach'); })   // the current scheme only
+    .sort(function (a, b) { return a.month.localeCompare(b.month); });
+  const n = Math.floor(months.length / R.months);
+  if (!n) return null;
+  const block = months.slice((n - 1) * R.months, n * R.months), items = [];
+  cfg.items.forEach(function (it) {
+    const floor = R.floor[it.key], t = Number(it.target), lower = it.better === 'lower';
+    if (floor === undefined || !(t > 0)) return;
+    const values = block.map(function (x) { const y = got(x, it.key); return y ? Number(y.value) : null; }).filter(function (v) { return v !== null; });
+    if (values.length < R.months) return;
+    const average = values.reduce(function (a, v) { return a + v; }, 0) / values.length;
+    const pct = Math.round(values.reduce(function (a, v) { return a + Math.max(0, Math.min(1.5, lower ? (v > 0 ? t / v : 1.5) : v / t)); }, 0) / values.length * 100);
+    const harder = pct >= R.up;
+    if (!harder && pct >= R.down) return;
+    const unit = it.key === 'reach' ? 100 : 1;
+    let next = Math.round(t * (harder === lower ? 1 - R.step : 1 + R.step) / unit) * unit;
+    if (!harder) next = lower ? Math.min(next, floor) : Math.max(next, floor);
+    if (harder ? (lower ? next >= t : next <= t) : (lower ? next <= t : next >= t)) return;   // already at the floor
+    // the half bonus moves with the target and stays on the safe side of the sanction limit, which does not move
+    let half = it.half == null || it.half === '' ? it.half : Math.round(it.half * next / t / unit) * unit;
+    if (half != null && half !== '' && it.sanction != null && it.sanction !== '') half = lower ? Math.min(half, it.sanction) : Math.max(half, it.sanction);
+    items.push({ key: it.key, name: it.name, unit: it.unit, average: Math.round(average * 10) / 10, pct: pct, target: t, next: next, half: it.half, nextHalf: half });
+  });
+  return items.length ? { months: block.map(function (x) { return x.month; }), through: block[block.length - 1].month, items: items } : null;
+}
+/** The manager approves the new targets or keeps the current ones; either way these months are not asked about again. */
+function evalDecide_(r, who) {
+  needManager_(who);
+  withTaskLock_(function () {
+    const cfg = evalConfig_(), rows = tRows_('Evaluations').map(evalOut_), p = evalReview_(cfg, rows);
+    if (!p || p.through !== r.through) throw uerr_('The proposal changed. Open the evaluation again');
+    if (r.accept === true) {
+      // months already saved keep the targets they were judged by, also when saved again
+      cfg.prev = { through: rows.map(function (x) { return x.month; }).sort().pop(), items: cfg.items };
+      cfg.items = cfg.items.map(function (it) {
+        const c = p.items.filter(function (x) { return x.key === it.key; })[0];
+        return c ? Object.assign({}, it, { target: c.next, half: c.nextHalf }) : it;
+      });
+    }
+    cfg.reviewed = p.through;
+    P.setProperty('EVAL_CONFIG', JSON.stringify(cfg));
+  });
+  logActivity_('Tasks', r.accept === true ? 'new evaluation targets' : 'evaluation targets kept', r.through, 0);
+  return { ok: true };
+}
+/** The settings a month is judged by. */
+function evalFor_(cfg, month) { return cfg.prev && month <= cfg.prev.through ? Object.assign({}, cfg, { items: cfg.prev.items }) : cfg; }
 function evalOut_(x) {
   const j = function (v) { try { return JSON.parse(v || 'null'); } catch (e) { return null; } };
   return { id: x.Id, month: x.Month, employeeId: x.EmployeeId, name: x.Name, submittedAt: x.SubmittedAt ? new Date(x.SubmittedAt).toISOString() : '',
@@ -4253,7 +4309,8 @@ function evalInit_(who) {
   if (cfg.employeeId && evalPeriod_(cfg, month).to < taskToday_() && (!meta || cairoDay_(meta.at) <= evalPeriod_(cfg, month).to)) meta = evalMetaFetch_(cfg, month) || meta;
   const rows = tRows_('Evaluations').map(evalOut_).sort(function (a, b) { return b.month.localeCompare(a.month); });
   return { ok: true, allowed: true, role: who.manager ? 'manager' : 'employee', config: cfg, month: month, period: evalPeriod_(cfg, month), sales: sales, salesError: salesError, meta: meta, metaConnected: !!P.getProperty('META_TOKEN'),
-    current: rows.filter(function (x) { return x.month === month; })[0] || null, history: rows.slice(0, 24) };
+    current: rows.filter(function (x) { return x.month === month; })[0] || null, history: rows.slice(0, 24),
+    review: who.manager ? evalReview_(cfg, rows) : null };
 }
 function evalAskMonth_(r) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(r.month || '')) ? r.month : evalMonth_(); }
 /** "Update sales from Shopify". Shopify gives only the last 60 days, so only this month and the one before. */
@@ -4267,9 +4324,9 @@ function evalSave_(r, who) {
   const cfg = evalConfig_();
   if (!evalMine_(cfg, who)) throw uerr_('Only the manager can do this');
   if (!cfg.employeeId) throw uerr_('Choose who fills the evaluation first');
-  const month = evalAskMonth_(r);
+  const month = evalAskMonth_(r), items = evalFor_(cfg, month).items;
   const values = {}, auto = (evalSaved_('EVAL_META')[month] || {}).values || {}, typed = [];
-  cfg.items.forEach(function (it) {
+  items.forEach(function (it) {
     let n = evalNumber_((r.values || {})[it.key], it.unit);
     if (n == null && auto[it.key] !== undefined) n = auto[it.key];
     if (n == null) throw uerr_('Fill in every item');
@@ -4286,7 +4343,7 @@ function evalSave_(r, who) {
   let sc;
   const row = withTaskLock_(function () {
     const all = tRows_('Evaluations'), old = all.filter(function (x) { return x.Month === month; })[0];
-    sc = evalScore_(cfg, values, all.map(evalOut_), month);
+    sc = evalScore_(evalFor_(cfg, month), values, all.map(evalOut_), month);
     const pay = evalTotal_(cfg, { salary: Number(cfg.salary) || 0, bonus: sc.bonus, held: sc.held, penalty: sc.penalty, typed: typed }, sales);
     const x = Object.assign(old || { Id: tId_('V') }, { Month: month, EmployeeId: cfg.employeeId, Name: emp.Name || '', SubmittedAt: new Date(), SubmittedBy: who.name,
       Values: JSON.stringify(values), Results: JSON.stringify(sc.results), Pct: sc.pct, Met: sc.met, Sanctions: JSON.stringify(sc.sanctions), Pay: JSON.stringify(pay) });
@@ -4298,12 +4355,14 @@ function evalSave_(r, who) {
   logActivity_('Tasks', 'evaluation', month, sc.pct, { met: sc.met, by: who.name });
   const fmt = function (it, v) { return it.unit === 'percent' ? v + '%' : it.unit === 'minutes' ? v + ' دقيقة' : String(v); };
   const L = ['📊 تقييم السوشيال ميديا — ' + month + (emp.Name ? '\n👤 ' + emp.Name : ''), ''];
-  cfg.items.forEach(function (it, i) {
+  items.forEach(function (it, i) {
     const x = sc.results[i];
     L.push((x.achieved ? '✅ ' : '❌ ') + it.nameAr + ': ' + fmt(it, x.value) + ' / المستهدف ' + fmt(it, it.target) + (x.sanction ? ' ⚠️ تجاوز حد العقوبة' : ''));
   });
   L.push('', 'النتيجة: ' + sc.pct + '% — ' + (sc.met ? '✅ حقّق المستهدف' : '❌ لم يحقّق المستهدف') + ' (الحد ' + (cfg.pass || 66) + '%)');
   if (sc.sanctions.length) L.push('⚠️ بنود تجاوزت حد العقوبة: ' + sc.sanctions.length);
+  const review = evalReview_(cfg, tRows_('Evaluations').map(evalOut_));
+  if (review && review.through === month) L.push('📈 مراجعة المستهدفات جاهزة لاعتماد المدير في التطبيق');
   tgNotify_('tasks', L.join('\n'));
   return { ok: true, evaluation: evalOut_(row) };
 }
@@ -4330,6 +4389,8 @@ function evalConfigSave_(r, who) {
   });
   const cfg = { v: EVAL_DEFAULT.v, employeeId: emp ? emp.Id : '', day: day, pass: pass, code: cur.code, items: items };
   EVAL_MONEY.forEach(function (k) { cfg[k] = num(c[k], 'count', k, cur[k]); });
+  if (cur.reviewed) cfg.reviewed = cur.reviewed;
+  if (cur.prev && JSON.stringify(items) === JSON.stringify(cur.items)) cfg.prev = cur.prev;   // targets typed by hand apply as before
   P.setProperty('EVAL_CONFIG', JSON.stringify(cfg));
   logActivity_('Tasks', 'evaluation settings', emp ? emp.Name : '-', 0);
   return { ok: true, config: cfg };
