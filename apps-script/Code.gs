@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-25.3';
+const SERVER_VERSION = '2026-12-25.4';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -4224,7 +4224,11 @@ function evalScore_(cfg, values, rows, month) {
   });
   const got = results.filter(function (x) { return x.achieved; }).length;
   const pct = Math.round(got / results.length * 100);
-  return { results: results, pct: pct, met: pct >= Number(cfg.pass || 66), bonus: bonus, penalty: Math.min(penalty, Number(cfg.cap) || 0),
+  const met = pct >= Number(cfg.pass || 66);
+  // the bonus is paid only when the month meets the target (owner, 2026-12-25); commission and penalty do not depend on it
+  let held = 0;
+  if (!met) { held = bonus; bonus = 0; results.forEach(function (x) { x.bonus = 0; }); }
+  return { results: results, pct: pct, met: met, bonus: bonus, held: held, penalty: Math.min(penalty, Number(cfg.cap) || 0),
     sanctions: results.filter(function (x) { return x.sanction; }).map(function (x) { return x.key; }) };
 }
 function evalOut_(x) {
@@ -4280,7 +4284,7 @@ function evalSave_(r, who) {
   const row = withTaskLock_(function () {
     const all = tRows_('Evaluations'), old = all.filter(function (x) { return x.Month === month; })[0];
     sc = evalScore_(cfg, values, all.map(evalOut_), month);
-    const pay = evalTotal_(cfg, { salary: Number(cfg.salary) || 0, bonus: sc.bonus, penalty: sc.penalty, typed: typed }, sales);
+    const pay = evalTotal_(cfg, { salary: Number(cfg.salary) || 0, bonus: sc.bonus, held: sc.held, penalty: sc.penalty, typed: typed }, sales);
     const x = Object.assign(old || { Id: tId_('V') }, { Month: month, EmployeeId: cfg.employeeId, Name: emp.Name || '', SubmittedAt: new Date(), SubmittedBy: who.name,
       Values: JSON.stringify(values), Results: JSON.stringify(sc.results), Pct: sc.pct, Met: sc.met, Sanctions: JSON.stringify(sc.sanctions), Pay: JSON.stringify(pay) });
     tPut_('Evaluations', x);

@@ -362,6 +362,7 @@
     if (p.commission == null) kvRow(c, 'Commission', T('Sales not read yet'), 'warn');
     else kvRow(c, 'Commission', egp(p.commission));
     kvRow(c, 'Quality bonus', egp(p.bonus));
+    if (p.held) kvRow(c, 'Bonus not paid: target not met', egp(p.held), 'warn');
     if (p.penalty) kvRow(c, 'Penalty', '−' + egp(p.penalty));
     if (p.salary) kvRow(c, 'Basic salary', egp(p.salary));
     kvRow(c, p.salary ? 'Total pay' : 'Total without salary', egp(p.total), 'money');
