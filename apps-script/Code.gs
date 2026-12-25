@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-25.1';
+const SERVER_VERSION = '2026-12-25.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -4015,14 +4015,158 @@ function evalSales_(cfg, month) {
   out.sales = Math.round(out.sales * 100) / 100;
   return out;
 }
-function evalSalesSaved_() { try { return JSON.parse(P.getProperty('EVAL_SALES') || '{}') || {}; } catch (e) { return {}; } }
+/* ---- Meta (Facebook page + Instagram) numbers for the evaluation (owner, 2026-12-25: "all of it connected").
+ * Script Property META_TOKEN = a Page access token (typed only in the project's Script Properties). Each number is read
+ * on its own: what Meta refuses stays to be typed, and the app shows why. Reading conversations (response rate / time)
+ * needs Meta's "Advanced Access" (app review). Meta has no unpaid reach any more, so "reach" = the people who saw each
+ * post the employee published by hand (Facebook + Instagram), added up; posts the automation published are left out. */
+const META_API = 'https://graph.facebook.com/v25.0/';
+const META_AUTO_POSTS = 'PetFriend — Social Posts';   // the sheet of the automatic posts (Script Property SOCIAL_SHEET_ID overrides)
+function metaGet_(path, params) {
+  const q = Object.keys(params || {}).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+  const url = /^https:/.test(path) ? path : META_API + path + (q ? '?' + q : '');
+  let j;
+  try {
+    j = JSON.parse(UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + P.getProperty('META_TOKEN') }, muteHttpExceptions: true }).getContentText());
+  } catch (e) { throw new Error('Meta did not answer'); }   // never the address: a "next page" one carries the token
+  if (j.error) throw new Error('Meta: ' + String(j.error.message).slice(0, 200));
+  return j;
+}
+/** Every row of a list, page after page, until `stop(row)` or `max` pages. */
+function metaList_(path, params, stop, max) {
+  const out = [];
+  let j = metaGet_(path, params);
+  for (let page = 1; ; page++) {
+    for (let i = 0; i < (j.data || []).length; i++) { if (stop && stop(j.data[i])) return out; out.push(j.data[i]); }
+    if (!(j.paging && j.paging.next)) return out;
+    if (page >= (max || 40)) throw new Error('Meta: too much to read for one period');
+    j = metaGet_(j.paging.next);
+  }
+}
+function metaTime_(s) { return Date.parse(String(s).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')); }
+function metaSum_(id, metric, since, until) {
+  const d = metaGet_(id + '/insights', { metric: metric, period: 'day', since: since, until: until }).data;
+  if (!d || !d.length) throw new Error('Meta: no data for ' + metric);
+  return d[0].values.reduce(function (n, v) { return n + (Number(v.value) || 0); }, 0);
+}
+/** Instagram: followed minus unfollowed (at most 30 days in one request; needs 100 followers). */
+function metaIgFollows_(ig, since, until) {
+  let net = 0;
+  for (let a = since; a < until; a += 30 * 86400) {
+    const d = metaGet_(ig + '/insights', { metric: 'follows_and_unfollows', period: 'day', metric_type: 'total_value', breakdown: 'follow_type', since: a, until: Math.min(a + 30 * 86400, until) }).data;
+    const b = d && d[0] && d[0].total_value && d[0].total_value.breakdowns;
+    if (!b) throw new Error('Meta: no Instagram follow numbers');
+    (b[0].results || []).forEach(function (x) { net += (x.dimension_values[0] === 'FOLLOWER' ? 1 : -1) * Number(x.value); });
+  }
+  return net;
+}
+/** Messenger + Instagram messages of the period. A customer's turn is answered when a person replies within 24 hours
+ *  (replies sent within 10 seconds are automatic ones and do not count); a conversation starts after 7 quiet days. */
+function metaTalks_(page, ig, from, to) {
+  const ours = [page, ig], waits = [];
+  let turns = 0, started = 0;
+  ['messenger', 'instagram'].forEach(function (platform) {
+    if (platform === 'instagram' && !ig) return;
+    metaList_(page + '/conversations', { platform: platform, fields: 'updated_time,messages.limit(20){created_time,from}', limit: 25 },
+      function (c) { return metaTime_(c.updated_time) < from; }, 80).forEach(function (c) {
+      const m = ((c.messages && c.messages.data) || []).map(function (x) { return { at: metaTime_(x.created_time), us: ours.indexOf(x.from && x.from.id) !== -1 }; })
+        .sort(function (a, b) { return a.at - b.at; });
+      let open = null, last = null;
+      const close = function (reply) {
+        if (open !== null && open >= from && open < to) {
+          if (reply !== null && reply - open <= 86400e3) { turns++; waits.push((reply - open) / 60000); }
+          else if (Date.now() - open > 86400e3) turns++;       // still within its 24 hours: not judged yet
+        }
+        open = null;
+      };
+      m.forEach(function (x, i) {
+        if (!x.us && x.at >= from && x.at < to && (last === null ? i === 0 && m.length < 20 : x.at - last > 7 * 86400e3)) started++;
+        if (!x.us && open === null) open = x.at;
+        else if (x.us && open !== null && x.at - open > 10000) close(x.at);
+        last = x.at;
+      });
+      close(null);
+    });
+  });
+  if (!turns) throw new Error('Meta: no customer messages found');
+  waits.sort(function (a, b) { return a - b; });
+  const half = Math.floor(waits.length / 2);
+  const median = !waits.length ? 24 * 60 : waits.length % 2 ? waits[half] : (waits[half - 1] + waits[half]) / 2;
+  return { rate: Math.round(waits.length / turns * 1000) / 10, time: Math.round(median), conv: started };
+}
+/** The last part of a post's link or id: what the automation's sheet and Meta have in common. */
+function metaPostKey_(link) { return String(link || '').split('?')[0].replace(/\/+$/, '').split('/').pop(); }
+function metaAutoPosts_() {
+  let id = P.getProperty('SOCIAL_SHEET_ID');
+  if (!id) { const f = DriveApp.getFilesByName(META_AUTO_POSTS); if (f.hasNext()) id = f.next().getId(); }
+  if (!id) throw new Error('The sheet of the automatic posts was not found');
+  const keys = {};
+  SpreadsheetApp.openById(id).getSheets().forEach(function (sh) {
+    const rows = sh.getLastRow();
+    if (rows < 2) return;
+    const v = sh.getRange(1, 1, rows, sh.getLastColumn()).getValues(), col = v[0].indexOf('لينك البوست');
+    if (col === -1) return;
+    v.slice(1).forEach(function (r) { const k = metaPostKey_(r[col]); if (k) { keys[k] = true; keys[k.split('_').pop()] = true; } });
+  });
+  return keys;
+}
+/** People who saw each post published by hand in the period, added up. */
+function metaReach_(page, ig, from, to) {
+  const auto = metaAutoPosts_(), mine = function (link, id) { return !auto[metaPostKey_(link)] && !auto[id] && !auto[String(id).split('_').pop()]; };
+  const value = function (p) { const d = p.insights && p.insights.data && p.insights.data[0]; return d ? Number(d.values[0].value) || 0 : 0; };
+  let n = 0;
+  metaList_(page + '/published_posts', { fields: 'id,permalink_url,created_time,insights.metric(post_total_media_view_unique)', since: from / 1000, until: to / 1000, limit: 50 })
+    .forEach(function (p) { if (mine(p.permalink_url, p.id)) n += value(p); });
+  if (ig) metaList_(ig + '/media', { fields: 'id,permalink,timestamp,insights.metric(reach)', limit: 50 }, function (p) { return metaTime_(p.timestamp) < from; })
+    .forEach(function (p) { if (metaTime_(p.timestamp) < to && mine(p.permalink, p.id)) n += value(p); });
+  return n;
+}
+/** Every number Meta gives for the period: { values, errors: { item: why }, messengerOnly, at }. */
+function evalMeta_(per) {
+  const from = Date.parse(per.from + 'T00:00:00+02:00'), to = Date.parse(addDays_(per.to, 1) + 'T00:00:00+02:00');
+  const out = { values: {}, errors: {}, messengerOnly: false, at: new Date().toISOString() };
+  const step = function (keys, fn) { try { fn(); } catch (e) { keys.forEach(function (k) { out.errors[k] = e.message; }); } };
+  let page = '', ig = '';
+  step(['rate', 'time', 'conv', 'reach', 'follows'], function () {
+    const me = metaGet_('me', { fields: 'id,instagram_business_account' });
+    page = me.id; ig = (me.instagram_business_account && me.instagram_business_account.id) || '';
+  });
+  if (!page) return out;
+  step(['rate', 'time'], function () {
+    const t = metaTalks_(page, ig, from, to);
+    out.values.rate = t.rate; out.values.time = t.time; out.values.conv = t.conv;
+  });
+  if (out.values.conv === undefined) step(['conv'], function () {   // no permission for the messages: Meta's own count, Messenger only
+    out.values.conv = metaSum_(page, 'page_messages_new_conversations_unique', from / 1000, to / 1000); out.messengerOnly = true;
+  });
+  step(['follows'], function () {
+    let n = metaSum_(page, 'page_daily_follows_unique', from / 1000, to / 1000) - metaSum_(page, 'page_daily_unfollows_unique', from / 1000, to / 1000);
+    if (ig) n += metaIgFollows_(ig, from / 1000, to / 1000);
+    out.values.follows = n;
+  });
+  step(['reach'], function () { out.values.reach = metaReach_(page, ig, from, to); });
+  return out;
+}
+function evalSaved_(key) { try { return JSON.parse(P.getProperty(key) || '{}') || {}; } catch (e) { return {}; } }
+function evalKeep_(key, month, value) {
+  const all = evalSaved_(key); all[month] = value;
+  Object.keys(all).sort().slice(0, -13).forEach(function (k) { delete all[k]; });
+  P.setProperty(key, JSON.stringify(all));
+}
+/** Reads Meta's numbers of the month and keeps them; null when Meta is not connected. */
+function evalMetaFetch_(cfg, month) {
+  if (!P.getProperty('META_TOKEN')) return null;
+  const m = evalMeta_(evalPeriod_(cfg, month));
+  withTaskLock_(function () { evalKeep_('EVAL_META', month, m); });
+  return m;
+}
+
+function evalSalesSaved_() { return evalSaved_('EVAL_SALES'); }
 /** Reads the month's sales from Shopify and keeps them (13 months); an evaluation already saved gets the new commission. */
 function evalSalesFetch_(cfg, month) {
   const s = evalSales_(cfg, month);
   withTaskLock_(function () {
-    const all = evalSalesSaved_(); all[month] = s;
-    Object.keys(all).sort().slice(0, -13).forEach(function (k) { delete all[k]; });
-    P.setProperty('EVAL_SALES', JSON.stringify(all));
+    evalKeep_('EVAL_SALES', month, s);
     const row = tRows_('Evaluations').filter(function (x) { return x.Month === month; })[0];
     if (row && row.Pay) {
       const pay = JSON.parse(row.Pay);
@@ -4085,8 +4229,10 @@ function evalInit_(who) {
   if (cfg.employeeId && evalPeriod_(cfg, month).to < taskToday_() && (!sales || cairoDay_(sales.at) <= sales.to)) {
     try { sales = evalSalesFetch_(cfg, month); } catch (e) { salesError = true; logError_('Tasks', 'evaluation sales', e); }
   }
+  let meta = evalSaved_('EVAL_META')[month] || null;
+  if (cfg.employeeId && evalPeriod_(cfg, month).to < taskToday_() && (!meta || cairoDay_(meta.at) <= evalPeriod_(cfg, month).to)) meta = evalMetaFetch_(cfg, month) || meta;
   const rows = tRows_('Evaluations').map(evalOut_).sort(function (a, b) { return b.month.localeCompare(a.month); });
-  return { ok: true, allowed: true, role: who.manager ? 'manager' : 'employee', config: cfg, month: month, period: evalPeriod_(cfg, month), sales: sales, salesError: salesError,
+  return { ok: true, allowed: true, role: who.manager ? 'manager' : 'employee', config: cfg, month: month, period: evalPeriod_(cfg, month), sales: sales, salesError: salesError, meta: meta, metaConnected: !!P.getProperty('META_TOKEN'),
     current: rows.filter(function (x) { return x.month === month; })[0] || null, history: rows.slice(0, 24) };
 }
 function evalAskMonth_(r) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(r.month || '')) ? r.month : evalMonth_(); }
@@ -4095,19 +4241,22 @@ function evalSalesNow_(r, who) {
   const cfg = evalConfig_(), month = evalAskMonth_(r);
   if (!evalMine_(cfg, who)) throw uerr_('Only the manager can do this');
   if (month !== evalMonth_() && month !== evalMonthBefore_(evalMonth_())) throw uerr_('Sales can be read for this month and the month before only');
-  return { ok: true, sales: evalSalesFetch_(cfg, month) };
+  return { ok: true, sales: evalSalesFetch_(cfg, month), meta: evalMetaFetch_(cfg, month) };
 }
 function evalSave_(r, who) {
   const cfg = evalConfig_();
   if (!evalMine_(cfg, who)) throw uerr_('Only the manager can do this');
   if (!cfg.employeeId) throw uerr_('Choose who fills the evaluation first');
   const month = evalAskMonth_(r);
-  const values = {};
+  const values = {}, auto = (evalSaved_('EVAL_META')[month] || {}).values || {}, typed = [];
   cfg.items.forEach(function (it) {
-    const n = evalNumber_((r.values || {})[it.key], it.unit);
+    let n = evalNumber_((r.values || {})[it.key], it.unit);
+    if (n == null && auto[it.key] !== undefined) n = auto[it.key];
     if (n == null) throw uerr_('Fill in every item');
-    if (isNaN(n) || n < 0) throw uerr_('Not a number: ' + it.name);
+    // follows can go down (more unfollows than follows)
+    if (isNaN(n) || (n < 0 && it.key !== 'follows')) throw uerr_('Not a number: ' + it.name);
     values[it.key] = n;
+    if (auto[it.key] !== n) typed.push(it.key);
   });
   let sales = evalSalesSaved_()[month] || null;
   if (month === evalMonth_() || month === evalMonthBefore_(evalMonth_())) {
@@ -4118,7 +4267,7 @@ function evalSave_(r, who) {
   const row = withTaskLock_(function () {
     const all = tRows_('Evaluations'), old = all.filter(function (x) { return x.Month === month; })[0];
     sc = evalScore_(cfg, values, all.map(evalOut_), month);
-    const pay = evalTotal_(cfg, { salary: Number(cfg.salary) || 0, bonus: sc.bonus, penalty: sc.penalty }, sales);
+    const pay = evalTotal_(cfg, { salary: Number(cfg.salary) || 0, bonus: sc.bonus, penalty: sc.penalty, typed: typed }, sales);
     const x = Object.assign(old || { Id: tId_('V') }, { Month: month, EmployeeId: cfg.employeeId, Name: emp.Name || '', SubmittedAt: new Date(), SubmittedBy: who.name,
       Values: JSON.stringify(values), Results: JSON.stringify(sc.results), Pct: sc.pct, Met: sc.met, Sanctions: JSON.stringify(sc.sanctions), Pay: JSON.stringify(pay) });
     tPut_('Evaluations', x);
@@ -4174,7 +4323,13 @@ function evalReminder_(ymd) {
   const month = evalMonth_(ymd);
   let sales = null;
   try { sales = evalSalesFetch_(cfg, month); } catch (e) { logError_('Tasks', 'evaluation sales', e); }
+  const meta = evalMetaFetch_(cfg, month);
   if (tRows_('Evaluations').some(function (x) { return x.Month === month; })) return false;
+  // everything read by itself: the month is filled, nothing to type
+  if (sales && meta && cfg.items.every(function (it) { return meta.values[it.key] !== undefined; })) {
+    evalSave_({ month: month, values: {} }, { manager: true, name: 'Automatic' });
+    return true;
+  }
   if (tRows_('Tasks').some(function (t) { return t.RepeatId === 'EVAL-' + month; })) return false;
   const emp = tRows_('TaskStaff').filter(function (e) { return e.Id === cfg.employeeId && e.Active !== false; })[0];
   if (!emp) return false;

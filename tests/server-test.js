@@ -191,6 +191,7 @@ const ctx = {
   UrlFetchApp: { fetch(url, o = {}) { const body = o.payload && typeof o.payload === 'string' ? JSON.parse(o.payload) : (o.payload || {});
     fetches.push({ ver: (url.match(/api\/([\d-]+)\//) || [])[1], url, token: (o.headers || {})['X-Shopify-Access-Token'], q: (body.query || ''), vars: body.variables });
     let ans, code = 200;
+    if (url.startsWith('https://graph.facebook.com/')) return { getResponseCode: () => 200, getContentText: () => JSON.stringify(ctx.__meta ? ctx.__meta(url, o) : { error: { message: 'no' } }) };
     if (url.includes('api.telegram.org') && url.endsWith('/getMe')) ans = { ok: true, result: { username: 'PetFriend002bot' } };
     else if (url.includes('api.telegram.org') && url.endsWith('/getUpdates') && ctx.__tgUpdates) { ctx.__tgOffsets = (ctx.__tgOffsets || []).concat([body.offset]); ans = { ok: true, result: ctx.__tgUpdates }; ctx.__tgUpdates = []; }
     else if (url.includes('api.telegram.org')) { if (url.endsWith('/getUpdates')) ans = { ok: true, result: [{ message: { chat: { id: -100777, type: 'supergroup', title: 'PetFriend staff' } } }, { message: { chat: { id: 5, type: 'private' } } }] };
@@ -1450,6 +1451,44 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   ctx.__evalFail = false;
   r = post({ action: 'evalInit', tpin: '1234' });
   check('Evaluation: she sees this month and her history', r, r.ok && r.allowed && r.current && r.current.pct === 100 && r.history.length === 3);
+  // ---- Meta numbers
+  props.META_TOKEN = 'EAAsecret';
+  const at = (d) => d + '+0000', mMsg = (d, who) => ({ created_time: at(d), from: { id: who } });
+  const series = (n) => ({ data: [{ values: [{ value: n }] }] }), fbPost = (id, link, n) => ({ id, permalink_url: link, permalink: link, timestamp: at(yr + '-01-05T10:00:00'), insights: { data: [{ values: [{ value: n }] }] } });
+  let denyTalks = false, yr = '2026';   // a past period first: the answers do not depend on the computer's clock
+  ctx.__meta = (url) => {
+    if (/\/me\?/.test(url)) return { id: 'PG', instagram_business_account: { id: 'IG' } };
+    if (/\/conversations\?/.test(url)) return denyTalks ? { error: { message: '(#200) Requires Advanced Access' } } : { data: /messenger/.test(url) ? [{ updated_time: at(yr + '-01-05T12:00:00'), messages: { data: [
+      mMsg(yr + '-01-05T10:00:00', 'C'), mMsg(yr + '-01-05T10:00:03', 'PG'), mMsg(yr + '-01-05T10:20:00', 'PG'), mMsg(yr + '-01-06T10:00:00', 'C'), mMsg(yr + '-01-06T10:40:00', 'PG'), mMsg(yr + '-01-08T10:00:00', 'C')] } }] : [] };
+    if (/page_messages_new/.test(url)) return series(7);
+    if (/page_daily_follows/.test(url)) return series(30);
+    if (/page_daily_unfollows/.test(url)) return series(5);
+    if (/follows_and_unfollows/.test(url)) return { data: [{ total_value: { breakdowns: [{ results: [{ dimension_values: ['FOLLOWER'], value: 12 }, { dimension_values: ['NON_FOLLOWER'], value: 2 }] }] } }] };
+    if (/published_posts/.test(url)) return { data: [fbPost('PG_1', 'https://www.facebook.com/PG_1', 900), fbPost('PG_2', 'https://www.facebook.com/reel/555/', 20000)] };
+    if (/\/media\?/.test(url)) return { data: [fbPost('m1', 'https://www.instagram.com/p/AUTO/', 800), fbPost('m2', 'https://www.instagram.com/reel/MINE/', 14000)] };
+    return { error: { message: 'unknown ' + url } };
+  };
+  const autoRows = [['التاريخ', 'لينك البوست'], ['x', 'https://www.facebook.com/PG_1'], ['x', 'https://www.instagram.com/p/AUTO/']];
+  const realOpen = ctx.SpreadsheetApp.openById;
+  ctx.SpreadsheetApp.openById = (id) => id === 'SOCIAL' ? { getSheets: () => [{ getLastRow: () => autoRows.length, getLastColumn: () => 2, getRange: () => ({ getValues: () => autoRows }) }] } : realOpen.call(ctx.SpreadsheetApp, id);
+  props.SOCIAL_SHEET_ID = 'SOCIAL';
+  let m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
+  check('Meta: rate, median time (an instant auto reply ignored), conversations, follows of both, reach without automatic posts', m.values,
+    m.values.rate === 66.7 && m.values.time === 30 && m.values.conv === 1 && m.values.follows === 45 && m.values.reach === 34000 && !Object.keys(m.errors).length);
+  denyTalks = true;
+  m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
+  check('Meta: messages refused -> rate and time are typed with the reason, conversations from Messenger insights', m,
+    m.values.rate === undefined && /Advanced Access/.test(m.errors.time) && m.values.conv === 7 && m.messengerOnly && m.values.reach === 34000);
+  check('Meta: the token is in the header only', 1, fetches.filter(f => /graph\.facebook/.test(f.url)).every(f => !/EAAsecret/.test(f.url)));
+  denyTalks = false; yr = '2027'; sheets.Evaluations.rows.length = 1; sheets.Tasks.rows = sheets.Tasks.rows.filter((x, i) => !i || x[9] !== 'EVAL-2027-01');
+  ctx.__today = '2027-01-24';
+  ctx.evalReminder_('2027-01-24');
+  r = post({ action: 'evalInit', tpin: '1234' });
+  check('Meta: everything read on day 24 -> the month is filled by itself, no task', r.current,
+    r.current && r.current.submittedBy === 'Automatic' && r.current.values.reach === 34000 && r.current.pay.typed.length === 0 && !sheets.Tasks.rows.some(x => x[9] === 'EVAL-2027-01'));
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { rate: '99' } });
+  check('Meta: a number changed by hand is marked, the rest stay as read', r.evaluation, r.ok && r.evaluation.values.reach === 34000 && r.evaluation.pay.typed.join() === 'rate');
+  delete props.META_TOKEN; delete props.SOCIAL_SHEET_ID; ctx.SpreadsheetApp.openById = realOpen;
   ctx.Utilities.formatDate = fakeDate; ctx.__today = '2026-11-23';
 
   // ---- Unloading bonus (owner, 2026-12-16): weight of everything + count of big packages (>= 2 kg, not cans / pouches)

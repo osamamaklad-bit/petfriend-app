@@ -469,7 +469,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   included (33000, half 26500, sanction below 16500, 40), net follows (50, half 40, 40). Commission 3% up to 12,000 and
   5% above. A sanction is a warning the first month, then 65, then 130 for months in a row, at most 200. The basic
   salary is typed by the manager in the app (the repository is public: never write it in code). Money is shown in the
-  app only (the manager and that employee); the group gets the scores. Result = items at target / all, `pass` 66%.
+  app only (the manager and that employee); the group gets the scores.
+  Meta (`evalMeta_`, Script Property `META_TOKEN`, a Page access token; `graph.facebook.com`): conversations, response
+  rate / median time (Conversations API, needs Meta's Advanced Access; automatic replies under 10 s ignored), follows,
+  and "reach" = viewers of each hand-published post added up, posts listed in the Drive sheet "PetFriend — Social Posts"
+  left out (Meta has no unpaid-only figure). What Meta refuses is typed (values changed by hand are tagged); when all
+  five are read on day 24 the month is saved by itself. Never tried against the real Meta yet. Result = items at target / all, `pass` 66%.
 - Every employee notice also goes to the group: each new task (also before the employee links Telegram), linking,
   finished tasks, and one morning list of everyone's open tasks.
 - Returns don't refund money; refunds are done in Shopify admin.
