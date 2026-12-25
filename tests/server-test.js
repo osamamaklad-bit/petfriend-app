@@ -1406,8 +1406,8 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Evaluation: only the manager sets it up', r, r.ok === false && /Only the manager/.test(r.error));
   r = tp({ action: 'evalInit' });
   const shape = r.config.items.map(i => i.key + ':' + i.target + '/' + i.half + '/' + i.sanction + '/' + i.bonus).join();
-  check('Evaluation: default items of the scheme', shape, shape === 'rate:96/95/95/120,time:30/45/60/120,conv:50/40/null/80,reach:33000/26500/16500/40,follows:50/40/null/40' && r.config.day === 24);
-  r = tp({ action: 'evalConfig', config: { employeeId: mona.id, day: 24, pass: 66, salary: '1,000' } });
+  check('Evaluation: default items of the scheme', shape, shape === 'rate:96/95/95/120,time:30/45/60/120,conv:50/40/null/80,reach:4000/3200/2000/40,follows:50/40/null/40' && r.config.day === 24);
+  r = tp({ action: 'evalConfig', config: { employeeId: mona.id, day: 24, pass: 66, salary: '1,000', items: [{ key: 'reach', target: 33000, half: 26500, sanction: 16500 }] } });
   check('Evaluation: manager chooses who fills it and types the salary', r, r.ok && r.config.employeeId === mona.id && r.config.salary === 1000 && r.config.items.length === 5);
   const ord = (name, note, amount, extra) => Object.assign({ name: name, note: note, createdAt: '2026-11-10T10:00:00Z', cancelledAt: null, displayFinancialStatus: 'PAID', currentSubtotalPriceSet: { shopMoney: { amount: String(amount) } } }, extra || {});
   ctx.__evalOrders = [ord('#1', 'Aya', 10000), ord('#2', 'AYA\nafter 5', 3000, { displayFinancialStatus: 'PARTIALLY_REFUNDED' }), ord('#3', 'aya', 500, { cancelledAt: '2026-11-11T10:00:00Z' }),
@@ -1486,6 +1486,15 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
   check('Meta: messages refused -> rate and time are typed with the reason, conversations from Messenger insights', m,
     m.values.rate === undefined && /Advanced Access/.test(m.errors.time) && m.values.conv === 7 && m.messengerOnly && m.values.reach === 34000);
+  check('Meta: how the numbers came out is shown', m.detail.posts, m.detail.posts.fb === 1 && m.detail.posts.ig === 1);
+  denyTalks = false;
+  const plain = ctx.__meta, line = (t, who) => mMsg('2026-01-05T' + t, who);
+  ctx.__meta = (url) => /\/conversations\?/.test(url) ? { data: /messenger/.test(url) ? [{ updated_time: at('2026-01-05T12:00:00'), messages: { data: [
+    line('08:00:00', 'C'), line('08:50:00', 'PG'), line('08:51:00', 'C'), line('08:52:00', 'PG'), line('08:53:00', 'C'), line('08:54:00', 'PG')] } }] : [] } : plain(url);
+  m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
+  check('Meta: response time is the first reply, not every line of a live chat', m.detail.talks,
+    m.values.time === 50 && m.values.rate === 100 && m.detail.talks.firsts === 1 && m.detail.talks.allMedian === 1 && m.detail.talks.chats === 1);
+  ctx.__meta = plain; denyTalks = true;
   const onePage = ctx.__meta, seen = [];
   ctx.__meta = (url, o) => { seen.push(o.headers.Authorization); return /me\/accounts/.test(url) ? { data: [{ id: 'PG', access_token: 'PAGETOKEN' }] } : onePage(url, o); };
   m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
@@ -1503,6 +1512,10 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   delete props.META_TOKEN; delete props.SOCIAL_SHEET_ID; ctx.SpreadsheetApp.openById = realOpen;
   // ---- target review every 3 months
   const keptCfg = props.EVAL_CONFIG;
+  const old = JSON.parse(keptCfg); delete old.reach2; props.EVAL_CONFIG = JSON.stringify(old);
+  const moved = ctx.evalConfig_().items.find(i => i.key === 'reach');
+  check('Evaluation: the first reach targets move to what is measured', moved, moved.target === 4000 && moved.half === 3200 && moved.sanction === 2000);
+  props.EVAL_CONFIG = keptCfg;
   sheets.Evaluations.rows.length = 1;
   const fill = (month, values) => { ctx.__today = month + '-24'; return post({ action: 'evalSave', tpin: '1234', month: month, values: values }); };
   const strong = (conv) => ({ conv: conv, rate: '99', time: '60', reach: '33,000', follows: '20' });

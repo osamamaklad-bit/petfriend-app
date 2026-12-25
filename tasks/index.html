@@ -355,6 +355,15 @@
       if (m.values[it.key] !== undefined) kvRow(c, it.name, unitText(it, m.values[it.key]));
       else if (m.errors[it.key]) { kvRow(c, it.name, T('Type it'), 'warn'); const why = el('div', 'who', m.errors[it.key], true); why.dir = 'ltr'; c.appendChild(why); }
     });
+    const d = m.detail || {};
+    if (d.posts) kvRow(c, 'Posts counted (Facebook / Instagram)', d.posts.fb + ' / ' + d.posts.ig);
+    if (d.talks) {
+      kvRow(c, 'Conversations read', String(d.talks.chats));
+      kvRow(c, 'Customer messages answered', d.talks.answered + ' / ' + d.talks.turns);
+      kvRow(c, 'First replies measured', String(d.talks.firsts));
+      kvRow(c, 'Average first reply', d.talks.firstAverage + ' ' + T('min'));
+      kvRow(c, 'Median of every reply', d.talks.allMedian + ' ' + T('min'));
+    }
     if (m.messengerOnly) c.appendChild(el('div', 'who', 'Conversations: Messenger only, without Instagram.'));
   }
   function payRows(c, p) {
@@ -419,7 +428,7 @@
     if (ev.current) {
       box.appendChild(evalCard(ev.current, cfg));
       // a month saved before the sales were counted: they are shown until it is saved again
-      if ((!ev.current.pay && (ev.sales || ev.meta)) || (ev.meta && Object.keys(ev.meta.errors).length)) { const c = el('div', 'card ev'); metaRows(c, cfg, ev.meta); if (!ev.current.pay) salesRows(c, ev.sales); box.appendChild(c); }
+      if ((!ev.current.pay && (ev.sales || ev.meta)) || (ev.meta && (ev.meta.detail || Object.keys(ev.meta.errors).length))) { const c = el('div', 'card ev'); metaRows(c, cfg, ev.meta); if (!ev.current.pay) salesRows(c, ev.sales); box.appendChild(c); }
     } else {
       const c = el('div', 'card');
       c.appendChild(el('div', 't', 'Not filled yet this month.'));

@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-25.5';
+const SERVER_VERSION = '2026-12-25.6';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3943,14 +3943,14 @@ const EVAL_DEFAULT = { v: 3, employeeId: '', day: 24, pass: 66, code: 'Aya', sal
   { key: 'rate', name: 'Response rate', nameAr: 'معدل الرد', unit: 'percent', better: 'higher', target: 96, half: 95, sanction: 95, bonus: 120 },
   { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 30, half: 45, sanction: 60, bonus: 120 },
   { key: 'conv', name: 'Conversations started', nameAr: 'المحادثات الجديدة', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 80 },
-  { key: 'reach', name: 'Reach', nameAr: 'الوصول غير المدفوع', unit: 'count', better: 'higher', target: 33000, half: 26500, sanction: 16500, bonus: 40 },
+  { key: 'reach', name: 'Reach', nameAr: 'الوصول غير المدفوع', unit: 'count', better: 'higher', target: 4000, half: 3200, sanction: 2000, bonus: 40 },
   { key: 'follows', name: 'Net follows', nameAr: 'صافي المتابعين الجدد', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 40 }
 ] };
 const EVAL_MONEY = ['salary', 'rate1', 'tier', 'rate2', 'step1', 'step2', 'cap'];
 /* The targets are reviewed every 3 saved months (owner, 2026-12-25): an item reached 110% or more on average gets a target
  * 10% harder, under 70% 10% easier but never easier than its floor. The response rate stays (it cannot pass 100%). The
  * manager approves before anything changes. */
-const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 45, conv: 40, reach: 26500, follows: 40 } };
+const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 45, conv: 40, reach: 3200, follows: 40 } };
 Object.assign(TASK_ACTIONS, {
   evalInit: function (r, who) { return evalInit_(who); },
   evalSave: function (r, who) { return evalSave_(r, who); },
@@ -3963,7 +3963,14 @@ function evalConfig_() {
   try {
     const c = JSON.parse(P.getProperty('EVAL_CONFIG') || 'null');
     if (c && c.v === 2) { c.v = d.v; if (c.rate1 == 3 && c.rate2 == 5) { c.rate1 = d.rate1; c.rate2 = d.rate2; } }   // commission is now 2% and 3% (owner, 2026-12-25)
-    if (c && c.v === d.v) return c;
+    if (c && c.v === d.v) {
+      if (c.reach2) return c;
+      // the first reach targets came from the whole page's 27.6K; only hand-published posts are counted (owner, 2026-12-25)
+      (c.items || []).forEach(function (it) {
+        if (it.key === 'reach' && it.target == 33000 && it.half == 26500 && it.sanction == 16500) { it.target = 4000; it.half = 3200; it.sanction = 2000; }
+      });
+      return c;
+    }
     if (c) { d.employeeId = c.employeeId || ''; d.pass = c.pass || d.pass; }   // settings of the old scheme: keep who and the pass mark
   } catch (e) {}
   return d;
@@ -4078,39 +4085,53 @@ function metaIgFollows_(ig, since, until) {
   }
   return net;
 }
-/** Messenger + Instagram messages of the period. A customer's turn is answered when a person replies within 24 hours
- *  (replies sent within 10 seconds are automatic ones and do not count); a conversation starts after 7 quiet days. */
+/** Messenger + Instagram messages of the period (comments are not read; the last 20 messages of each conversation).
+ *  A customer's turn is answered when the page replies within 24 hours; replies sent within 10 seconds are automatic ones
+ *  and do not count. Response rate = turns answered. Response time (owner, 2026-12-25) = the median wait of the FIRST
+ *  message of an exchange (nobody wrote for 6 hours): counting every line of a live chat gave 4 minutes. A conversation
+ *  starts after 7 quiet days. `detail` shows how the numbers came out. */
 function metaTalks_(page, ig, from, to) {
-  const ours = [page, ig], waits = [];
-  let turns = 0, started = 0;
+  const ours = [page, ig], waits = [], firsts = [];
+  let turns = 0, started = 0, ignored = 0, chats = 0;
   ['messenger', 'instagram'].forEach(function (platform) {
     if (platform === 'instagram' && !ig) return;
     metaList_(page + '/conversations', { platform: platform, fields: 'updated_time,messages.limit(20){created_time,from}', limit: 25 },
       function (c) { return metaTime_(c.updated_time) < from; }, 80).forEach(function (c) {
       const m = ((c.messages && c.messages.data) || []).map(function (x) { return { at: metaTime_(x.created_time), us: ours.indexOf(x.from && x.from.id) !== -1 }; })
         .sort(function (a, b) { return a.at - b.at; });
-      let open = null, last = null;
+      let open = null, last = null, first = false, read = false;
       const close = function (reply) {
         if (open !== null && open >= from && open < to) {
-          if (reply !== null && reply - open <= 86400e3) { turns++; waits.push((reply - open) / 60000); }
-          else if (Date.now() - open > 86400e3) turns++;       // still within its 24 hours: not judged yet
+          read = true;
+          if (reply !== null && reply - open <= 86400e3) {
+            turns++; waits.push((reply - open) / 60000);
+            if (first) firsts.push((reply - open) / 60000);
+          } else if (Date.now() - open > 86400e3) turns++;       // still within its 24 hours: not judged yet
         }
         open = null;
       };
       m.forEach(function (x, i) {
-        if (!x.us && x.at >= from && x.at < to && (last === null ? i === 0 && m.length < 20 : x.at - last > 7 * 86400e3)) started++;
-        if (!x.us && open === null) open = x.at;
-        else if (x.us && open !== null && x.at - open > 10000) close(x.at);
+        // the oldest of 20 messages: what came before it is not known
+        const after = last === null ? (i === 0 && m.length < 20 ? Infinity : 0) : x.at - last;
+        if (!x.us && x.at >= from && x.at < to && after > 7 * 86400e3) started++;
+        if (!x.us && open === null) { open = x.at; first = after > 6 * 3600e3; }
+        else if (x.us && open !== null) { if (x.at - open > 10000) close(x.at); else ignored++; }
         last = x.at;
       });
       close(null);
+      if (read) chats++;
     });
   });
   if (!turns) throw new Error('Meta: no customer messages found');
-  waits.sort(function (a, b) { return a - b; });
-  const half = Math.floor(waits.length / 2);
-  const median = !waits.length ? 24 * 60 : waits.length % 2 ? waits[half] : (waits[half - 1] + waits[half]) / 2;
-  return { rate: Math.round(waits.length / turns * 1000) / 10, time: Math.round(median), conv: started };
+  const median = function (list) {
+    const v = list.slice().sort(function (a, b) { return a - b; }), half = Math.floor(v.length / 2);
+    return !v.length ? 24 * 60 : v.length % 2 ? v[half] : (v[half - 1] + v[half]) / 2;
+  };
+  const average = function (list) { return !list.length ? 24 * 60 : list.reduce(function (n, w) { return n + w; }, 0) / list.length; };
+  const of = firsts.length ? firsts : waits;   // no new exchange in the period: every reply
+  return { rate: Math.round(waits.length / turns * 1000) / 10, time: Math.round(median(of)), conv: started,
+    detail: { chats: chats, turns: turns, answered: waits.length, ignored: ignored, firsts: firsts.length,
+      firstAverage: Math.round(average(of)), allMedian: Math.round(median(waits)) } };
 }
 /** The last part of a post's link or id: what the automation's sheet and Meta have in common. */
 function metaPostKey_(link) { return String(link || '').split('?')[0].replace(/\/+$/, '').split('/').pop(); }
@@ -4129,20 +4150,20 @@ function metaAutoPosts_() {
   return keys;
 }
 /** People who saw each post published by hand in the period, added up. */
-function metaReach_(page, ig, from, to) {
+function metaReach_(page, ig, from, to, posts) {
   const auto = metaAutoPosts_(), mine = function (link, id) { return !auto[metaPostKey_(link)] && !auto[id] && !auto[String(id).split('_').pop()]; };
   const value = function (p) { const d = p.insights && p.insights.data && p.insights.data[0]; return d ? Number(d.values[0].value) || 0 : 0; };
   let n = 0;
   metaList_(page + '/published_posts', { fields: 'id,permalink_url,created_time,insights.metric(post_total_media_view_unique)', since: from / 1000, until: to / 1000, limit: 50 })
-    .forEach(function (p) { if (mine(p.permalink_url, p.id)) n += value(p); });
+    .forEach(function (p) { if (mine(p.permalink_url, p.id)) { n += value(p); posts.fb++; } });
   if (ig) metaList_(ig + '/media', { fields: 'id,permalink,timestamp,insights.metric(reach)', limit: 50 }, function (p) { return metaTime_(p.timestamp) < from; })
-    .forEach(function (p) { if (metaTime_(p.timestamp) < to && mine(p.permalink, p.id)) n += value(p); });
+    .forEach(function (p) { if (metaTime_(p.timestamp) < to && mine(p.permalink, p.id)) { n += value(p); posts.ig++; } });
   return n;
 }
 /** Every number Meta gives for the period: { values, errors: { item: why }, messengerOnly, at }. */
 function evalMeta_(per) {
   const from = Date.parse(per.from + 'T00:00:00+02:00'), to = Date.parse(addDays_(per.to, 1) + 'T00:00:00+02:00');
-  const out = { values: {}, errors: {}, messengerOnly: false, at: new Date().toISOString() };
+  const out = { values: {}, errors: {}, detail: {}, messengerOnly: false, at: new Date().toISOString() };
   const step = function (keys, fn) { try { fn(); } catch (e) { keys.forEach(function (k) { out.errors[k] = e.message; }); } };
   let page = '', ig = '';
   step(['rate', 'time', 'conv', 'reach', 'follows'], function () {
@@ -4153,7 +4174,7 @@ function evalMeta_(per) {
   if (!page) return out;
   step(['rate', 'time'], function () {
     const t = metaTalks_(page, ig, from, to);
-    out.values.rate = t.rate; out.values.time = t.time; out.values.conv = t.conv;
+    out.values.rate = t.rate; out.values.time = t.time; out.values.conv = t.conv; out.detail.talks = t.detail;
   });
   if (out.values.conv === undefined) step(['conv'], function () {   // no permission for the messages: Meta's own count, Messenger only
     out.values.conv = metaSum_(page, 'page_messages_new_conversations_unique', from / 1000, to / 1000); out.messengerOnly = true;
@@ -4163,12 +4184,17 @@ function evalMeta_(per) {
     if (ig) n += metaIgFollows_(ig, from / 1000, to / 1000);
     out.values.follows = n;
   });
-  step(['reach'], function () { out.values.reach = metaReach_(page, ig, from, to); });
+  step(['reach'], function () {
+    const posts = { fb: 0, ig: 0 };
+    out.values.reach = metaReach_(page, ig, from, to, posts); out.detail.posts = posts;
+  });
   return out;
 }
 function evalSaved_(key) { try { return JSON.parse(P.getProperty(key) || '{}') || {}; } catch (e) { return {}; } }
 function evalKeep_(key, month, value) {
   const all = evalSaved_(key); all[month] = value;
+  // a property holds 9 KB: the details are kept for this month only
+  if (key === 'EVAL_META') Object.keys(all).forEach(function (k) { if (k !== month) delete all[k].detail; });
   Object.keys(all).sort().slice(0, -13).forEach(function (k) { delete all[k]; });
   P.setProperty(key, JSON.stringify(all));
 }
@@ -4387,7 +4413,7 @@ function evalConfigSave_(r, who) {
     return Object.assign({}, it, { target: num(n.target, it.unit, it.name, it.target), half: num(n.half, it.unit, it.name, it.half, true),
       sanction: num(n.sanction, it.unit, it.name, it.sanction, true), bonus: num(n.bonus, 'count', it.name, it.bonus) });
   });
-  const cfg = { v: EVAL_DEFAULT.v, employeeId: emp ? emp.Id : '', day: day, pass: pass, code: cur.code, items: items };
+  const cfg = { v: EVAL_DEFAULT.v, reach2: true, employeeId: emp ? emp.Id : '', day: day, pass: pass, code: cur.code, items: items };
   EVAL_MONEY.forEach(function (k) { cfg[k] = num(c[k], 'count', k, cur[k]); });
   if (cur.reviewed) cfg.reviewed = cur.reviewed;
   if (cur.prev && JSON.stringify(items) === JSON.stringify(cur.items)) cfg.prev = cur.prev;   // targets typed by hand apply as before
