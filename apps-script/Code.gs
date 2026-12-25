@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-25.2';
+const SERVER_VERSION = '2026-12-25.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -4016,18 +4016,30 @@ function evalSales_(cfg, month) {
   return out;
 }
 /* ---- Meta (Facebook page + Instagram) numbers for the evaluation (owner, 2026-12-25: "all of it connected").
- * Script Property META_TOKEN = a Page access token (typed only in the project's Script Properties). Each number is read
+ * Script Property META_TOKEN (typed only in the project's Script Properties) = a Page access token, or a token that lists
+ * the page in me/accounts (a business "system user" token, which never expires; META_PAGE_ID chooses among several
+ * pages). Each number is read
  * on its own: what Meta refuses stays to be typed, and the app shows why. Reading conversations (response rate / time)
  * needs Meta's "Advanced Access" (app review). Meta has no unpaid reach any more, so "reach" = the people who saw each
  * post the employee published by hand (Facebook + Instagram), added up; posts the automation published are left out. */
 const META_API = 'https://graph.facebook.com/v25.0/';
 const META_AUTO_POSTS = 'PetFriend — Social Posts';   // the sheet of the automatic posts (Script Property SOCIAL_SHEET_ID overrides)
+let metaPageToken_ = '';   // the page's own token, when META_TOKEN is a user's / system user's
+function metaUsePage_() {
+  metaPageToken_ = '';
+  let pages = [];
+  try { pages = metaGet_('me/accounts', { fields: 'id,access_token' }).data || []; } catch (e) { return; }   // a Page token has no accounts
+  if (!pages.length) return;
+  const id = P.getProperty('META_PAGE_ID'), page = id ? pages.filter(function (x) { return x.id === id; })[0] : pages.length === 1 && pages[0];
+  if (!page) throw new Error('Meta: several pages, or META_PAGE_ID is not one of them: ' + pages.map(function (x) { return x.id; }).join(', '));
+  metaPageToken_ = page.access_token;
+}
 function metaGet_(path, params) {
   const q = Object.keys(params || {}).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
   const url = /^https:/.test(path) ? path : META_API + path + (q ? '?' + q : '');
   let j;
   try {
-    j = JSON.parse(UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + P.getProperty('META_TOKEN') }, muteHttpExceptions: true }).getContentText());
+    j = JSON.parse(UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + (metaPageToken_ || P.getProperty('META_TOKEN')) }, muteHttpExceptions: true }).getContentText());
   } catch (e) { throw new Error('Meta did not answer'); }   // never the address: a "next page" one carries the token
   if (j.error) throw new Error('Meta: ' + String(j.error.message).slice(0, 200));
   return j;
@@ -4128,6 +4140,7 @@ function evalMeta_(per) {
   const step = function (keys, fn) { try { fn(); } catch (e) { keys.forEach(function (k) { out.errors[k] = e.message; }); } };
   let page = '', ig = '';
   step(['rate', 'time', 'conv', 'reach', 'follows'], function () {
+    metaUsePage_();
     const me = metaGet_('me', { fields: 'id,instagram_business_account' });
     page = me.id; ig = (me.instagram_business_account && me.instagram_business_account.id) || '';
   });

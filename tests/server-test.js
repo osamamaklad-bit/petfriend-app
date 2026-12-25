@@ -1479,6 +1479,11 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
   check('Meta: messages refused -> rate and time are typed with the reason, conversations from Messenger insights', m,
     m.values.rate === undefined && /Advanced Access/.test(m.errors.time) && m.values.conv === 7 && m.messengerOnly && m.values.reach === 34000);
+  const onePage = ctx.__meta, seen = [];
+  ctx.__meta = (url, o) => { seen.push(o.headers.Authorization); return /me\/accounts/.test(url) ? { data: [{ id: 'PG', access_token: 'PAGETOKEN' }] } : onePage(url, o); };
+  m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
+  check('Meta: a system user token -> the page\'s own token is used', m.values, m.values.reach === 34000 && seen[0] === 'Bearer EAAsecret' && seen.slice(1).every(a => a === 'Bearer PAGETOKEN'));
+  ctx.__meta = onePage;
   check('Meta: the token is in the header only', 1, fetches.filter(f => /graph\.facebook/.test(f.url)).every(f => !/EAAsecret/.test(f.url)));
   denyTalks = false; yr = '2027'; sheets.Evaluations.rows.length = 1; sheets.Tasks.rows = sheets.Tasks.rows.filter((x, i) => !i || x[9] !== 'EVAL-2027-01');
   ctx.__today = '2027-01-24';

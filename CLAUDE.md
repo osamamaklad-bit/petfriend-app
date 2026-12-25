@@ -470,7 +470,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   5% above. A sanction is a warning the first month, then 65, then 130 for months in a row, at most 200. The basic
   salary is typed by the manager in the app (the repository is public: never write it in code). Money is shown in the
   app only (the manager and that employee); the group gets the scores.
-  Meta (`evalMeta_`, Script Property `META_TOKEN`, a Page access token; `graph.facebook.com`): conversations, response
+  Meta (`evalMeta_`, Script Property `META_TOKEN`: a Page token or a
+  business system-user token, `META_PAGE_ID` when it lists several pages; `graph.facebook.com`): conversations, response
   rate / median time (Conversations API, needs Meta's Advanced Access; automatic replies under 10 s ignored), follows,
   and "reach" = viewers of each hand-published post added up, posts listed in the Drive sheet "PetFriend — Social Posts"
   left out (Meta has no unpaid-only figure). What Meta refuses is typed (values changed by hand are tagged); when all
