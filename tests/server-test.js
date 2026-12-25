@@ -1434,9 +1434,9 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   const bad = { conv: '45', rate: '94', time: '1 hr 15m', reach: '27.6K', follows: '48' };
   r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: bad });
   let ev = r.evaluation;
-  check('Evaluation: commission 3% to 12,000 + 5% above, half bonuses, first sanction is a warning', ev,
-    r.ok && ev.values.reach === 27600 && ev.pay.commission === 410 && ev.pay.bonus === 80 && ev.pay.held === 0 && ev.pay.penalty === 0 && ev.pay.total === 1490 && ev.pct === 82 && ev.sanctions.join() === 'rate,time');
-  check('Evaluation: the group gets the scores, never the money', grp().map(x => x.body.text), grp().length === 1 && /تقييم السوشيال ميديا — 2026-11/.test(grp()[0].body.text) && !/1490|410|1000/.test(grp()[0].body.text));
+  check('Evaluation: commission 2% to 12,000 + 3% above, half bonuses, first sanction is a warning', ev,
+    r.ok && ev.values.reach === 27600 && ev.pay.commission === 270 && ev.pay.bonus === 80 && ev.pay.held === 0 && ev.pay.penalty === 0 && ev.pay.total === 1350 && ev.pct === 82 && ev.sanctions.join() === 'rate,time');
+  check('Evaluation: the group gets the scores, never the money', grp().map(x => x.body.text), grp().length === 1 && /تقييم السوشيال ميديا — 2026-11/.test(grp()[0].body.text) && !/1350|270|1000/.test(grp()[0].body.text));
   check('Evaluation: the reminder task is closed', 1, sheets.Tasks.rows.find(x => x[9] === 'EVAL-2026-11')[5] === 'done');
   ctx.__today = '2026-12-24'; ctx.__evalOrders = [];
   r = post({ action: 'evalSave', tpin: '1234', month: '2026-12', values: bad });

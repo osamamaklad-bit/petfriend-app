@@ -3939,7 +3939,7 @@ function sharedPasses_(r, who) {
  * Money stays in the app: the group gets the scores only. Sheet "Evaluations": one row per month.
  * ===================================================================================== */
 TASK_SHEETS.Evaluations = ['Id', 'Month', 'EmployeeId', 'Name', 'SubmittedAt', 'SubmittedBy', 'Values', 'Results', 'Pct', 'Met', 'Sanctions', 'Pay'];
-const EVAL_DEFAULT = { v: 2, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 3, tier: 12000, rate2: 5, step1: 65, step2: 130, cap: 200, items: [
+const EVAL_DEFAULT = { v: 3, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 2, tier: 12000, rate2: 3, step1: 65, step2: 130, cap: 200, items: [
   { key: 'rate', name: 'Response rate', nameAr: 'معدل الرد', unit: 'percent', better: 'higher', target: 96, half: 95, sanction: 95, bonus: 120 },
   { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 30, half: 45, sanction: 60, bonus: 120 },
   { key: 'conv', name: 'Conversations started', nameAr: 'المحادثات الجديدة', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 80 },
@@ -3957,6 +3957,7 @@ function evalConfig_() {
   const d = JSON.parse(JSON.stringify(EVAL_DEFAULT));
   try {
     const c = JSON.parse(P.getProperty('EVAL_CONFIG') || 'null');
+    if (c && c.v === 2) { c.v = d.v; if (c.rate1 == 3 && c.rate2 == 5) { c.rate1 = d.rate1; c.rate2 = d.rate2; } }   // commission is now 2% and 3% (owner, 2026-12-25)
     if (c && c.v === d.v) return c;
     if (c) { d.employeeId = c.employeeId || ''; d.pass = c.pass || d.pass; }   // settings of the old scheme: keep who and the pass mark
   } catch (e) {}
