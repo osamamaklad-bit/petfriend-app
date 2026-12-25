@@ -21,6 +21,7 @@ function shopifyAnswer(url, body, headers) {
   const q = body.query;
   if (/MarketNotes/.test(q)) { ctx.__noteQ = (ctx.__noteQ || []).concat([body.variables]); if (ctx.__noteFail) return { errors: [{ message: 'boom' }] };
     const v = body.variables, all = ctx.__noteOrders || []; return { data: { orders: { nodes: all.filter(o => !/name:/.test(v.q || '') || v.q.includes(o.name.slice(1))).slice(0, v.n) } } }; }
+  if (/EvalOrders/.test(q)) { ctx.__evalQ = body.variables.q; return ctx.__evalFail ? { errors: [{ message: 'boom' }] } : { data: { orders: { pageInfo: { hasNextPage: false }, nodes: ctx.__evalOrders || [] } } }; }
   if (/OrdersSameDay/.test(q)) { ctx.__dayQ = body.variables.q; return ctx.__dayFail ? { errors: [{ message: 'boom' }] } : { data: { orders: { nodes: ctx.__dayOrders || [] } } }; }
   if (/\blast:\s*\d+/.test(q || '') && !/\bbefore:/.test(q || '')) return { errors: [{ message: 'using last without before is not supported' }] };
   if (/oauth\/access_token/.test(url)) return { access_token: url.includes('pf.myshopify.com/admin/oauth') && !url.includes('/admin/api') ? (url.startsWith('https://pf.myshopify') ? 'tok' : 'tok') : 'x' };
@@ -190,6 +191,7 @@ const ctx = {
   UrlFetchApp: { fetch(url, o = {}) { const body = o.payload && typeof o.payload === 'string' ? JSON.parse(o.payload) : (o.payload || {});
     fetches.push({ ver: (url.match(/api\/([\d-]+)\//) || [])[1], url, token: (o.headers || {})['X-Shopify-Access-Token'], q: (body.query || ''), vars: body.variables });
     let ans, code = 200;
+    if (url.startsWith('https://graph.facebook.com/')) return { getResponseCode: () => 200, getContentText: () => JSON.stringify(ctx.__meta ? ctx.__meta(url, o) : { error: { message: 'no' } }) };
     if (url.includes('api.telegram.org') && url.endsWith('/getMe')) ans = { ok: true, result: { username: 'PetFriend002bot' } };
     else if (url.includes('api.telegram.org') && url.endsWith('/getUpdates') && ctx.__tgUpdates) { ctx.__tgOffsets = (ctx.__tgOffsets || []).concat([body.offset]); ans = { ok: true, result: ctx.__tgUpdates }; ctx.__tgUpdates = []; }
     else if (url.includes('api.telegram.org')) { if (url.endsWith('/getUpdates')) ans = { ok: true, result: [{ message: { chat: { id: -100777, type: 'supergroup', title: 'PetFriend staff' } } }, { message: { chat: { id: 5, type: 'private' } } }] };
@@ -1403,33 +1405,96 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = post({ action: 'evalConfig', tpin: '1234', config: { employeeId: mona.id, day: 23, pass: 66 } });
   check('Evaluation: only the manager sets it up', r, r.ok === false && /Only the manager/.test(r.error));
   r = tp({ action: 'evalInit' });
-  check('Evaluation: default items from the owner\'s sheet (targets + sanction limits)', r.config.items.map(i => i.key + ':' + i.target + '/' + i.sanction).join(),
-    r.config.items.map(i => i.key + ':' + i.target + '/' + i.sanction).join() === 'conv:70/0,posts:8/3,stories:8/3,rate:96.4/95,time:90/100,follows:100/0' && r.config.pass === 66);
-  r = tp({ action: 'evalConfig', config: { employeeId: mona.id, day: 23, pass: 66, items: r.config.items.map(i => ({ key: i.key, target: String(i.target), sanction: i.sanction })) } });
-  check('Evaluation: manager chooses who fills it', r, r.ok && r.config.employeeId === mona.id);
-  // day 23: the reminder task
-  ctx.__today = '2026-11-23'; ctx.__tg = [];
+  const shape = r.config.items.map(i => i.key + ':' + i.target + '/' + i.half + '/' + i.sanction + '/' + i.bonus).join();
+  check('Evaluation: default items of the scheme', shape, shape === 'rate:96/95/95/120,time:30/45/60/120,conv:50/40/null/80,reach:33000/26500/16500/40,follows:50/40/null/40' && r.config.day === 24);
+  r = tp({ action: 'evalConfig', config: { employeeId: mona.id, day: 24, pass: 66, salary: '1,000' } });
+  check('Evaluation: manager chooses who fills it and types the salary', r, r.ok && r.config.employeeId === mona.id && r.config.salary === 1000 && r.config.items.length === 5);
+  const ord = (name, note, amount, extra) => Object.assign({ name: name, note: note, createdAt: '2026-11-10T10:00:00Z', cancelledAt: null, displayFinancialStatus: 'PAID', currentSubtotalPriceSet: { shopMoney: { amount: String(amount) } } }, extra || {});
+  ctx.__evalOrders = [ord('#1', 'Aya', 10000), ord('#2', 'AYA\nafter 5', 3000, { displayFinancialStatus: 'PARTIALLY_REFUNDED' }), ord('#3', 'aya', 500, { cancelledAt: '2026-11-11T10:00:00Z' }),
+    ord('#4', 'Aya', 700, { displayFinancialStatus: 'PENDING' }), ord('#5', 'Ay', 349), ord('#6', 'ayat', 100), ord('#7', 'Aya', 999, { createdAt: '2026-11-23T23:00:00Z' }), ord('#8', null, 80)];
+  // order dates are real here (the fake formatDate answers "today" for every date)
+  const fakeDate = ctx.Utilities.formatDate;
+  ctx.Utilities.formatDate = (d, tz, f) => tz === 'Africa/Cairo' && f === 'yyyy-MM-dd' && Math.abs(Date.now() - d) > 60000 ? new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(d) : fakeDate(d, tz, f);
+  ctx.__today = '2026-11-24'; ctx.__tg = [];
   ctx.tasksMorning();
+  const saved = JSON.parse(props.EVAL_SALES)['2026-11'];
+  check('Evaluation: on day 24 the sales are read from Shopify (note "Aya"; cancelled, unpaid, other words and later days left out)', saved,
+    saved.from === '2026-10-24' && saved.to === '2026-11-23' && saved.sales === 13000 && saved.orders === 2 && saved.left === 2 && saved.unclear.join() === '#5');
   const evTask = sheets.Tasks.rows.find(x => x[9] === 'EVAL-2026-11');
-  check('Evaluation: on day 23 a task is made for her and announced (she re-linked earlier, so only the group gets it now)', [evTask && evTask[1], ctx.__tg.map(x => x.body.text.slice(0, 40))], evTask && evTask[5] === 'open' && grp().some(x => /موعد التقييم الشهري — Mona/.test(x.body.text)));
+  check('Evaluation: and a task is made to type the rest', evTask && evTask[1], evTask && evTask[5] === 'open' && grp().some(x => /موعد التقييم الشهري — Mona/.test(x.body.text)));
   ctx.tasksMorning();
-  check('Evaluation: the reminder is made once', sheets.Tasks.rows.filter(x => x[9] === 'EVAL-2026-11').length, sheets.Tasks.rows.filter(x => x[9] === 'EVAL-2026-11').length === 1);
-  r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: { conv: '58', posts: '4', stories: '4', rate: '95.20%', time: '1 hr 15m' } });
+  check('Evaluation: the reminder is made once', 1, sheets.Tasks.rows.filter(x => x[9] === 'EVAL-2026-11').length === 1);
+  r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: { conv: '58' } });
   check('Evaluation: every item must be filled', r, r.ok === false && /every item/.test(r.error));
   r = post({ action: 'evalSave', tpin: '5678', month: '2026-11', values: {} });
   check('Evaluation: another employee cannot fill it', r, r.ok === false);
+  r = post({ action: 'evalSales', tpin: '5678', month: '2026-11' });
+  check('Evaluation: nor read the sales', r, r.ok === false);
   ctx.__tg = [];
-  r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: { conv: '58', posts: '4', stories: '4', rate: '95.20%', time: '1 hr 15m', follows: '48' } });
-  const ev = r.evaluation;
-  check('Evaluation: Aya\'s month -> 1 hr 15m = 75 min achieved, 95.2% < 96.4% not achieved -> 1 of 6 = 17%, target not met, no sanction',
-    ev, r.ok && ev.values.time === 75 && ev.results.map(x => x.achieved ? 1 : 0).join('') === '000010' && ev.pct === 17 && ev.met === false && ev.sanctions.length === 0);
-  check('Evaluation: the result goes to the group with every item', grp().map(x => x.body.text), grp().length === 1 && /تقييم السوشيال ميديا — 2026-11/.test(grp()[0].body.text) && /❌ معدل الرد: 95.2% \/ المستهدف 96.4%/.test(grp()[0].body.text) && /✅ زمن الرد: 75 دقيقة/.test(grp()[0].body.text) && /17% — ❌ لم يحقّق المستهدف/.test(grp()[0].body.text));
-  check('Evaluation: the reminder task is closed when she submits', sheets.Tasks.rows.find(x => x[9] === 'EVAL-2026-11')[5], sheets.Tasks.rows.find(x => x[9] === 'EVAL-2026-11')[5] === 'done');
-  r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: { conv: '80', posts: '2', stories: '9', rate: '97', time: '120', follows: '120' } });
-  check('Evaluation: a second save of the same month replaces it; 4 of 6 = 67% met; posts < 3 and time > 100 flagged',
-    r.evaluation, r.ok && r.evaluation.pct === 67 && r.evaluation.met === true && r.evaluation.sanctions.join() === 'posts,time' && sheets.Evaluations.rows.length === 2);
+  const bad = { conv: '45', rate: '94', time: '1 hr 15m', reach: '27.6K', follows: '48' };
+  r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: bad });
+  let ev = r.evaluation;
+  check('Evaluation: commission 3% to 12,000 + 5% above, half bonuses, first sanction is a warning', ev,
+    r.ok && ev.values.reach === 27600 && ev.pay.commission === 410 && ev.pay.bonus === 80 && ev.pay.penalty === 0 && ev.pay.total === 1490 && ev.sanctions.join() === 'rate,time');
+  check('Evaluation: the group gets the scores, never the money', grp().map(x => x.body.text), grp().length === 1 && /تقييم السوشيال ميديا — 2026-11/.test(grp()[0].body.text) && !/1490|410|1000/.test(grp()[0].body.text));
+  check('Evaluation: the reminder task is closed', 1, sheets.Tasks.rows.find(x => x[9] === 'EVAL-2026-11')[5] === 'done');
+  ctx.__today = '2026-12-24'; ctx.__evalOrders = [];
+  r = post({ action: 'evalSave', tpin: '1234', month: '2026-12', values: bad });
+  check('Evaluation: the second month in a row costs 65 for each item', r.evaluation.pay, r.evaluation.pay.penalty === 130 && r.evaluation.pay.commission === 0);
+  ctx.__today = '2027-01-24';
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: bad });
+  check('Evaluation: from the third month 130 each, at most 200', r.evaluation.pay, r.evaluation.pay.penalty === 200);
+  ctx.__evalFail = true;
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '50', rate: '96', time: '30', reach: '33,000', follows: '50' } });
+  check('Evaluation: Shopify down -> the sales read before are kept; all targets = 400', r.evaluation,
+    r.ok && r.evaluation.pay.commission === 0 && r.evaluation.pay.bonus === 400 && r.evaluation.pay.penalty === 0 && r.evaluation.pct === 100 && sheets.Evaluations.rows.length === 4);
+  ctx.__evalFail = false;
   r = post({ action: 'evalInit', tpin: '1234' });
-  check('Evaluation: she sees this month and her history', r, r.ok && r.allowed && r.current && r.current.pct === 67 && r.history.length === 1);
+  check('Evaluation: she sees this month and her history', r, r.ok && r.allowed && r.current && r.current.pct === 100 && r.history.length === 3);
+  // ---- Meta numbers
+  props.META_TOKEN = 'EAAsecret';
+  const at = (d) => d + '+0000', mMsg = (d, who) => ({ created_time: at(d), from: { id: who } });
+  const series = (n) => ({ data: [{ values: [{ value: n }] }] }), fbPost = (id, link, n) => ({ id, permalink_url: link, permalink: link, timestamp: at(yr + '-01-05T10:00:00'), insights: { data: [{ values: [{ value: n }] }] } });
+  let denyTalks = false, yr = '2026';   // a past period first: the answers do not depend on the computer's clock
+  ctx.__meta = (url) => {
+    if (/\/me\?/.test(url)) return { id: 'PG', instagram_business_account: { id: 'IG' } };
+    if (/\/conversations\?/.test(url)) return denyTalks ? { error: { message: '(#200) Requires Advanced Access' } } : { data: /messenger/.test(url) ? [{ updated_time: at(yr + '-01-05T12:00:00'), messages: { data: [
+      mMsg(yr + '-01-05T10:00:00', 'C'), mMsg(yr + '-01-05T10:00:03', 'PG'), mMsg(yr + '-01-05T10:20:00', 'PG'), mMsg(yr + '-01-06T10:00:00', 'C'), mMsg(yr + '-01-06T10:40:00', 'PG'), mMsg(yr + '-01-08T10:00:00', 'C')] } }] : [] };
+    if (/page_messages_new/.test(url)) return series(7);
+    if (/page_daily_follows/.test(url)) return series(30);
+    if (/page_daily_unfollows/.test(url)) return series(5);
+    if (/follows_and_unfollows/.test(url)) return { data: [{ total_value: { breakdowns: [{ results: [{ dimension_values: ['FOLLOWER'], value: 12 }, { dimension_values: ['NON_FOLLOWER'], value: 2 }] }] } }] };
+    if (/published_posts/.test(url)) return { data: [fbPost('PG_1', 'https://www.facebook.com/PG_1', 900), fbPost('PG_2', 'https://www.facebook.com/reel/555/', 20000)] };
+    if (/\/media\?/.test(url)) return { data: [fbPost('m1', 'https://www.instagram.com/p/AUTO/', 800), fbPost('m2', 'https://www.instagram.com/reel/MINE/', 14000)] };
+    return { error: { message: 'unknown ' + url } };
+  };
+  const autoRows = [['التاريخ', 'لينك البوست'], ['x', 'https://www.facebook.com/PG_1'], ['x', 'https://www.instagram.com/p/AUTO/']];
+  const realOpen = ctx.SpreadsheetApp.openById;
+  ctx.SpreadsheetApp.openById = (id) => id === 'SOCIAL' ? { getSheets: () => [{ getLastRow: () => autoRows.length, getLastColumn: () => 2, getRange: () => ({ getValues: () => autoRows }) }] } : realOpen.call(ctx.SpreadsheetApp, id);
+  props.SOCIAL_SHEET_ID = 'SOCIAL';
+  let m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
+  check('Meta: rate, median time (an instant auto reply ignored), conversations, follows of both, reach without automatic posts', m.values,
+    m.values.rate === 66.7 && m.values.time === 30 && m.values.conv === 1 && m.values.follows === 45 && m.values.reach === 34000 && !Object.keys(m.errors).length);
+  denyTalks = true;
+  m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
+  check('Meta: messages refused -> rate and time are typed with the reason, conversations from Messenger insights', m,
+    m.values.rate === undefined && /Advanced Access/.test(m.errors.time) && m.values.conv === 7 && m.messengerOnly && m.values.reach === 34000);
+  const onePage = ctx.__meta, seen = [];
+  ctx.__meta = (url, o) => { seen.push(o.headers.Authorization); return /me\/accounts/.test(url) ? { data: [{ id: 'PG', access_token: 'PAGETOKEN' }] } : onePage(url, o); };
+  m = ctx.evalMeta_({ from: '2025-12-24', to: '2026-01-23' });
+  check('Meta: a system user token -> the page\'s own token is used', m.values, m.values.reach === 34000 && seen[0] === 'Bearer EAAsecret' && seen.slice(1).every(a => a === 'Bearer PAGETOKEN'));
+  ctx.__meta = onePage;
+  check('Meta: the token is in the header only', 1, fetches.filter(f => /graph\.facebook/.test(f.url)).every(f => !/EAAsecret/.test(f.url)));
+  denyTalks = false; yr = '2027'; sheets.Evaluations.rows.length = 1; sheets.Tasks.rows = sheets.Tasks.rows.filter((x, i) => !i || x[9] !== 'EVAL-2027-01');
+  ctx.__today = '2027-01-24';
+  ctx.evalReminder_('2027-01-24');
+  r = post({ action: 'evalInit', tpin: '1234' });
+  check('Meta: everything read on day 24 -> the month is filled by itself, no task', r.current,
+    r.current && r.current.submittedBy === 'Automatic' && r.current.values.reach === 34000 && r.current.pay.typed.length === 0 && !sheets.Tasks.rows.some(x => x[9] === 'EVAL-2027-01'));
+  r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { rate: '99' } });
+  check('Meta: a number changed by hand is marked, the rest stay as read', r.evaluation, r.ok && r.evaluation.values.reach === 34000 && r.evaluation.pay.typed.join() === 'rate');
+  delete props.META_TOKEN; delete props.SOCIAL_SHEET_ID; ctx.SpreadsheetApp.openById = realOpen;
+  ctx.Utilities.formatDate = fakeDate; ctx.__today = '2026-11-23';
 
   // ---- Unloading bonus (owner, 2026-12-16): weight of everything + count of big packages (>= 2 kg, not cans / pouches)
   const bc = (it) => ctx.bonusCalc_([Object.assign({ units: 1, tags: [], type: '' }, it)], ctx.bonusConfig_());
