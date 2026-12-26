@@ -926,6 +926,7 @@
     'Response rate': 'معدل الرد',
     'Response time': 'زمن الرد',
     'Net follows': 'صافي المتابعين الجدد',
+    'Group shares': 'مشاركات المجموعات',
     'Choose who fills the evaluation first': 'حدّد أولًا من يملأ التقييم',
     'Fill in every item': 'املأ كل البنود',
     'The pass mark must be between 1 and 100': 'يجب أن تكون نسبة النجاح بين 1 و100',

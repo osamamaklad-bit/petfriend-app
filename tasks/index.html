@@ -491,10 +491,10 @@
     const prev = new Date(ev.month + '-15T12:00:00'); prev.setMonth(prev.getMonth() - 1);
     const pm = prev.toISOString().slice(0, 7);
     const v = await form(T('Monthly evaluation'), [{ key: 'month', label: 'Month', type: 'select', options: [[ev.month, monthName(ev.month), true], [pm, monthName(pm), true]], value: ev.month }]
-      .concat(cfg.items.map((it) => ({ key: 'i_' + it.key, label: it.name, value: cur && cur.values[it.key] != null ? String(cur.values[it.key]) : ev.meta && ev.meta.values[it.key] != null ? String(ev.meta.values[it.key]) : '', required: true, data: true,
+      .concat(cfg.items.filter((it) => !it.from || it.from <= ev.month).map((it) => ({ key: 'i_' + it.key, label: it.name, value: cur && cur.values[it.key] != null ? String(cur.values[it.key]) : ev.meta && ev.meta.values[it.key] != null ? String(ev.meta.values[it.key]) : '', required: true, data: true,
         hint: T('Target') + ': ' + unitText(it, it.target) + (it.unit === 'minutes' ? ' · ' + T('minutes, or like 1:15') : it.unit === 'percent' ? ' · ' + T('a number, like 95.2') : '') }))));
     if (!v) return;
-    const values = {}; cfg.items.forEach((it) => { values[it.key] = v['i_' + it.key]; });
+    const values = {}; cfg.items.forEach((it) => { if (v['i_' + it.key] !== undefined) values[it.key] = v['i_' + it.key]; });
     await run('Saving...', async function () {
       const r = await api({ action: 'evalSave', month: v.month, values: values });
       await load(true);

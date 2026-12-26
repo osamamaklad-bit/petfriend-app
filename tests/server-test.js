@@ -1406,9 +1406,11 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Evaluation: only the manager sets it up', r, r.ok === false && /Only the manager/.test(r.error));
   r = tp({ action: 'evalInit' });
   const shape = r.config.items.map(i => i.key + ':' + i.target + '/' + i.half + '/' + i.sanction + '/' + i.bonus).join();
-  check('Evaluation: default items of the scheme', shape, shape === 'rate:96/95/95/120,time:90/135/180/120,conv:50/40/null/80,reach:21500/17000/11000/40,follows:50/40/null/40' && r.config.day === 24);
+  check('Evaluation: default items of the scheme', shape, shape === 'rate:96/95/95/120,time:90/135/180/120,conv:50/40/null/80,reach:21500/17000/11000/40,follows:50/40/null/40,shares:1200/1000/1000/80' && r.config.day === 24);
   r = tp({ action: 'evalConfig', config: { employeeId: mona.id, day: 24, pass: 66, salary: '1,000' } });
-  check('Evaluation: manager chooses who fills it and types the salary', r, r.ok && r.config.employeeId === mona.id && r.config.salary === 1000 && r.config.items.length === 5);
+  check('Evaluation: manager chooses who fills it and types the salary', r, r.ok && r.config.employeeId === mona.id && r.config.salary === 1000 && r.config.items.length === 6);
+  // the scoring checks below are about the first five items: group shares are checked on their own further down
+  const noShares = JSON.parse(props.EVAL_CONFIG); noShares.items[5].from = '2099-01'; props.EVAL_CONFIG = JSON.stringify(noShares);
   const ord = (name, note, amount, extra) => Object.assign({ name: name, note: note, createdAt: '2026-11-10T10:00:00Z', cancelledAt: null, displayFinancialStatus: 'PAID', currentSubtotalPriceSet: { shopMoney: { amount: String(amount) } } }, extra || {});
   ctx.__evalOrders = [ord('#1', 'Aya', 10000), ord('#2', 'AYA\nafter 5', 3000, { displayFinancialStatus: 'PARTIALLY_REFUNDED' }), ord('#3', 'aya', 500, { cancelledAt: '2026-11-11T10:00:00Z' }),
     ord('#4', 'Aya', 700, { displayFinancialStatus: 'PENDING' }), ord('#5', 'Ay', 349), ord('#6', 'ayat', 100), ord('#7', 'Aya', 999, { createdAt: '2026-11-23T23:00:00Z' }), ord('#8', null, 80)];
@@ -1528,7 +1530,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Review: an old proposal is refused', r, r.ok === false && /changed/.test(r.error));
   r = tp({ action: 'evalReview', through: '2027-04', accept: true });
   r = tp({ action: 'evalInit' });
-  check('Review: approved -> new targets, not asked again', r.config.items.map(i => i.target).join(), r.config.items.map(i => i.target).join() === '96,99,55,21500,45' && r.review === null);
+  check('Review: approved -> new targets, not asked again', r.config.items.map(i => i.target).join(), r.config.items.map(i => i.target).join() === '96,99,55,21500,45,1200' && r.review === null);
   r = fill('2027-04', strong('60'));
   check('Review: a saved month keeps its old targets', r.evaluation.results.map(x => x.target).join(), r.evaluation.results.map(x => x.target).join() === '96,90,50,21500,50');
   r = fill('2027-05', strong('60'));
@@ -1539,13 +1541,27 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   r = tp({ action: 'evalInit' });
   check('Review: kept -> targets stay and these months are not asked again', r.config.items[2].target, r.config.items[2].target === 55 && r.review === null);
   const old = JSON.parse(keptCfg);
-  old.v = 3; old.salary = 1000;
+  old.v = 3; old.salary = 1000; old.items = old.items.filter(i => i.key !== 'shares');
   old.items.forEach(i => { if (i.key === 'time') Object.assign(i, { target: 30, half: 45, sanction: 60 }); if (i.key === 'reach') Object.assign(i, { target: 33000, half: 26500, sanction: 16500 }); if (i.key === 'conv') i.target = 44; });
   props.EVAL_CONFIG = JSON.stringify(old);
   r = tp({ action: 'evalInit' });
   const moved = r.config.items.map(i => i.target + '/' + i.half + '/' + i.sanction).join();
-  check('Evaluation: saved settings take the new time and reach limits, the rest stay', moved, r.config.v === 4 && r.config.salary === 1000 &&
-    moved === '96/95/95,90/135/180,44/40/null,21500/17000/11000,50/40/null');
+  check('Evaluation: saved settings take the new time and reach limits, the rest stay', moved, r.config.v === 5 && r.config.salary === 1000 &&
+    moved === '96/95/95,90/135/180,44/40/null,21500/17000/11000,50/40/null,1200/1000/1000');
+  // ---- group shares (from the 2027-01 evaluation)
+  const withShares = JSON.parse(keptCfg); withShares.items[5].from = '2027-01'; props.EVAL_CONFIG = JSON.stringify(withShares);
+  sheets.Evaluations.rows.length = 1;
+  const five = { conv: '50', rate: '96', time: '90', reach: '21,500', follows: '50' };
+  r = fill('2026-12', five);
+  check('Shares: not asked for a month before they started', r.evaluation, r.ok && r.evaluation.results.length === 5);
+  r = fill('2027-01', five);
+  check('Shares: asked from 2027-01', r, r.ok === false && /every item/.test(r.error));
+  r = fill('2027-01', Object.assign({ shares: '1,100' }, five));
+  const sh = r.evaluation && r.evaluation.results[5];
+  check('Shares: between 1,000 and 1,200 -> half bonus, no sanction', sh, sh && sh.half && sh.bonus === 40 && !sh.sanction);
+  r = fill('2027-01', Object.assign({ shares: '999' }, five));
+  check('Shares: under 1,000 -> past the sanction limit', r.evaluation.results[5], r.evaluation.results[5].sanction && r.evaluation.results[5].bonus === 0);
+  sheets.Evaluations.rows.length = 1;
   props.EVAL_CONFIG = keptCfg;
   ctx.Utilities.formatDate = fakeDate; ctx.__today = '2026-11-23';
 
