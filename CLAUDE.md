@@ -460,14 +460,15 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   writer's own follow-up sets it back to open) → closed (by hand, no group message). Files: `reqFiles` (thumbnails,
   names) and `reqFile` (one file as data, only ids kept in that note). Closed notes stay in the list 90 days.
 - Monthly evaluation (Tasks tab, "Evaluation"; owner, 2026-12-25; actions `evalInit`, `evalSave`, `evalSales`,
-  `evalConfig`; sheet `Evaluations`, one row per month; settings in Script Property `EVAL_CONFIG`, version `v: 4`): the
+  `evalConfig`; sheet `Evaluations`, one row per month; settings in Script Property `EVAL_CONFIG`, version `v: 5`): the
   social media employee. On `day` (24) `tasksMorning` reads their sales from Shopify (`evalSales_`: orders whose note
   starts with `code` "Aya", from the 24th of the month before to the 23rd; paid, not cancelled, current subtotal; notes
   only "A" / "Ay" are listed, not counted; saved in `EVAL_SALES`) and makes the task to type the rest (Meta numbers, no
   source in the app): response rate (96, half 95, sanction below 95, 120 EGP), response time in minutes (90, half 135,
   sanction above 180, 120), conversations (50, half 40, 80), reach
-  (21500, half 17000, sanction below 11000, 40), net follows (50, half 40, 40). Commission 2% up to 12,000 and
-  3% above (owner, 2026-12-25). A sanction is a warning the first month, then 65, then 130 for months in a row, at most 200. The basic
+  (21500, half 17000, sanction below 11000, 40), net follows (50, half 40, 40), group shares (from the 2027-01 evaluation; typed by hand: shares of our posts to
+  Facebook groups; 1200, half 1000, sanction below 1000, 80; an item's `from` month keeps it out of earlier months). Commission 2% up to 12,000 and
+  3% above (owner, 2026-12-25). A sanction costs 65 the first month (no warning month, owner 2026-12-26), then 130 for months in a row, at most 200. The basic
   salary is typed by the manager in the app (the repository is public: never write it in code). Money is shown in the
   app only (the manager and that employee); the group gets the scores.
   Meta (`evalMeta_`, Script Property `META_TOKEN`: a Page token or a
@@ -476,8 +477,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   wait (owner, 2026-12-25) of the first message after 6 quiet hours, not of every line of a live chat; `detail` shows the counts for the
   latest month), follows,
   and reach from Page Insights (owner, 2026-12-25: `page_total_media_view_unique` 28 days + Instagram `reach`; ads and
-  automatic posts are inside, Meta cannot take them out there). What Meta refuses is typed (values changed by hand are tagged); when all
-  five are read on day 24 the month is saved by itself. First real reading 2026-12-25. Result = the average of each item's value / target (response time: target / value),
+  automatic posts are inside, Meta cannot take them out there). What Meta refuses is typed (values changed by hand are tagged); when every
+  item of the month is read on day 24 the month is saved by itself. First real reading 2026-12-25. Result = the average of each item's value / target (response time: target / value),
   each capped at 150% (owner, 2026-12-25), `pass` 66%; the bonus is paid only
   when it is met (owner, 2026-12-25; `held` keeps what was not paid), commission and penalty do not depend on it.
   Target review (owner, 2026-12-25; `evalReview_`, action `evalReview`): every 3 saved months (current scheme) an item

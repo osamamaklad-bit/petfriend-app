@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-25.7';
+const SERVER_VERSION = '2026-12-26.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3933,24 +3933,27 @@ function sharedPasses_(r, who) {
  *   starts with their code, "Aya"), for the period from that day of the month before to the day before it.
  * - Typed in the app (Meta has these numbers, the app does not): conversations, response rate, response time, reach,
  *   net follows. Each item pays its bonus at the target, half of it at the "half" limit; an item past its sanction limit
- *   is a warning the first month, then step1, then step2 EGP for each month in a row, at most cap a month.
+ *   costs step1 EGP the first month (no warning month: owner, 2026-12-26), then step2 for each month in a row, at most cap a month.
  * - Commission: rate1 % of sales up to tier, rate2 % above it. Pay = salary + commission + bonus - penalty.
  * Settings are edited by the manager in the app (Script Property EVAL_CONFIG; the salary is never in the code).
  * Money stays in the app: the group gets the scores only. Sheet "Evaluations": one row per month.
  * ===================================================================================== */
 TASK_SHEETS.Evaluations = ['Id', 'Month', 'EmployeeId', 'Name', 'SubmittedAt', 'SubmittedBy', 'Values', 'Results', 'Pct', 'Met', 'Sanctions', 'Pay'];
-const EVAL_DEFAULT = { v: 4, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 2, tier: 12000, rate2: 3, step1: 65, step2: 130, cap: 200, items: [
+const EVAL_DEFAULT = { v: 5, employeeId: '', day: 24, pass: 66, code: 'Aya', salary: 0, rate1: 2, tier: 12000, rate2: 3, step1: 65, step2: 130, cap: 200, items: [
   { key: 'rate', name: 'Response rate', nameAr: 'معدل الرد', unit: 'percent', better: 'higher', target: 96, half: 95, sanction: 95, bonus: 120 },
   { key: 'time', name: 'Response time', nameAr: 'زمن الرد', unit: 'minutes', better: 'lower', target: 90, half: 135, sanction: 180, bonus: 120 },
   { key: 'conv', name: 'Conversations started', nameAr: 'المحادثات الجديدة', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 80 },
   { key: 'reach', name: 'Reach', nameAr: 'الوصول', unit: 'count', better: 'higher', target: 21500, half: 17000, sanction: 11000, bonus: 40 },
-  { key: 'follows', name: 'Net follows', nameAr: 'صافي المتابعين الجدد', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 40 }
+  { key: 'follows', name: 'Net follows', nameAr: 'صافي المتابعين الجدد', unit: 'count', better: 'higher', target: 50, half: 40, sanction: null, bonus: 40 },
+  // shares of our posts to Facebook groups, typed by hand (Meta gives no such count). At least 1,000 a month (owner,
+  // 2026-12-26); it starts with the month whose period had not ended when it was asked for.
+  { key: 'shares', name: 'Group shares', nameAr: 'مشاركات المجموعات', unit: 'count', better: 'higher', target: 1200, half: 1000, sanction: 1000, bonus: 80, from: '2027-01' }
 ] };
 const EVAL_MONEY = ['salary', 'rate1', 'tier', 'rate2', 'step1', 'step2', 'cap'];
 /* The targets are reviewed every 3 saved months (owner, 2026-12-25): an item reached 110% or more on average gets a target
  * 10% harder, under 70% 10% easier but never easier than its floor. The response rate stays (it cannot pass 100%). The
  * manager approves before anything changes. */
-const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 135, conv: 40, reach: 17000, follows: 40 } };
+const EVAL_REVIEW = { months: 3, up: 110, down: 70, step: 0.1, floor: { time: 135, conv: 40, reach: 17000, follows: 40, shares: 1000 } };
 Object.assign(TASK_ACTIONS, {
   evalInit: function (r, who) { return evalInit_(who); },
   evalSave: function (r, who) { return evalSave_(r, who); },
@@ -3965,10 +3968,14 @@ function evalConfig_() {
     if (c && c.v === 2) { c.v = 3; if (c.rate1 == 3 && c.rate2 == 5) { c.rate1 = d.rate1; c.rate2 = d.rate2; } }   // commission is now 2% and 3% (owner, 2026-12-25)
     // response time is judged by the mean: its limits and reach's changed with it (owner, 2026-12-25)
     if (c && c.v === 3) {
-      c.v = d.v;
+      c.v = 4;
       (c.items || []).forEach(function (it) {
         d.items.forEach(function (x) { if (x.key === it.key && (x.key === 'time' || x.key === 'reach')) { it.target = x.target; it.half = x.half; it.sanction = x.sanction; } });
       });
+    }
+    if (c && c.v === 4) {
+      c.v = d.v;
+      c.items = (c.items || []).concat(d.items.filter(function (x) { return x.key === 'shares'; }));
     }
     if (c && c.v === d.v) {
       // the names are the app's (reach is no longer "unpaid"), the numbers are the manager's
@@ -4243,7 +4250,7 @@ function evalScore_(cfg, values, rows, month) {
       bonus: ok ? Number(it.bonus) || 0 : half ? (Number(it.bonus) || 0) / 2 : 0, penalty: 0, streak: 0 };
     if (sanction) {
       out.streak = evalStreak_(rows, month, it.key);
-      out.penalty = out.streak === 1 ? 0 : Number(out.streak === 2 ? cfg.step1 : cfg.step2) || 0;
+      out.penalty = Number(out.streak === 1 ? cfg.step1 : cfg.step2) || 0;
     }
     // how far the item got, for the month's percentage: above the target lifts it, up to 150% (owner, 2026-12-25)
     const t = Number(it.target), r = !(t > 0) ? (ok ? 1 : 0) : it.better === 'lower' ? (v > 0 ? t / v : 1.5) : v / t;
@@ -4277,7 +4284,7 @@ function evalReview_(cfg, rows) {
     const pct = Math.round(values.reduce(function (a, v) { return a + Math.max(0, Math.min(1.5, lower ? (v > 0 ? t / v : 1.5) : v / t)); }, 0) / values.length * 100);
     const harder = pct >= R.up;
     if (!harder && pct >= R.down) return;
-    const unit = it.key === 'reach' ? 100 : 1;
+    const unit = it.key === 'reach' || it.key === 'shares' ? 100 : 1;
     let next = Math.round(t * (harder === lower ? 1 - R.step : 1 + R.step) / unit) * unit;
     if (!harder) next = lower ? Math.min(next, floor) : Math.max(next, floor);
     if (harder ? (lower ? next >= t : next <= t) : (lower ? next <= t : next >= t)) return;   // already at the floor
@@ -4309,7 +4316,11 @@ function evalDecide_(r, who) {
   return { ok: true };
 }
 /** The settings a month is judged by. */
-function evalFor_(cfg, month) { return cfg.prev && month <= cfg.prev.through ? Object.assign({}, cfg, { items: cfg.prev.items }) : cfg; }
+function evalFor_(cfg, month) {
+  const items = cfg.prev && month <= cfg.prev.through ? cfg.prev.items : cfg.items;
+  // an item added later does not count for the months before it
+  return Object.assign({}, cfg, { items: items.filter(function (it) { return !it.from || it.from <= month; }) });
+}
 function evalOut_(x) {
   const j = function (v) { try { return JSON.parse(v || 'null'); } catch (e) { return null; } };
   return { id: x.Id, month: x.Month, employeeId: x.EmployeeId, name: x.Name, submittedAt: x.SubmittedAt ? new Date(x.SubmittedAt).toISOString() : '',
@@ -4427,7 +4438,7 @@ function evalReminder_(ymd) {
   const meta = evalMetaFetch_(cfg, month);
   if (tRows_('Evaluations').some(function (x) { return x.Month === month; })) return false;
   // everything read by itself: the month is filled, nothing to type
-  if (sales && meta && cfg.items.every(function (it) { return meta.values[it.key] !== undefined; })) {
+  if (sales && meta && evalFor_(cfg, month).items.every(function (it) { return meta.values[it.key] !== undefined; })) {
     evalSave_({ month: month, values: {} }, { manager: true, name: 'Automatic' });
     return true;
   }
