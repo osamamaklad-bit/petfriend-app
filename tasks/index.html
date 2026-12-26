@@ -352,10 +352,12 @@
   function metaRows(c, cfg, m) {
     if (!m) return;
     cfg.items.forEach(function (it) {
+      if (it.from && it.from > state.ev.month) return;
       if (m.values[it.key] !== undefined) kvRow(c, it.name, unitText(it, m.values[it.key]));
       else if (m.errors[it.key]) { kvRow(c, it.name, T('Type it'), 'warn'); const why = el('div', 'who', m.errors[it.key], true); why.dir = 'ltr'; c.appendChild(why); }
     });
     const d = m.detail || {};
+    if (d.posts && cfg.items.some((it) => it.key === 'shares' && !(it.from > state.ev.month))) kvRow(c, 'Posts counted for shares', String(d.posts));
     if (d.reach) kvRow(c, 'Reach (Facebook / Instagram)', d.reach.fb + ' / ' + d.reach.ig);
     if (d.talks) {
       kvRow(c, 'Conversations read', String(d.talks.chats));
