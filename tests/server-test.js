@@ -1436,16 +1436,16 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   const bad = { conv: '45', rate: '94', time: '3 hr 15m', reach: '17.6K', follows: '48' };
   r = post({ action: 'evalSave', tpin: '1234', month: '2026-11', values: bad });
   let ev = r.evaluation;
-  check('Evaluation: commission 2% to 12,000 + 3% above, half bonuses, first sanction is a warning', ev,
-    r.ok && ev.values.reach === 17600 && ev.pay.commission === 270 && ev.pay.bonus === 80 && ev.pay.held === 0 && ev.pay.penalty === 0 && ev.pay.total === 1350 && ev.pct === 82 && ev.sanctions.join() === 'rate,time');
+  check('Evaluation: commission 2% to 12,000 + 3% above, half bonuses, the first sanction costs 65 at once', ev,
+    r.ok && ev.values.reach === 17600 && ev.pay.commission === 270 && ev.pay.bonus === 80 && ev.pay.held === 0 && ev.pay.penalty === 130 && ev.pay.total === 1220 && ev.pct === 82 && ev.sanctions.join() === 'rate,time');
   check('Evaluation: the group gets the scores, never the money', grp().map(x => x.body.text), grp().length === 1 && /تقييم السوشيال ميديا — 2026-11/.test(grp()[0].body.text) && !/1350|270|1000/.test(grp()[0].body.text));
   check('Evaluation: the reminder task is closed', 1, sheets.Tasks.rows.find(x => x[9] === 'EVAL-2026-11')[5] === 'done');
   ctx.__today = '2026-12-24'; ctx.__evalOrders = [];
   r = post({ action: 'evalSave', tpin: '1234', month: '2026-12', values: bad });
-  check('Evaluation: the second month in a row costs 65 for each item', r.evaluation.pay, r.evaluation.pay.penalty === 130 && r.evaluation.pay.commission === 0);
+  check('Evaluation: the second month in a row costs 130 for each item, at most 200', r.evaluation.pay, r.evaluation.pay.penalty === 200 && r.evaluation.pay.commission === 0);
   ctx.__today = '2027-01-24';
   r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: bad });
-  check('Evaluation: from the third month 130 each, at most 200', r.evaluation.pay, r.evaluation.pay.penalty === 200);
+  check('Evaluation: and stays there the third month', r.evaluation.pay, r.evaluation.pay.penalty === 200);
   ctx.__evalFail = true;
   r = post({ action: 'evalSave', tpin: '1234', month: '2027-01', values: { conv: '50', rate: '96', time: '90', reach: '21,500', follows: '50' } });
   check('Evaluation: Shopify down -> the sales read before are kept; all targets = 400', r.evaluation,

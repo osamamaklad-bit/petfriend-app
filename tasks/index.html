@@ -502,7 +502,7 @@
     });
   }
   const MONEY = [['salary', 'Basic salary'], ['tier', 'Higher commission above (EGP)'], ['rate1', 'Commission (%)'], ['rate2', 'Higher commission (%)'],
-    ['step1', 'Penalty, second month in a row'], ['step2', 'Penalty, third month and after'], ['cap', 'Most penalty in a month']];
+    ['step1', 'Penalty, first month'], ['step2', 'Penalty, second month in a row and after'], ['cap', 'Most penalty in a month']];
   async function editEvalConfig() {
     const cfg = state.ev.config;
     const fields = [

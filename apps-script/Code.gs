@@ -3933,7 +3933,7 @@ function sharedPasses_(r, who) {
  *   starts with their code, "Aya"), for the period from that day of the month before to the day before it.
  * - Typed in the app (Meta has these numbers, the app does not): conversations, response rate, response time, reach,
  *   net follows. Each item pays its bonus at the target, half of it at the "half" limit; an item past its sanction limit
- *   is a warning the first month, then step1, then step2 EGP for each month in a row, at most cap a month.
+ *   costs step1 EGP the first month (no warning month: owner, 2026-12-26), then step2 for each month in a row, at most cap a month.
  * - Commission: rate1 % of sales up to tier, rate2 % above it. Pay = salary + commission + bonus - penalty.
  * Settings are edited by the manager in the app (Script Property EVAL_CONFIG; the salary is never in the code).
  * Money stays in the app: the group gets the scores only. Sheet "Evaluations": one row per month.
@@ -4250,7 +4250,7 @@ function evalScore_(cfg, values, rows, month) {
       bonus: ok ? Number(it.bonus) || 0 : half ? (Number(it.bonus) || 0) / 2 : 0, penalty: 0, streak: 0 };
     if (sanction) {
       out.streak = evalStreak_(rows, month, it.key);
-      out.penalty = out.streak === 1 ? 0 : Number(out.streak === 2 ? cfg.step1 : cfg.step2) || 0;
+      out.penalty = Number(out.streak === 1 ? cfg.step1 : cfg.step2) || 0;
     }
     // how far the item got, for the month's percentage: above the target lifts it, up to 150% (owner, 2026-12-25)
     const t = Number(it.target), r = !(t > 0) ? (ok ? 1 : 0) : it.better === 'lower' ? (v > 0 ? t / v : 1.5) : v / t;

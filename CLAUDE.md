@@ -468,7 +468,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   sanction above 180, 120), conversations (50, half 40, 80), reach
   (21500, half 17000, sanction below 11000, 40), net follows (50, half 40, 40), group shares (from the 2027-01 evaluation; typed by hand: shares of our posts to
   Facebook groups; 1200, half 1000, sanction below 1000, 80; an item's `from` month keeps it out of earlier months). Commission 2% up to 12,000 and
-  3% above (owner, 2026-12-25). A sanction is a warning the first month, then 65, then 130 for months in a row, at most 200. The basic
+  3% above (owner, 2026-12-25). A sanction costs 65 the first month (no warning month, owner 2026-12-26), then 130 for months in a row, at most 200. The basic
   salary is typed by the manager in the app (the repository is public: never write it in code). Money is shown in the
   app only (the manager and that employee); the group gets the scores.
   Meta (`evalMeta_`, Script Property `META_TOKEN`: a Page token or a
