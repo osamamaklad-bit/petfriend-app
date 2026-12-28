@@ -19,6 +19,10 @@ function sheet(name) { return sheets[name] || (sheets[name] = { rows: [], name,
   getParent: () => ({ getName: () => 'Test sheet' }) }); }
 function shopifyAnswer(url, body, headers) {
   const q = body.query;
+  if (/PosReturnItem/.test(q)) { ctx.__prQ = body.variables.q; return { data: { productVariants: { nodes: ctx.__prItems || [] } } }; }
+  if (/PosReturnOrders/.test(q)) { ctx.__prOrdersQ = body.variables.q; const p = Number(body.variables.after || 0), pages = ctx.__prPages; return { data: { orders: { pageInfo: { hasNextPage: p < pages.length - 1, endCursor: String(p + 1) }, nodes: pages[p] } } }; }
+  if (/query PosReturnable\(/.test(q)) { ctx.__prAsked = (ctx.__prAsked || []).concat([Object.values(body.variables)]); return { data: Object.fromEntries(Object.entries(body.variables).map(([k, id]) => ['r' + k.slice(1), { nodes: ctx.__prRet[id] || [] }])) }; }
+  if (/PosReturnOrder\(/.test(q)) return { data: { order: ctx.__prOrder || null } };
   if (/MarketNotes/.test(q)) { ctx.__noteQ = (ctx.__noteQ || []).concat([body.variables]); if (ctx.__noteFail) return { errors: [{ message: 'boom' }] };
     const v = body.variables, all = ctx.__noteOrders || []; return { data: { orders: { nodes: all.filter(o => !/name:/.test(v.q || '') || v.q.includes(o.name.slice(1))).slice(0, v.n) } } }; }
   if (/EvalOrders/.test(q)) { ctx.__evalQ = body.variables.q; return ctx.__evalFail ? { errors: [{ message: 'boom' }] } : { data: { orders: { pageInfo: { hasNextPage: false }, nodes: ctx.__evalOrders || [] } } }; }
@@ -1013,6 +1017,7 @@ ctx.__cache[ctx.tokKey_('orders')] = 'old';
 r = post({ action: 'getReturnable', key: 'kkk', query: '14211' }); check('Access denied -> fresh token + retry', r, r.ok && ctx.__cache[ctx.tokKey_('orders')] !== 'old');
 ctx.UrlFetchApp.fetch = (url, o) => (url.includes('/graphql.json') && /returnableFulfillments/.test((o && o.payload) || '')) ? { getResponseCode: () => 200, getContentText: () => JSON.stringify({ errors: [{ message: 'Access denied for returnableFulfillments field.' }] }) } : orig(url, o);
 r = post({ action: 'getReturnable', key: 'kkk', query: '14211' }); check('Still denied -> clear error, no endless retry', r, r.ok === false && /Access denied/.test(r.error));
+ctx.UrlFetchApp.fetch = orig;
 ctx.__cache[ctx.tokKey_('pos')] = 'p'; ctx.__cache[ctx.tokKey_('orders')] = 'o';
 ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ctx.tokKey_('orders')] && !ctx.__cache[ctx.tokKey_('pos')]);
 
@@ -2228,6 +2233,49 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   ctx.__mk = { drafts: [], orders: {}, deleted: [], n: 40 };
   r = M('marketCreate', { number: A, lines: [{ variantId: pv.variantId, qty: 1, price: 375 }], shipping: { title: 'Amazon Shipping', price: 26 } });
   check('Mail: created = off the waiting list', r, r.ok && r.total === 401 && M('listOrders').mailNew === 1 && M('marketMailList').orders[0].number === N);
+}
+
+// ---- Returns in the POS: the orders of the last 14 days with the scanned item (owner 2026-12-28)
+{
+  const V = 'gid://shopify/ProductVariant/', li = (...v) => ({ pageInfo: { hasNextPage: false }, nodes: v.map(x => ({ variant: x && { id: V + x } })) });
+  const ord = (n, v, o) => Object.assign({ id: 'O' + n, name: '#' + n, createdAt: '2026-12-20T10:00:00Z', cancelledAt: null, tags: [], displayFinancialStatus: 'PAID', shippingAddress: { name: 'Mona' }, lineItems: li(...v) }, o);
+  const line = (id, v, qty, price) => ({ quantity: qty, fulfillmentLineItem: { id, lineItem: { title: 'Food', variantTitle: '2 kg', variant: { id: V + v }, discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: price } } } } });
+  const ful = (loc, ...lines) => ({ fulfillment: { location: { id: loc } }, returnableFulfillmentLineItems: { nodes: lines } });
+  const find = (code, pin) => post({ action: 'returnFind', pin: pin || props.POS_PIN, code });
+  const shared0 = props.SHARED_PASSES; delete props.SHARED_PASSES;
+  ctx.__prItems = [{ id: V + 1, sku: '0911262', barcode: '6223000000011', barcodes: { nodes: [{ value: '6223000000011' }] } }, { id: V + 9, sku: '91126', barcode: null }];
+  ctx.__prPages = [[ord(20, [1, null], { tags: ['POS'], shippingAddress: null }), ord(19, [2]), ord(18, [1], { cancelledAt: 'x' }), ord(17, [2], { lineItems: { pageInfo: { hasNextPage: true }, nodes: [] } }), ord(16, [1])],
+    [ord(15, [1]), ord(14, [1]), ord(13, [1], { displayFinancialStatus: 'PENDING' })]];
+  ctx.__prRet = { O20: [ful('L1', line('F20', 1, 1, '95.04'), line('F20b', 2, 5, '1.0'))], O17: [ful('L1', line('F17', 1, 2, '100.0'))], O15: [ful('L1', line('F15', 1, 1, '100.0')), ful('L2', line('F15b', 1, 2, '90.0'))], O13: [ful('L1', line('F13', 1, 1, '99.0'))], O14: [ful('L1', line('F14', 1, 0, '99.0'))] };
+  ctx.__prAsked = [];
+  let r = find('911262'), o = (r.data || {}).orders || [];
+  check('POS return: the orders with the item, newest first, on every page', r, r.ok && o.map(x => x.name).join() === '#20,#17,#15,#13' && r.data.partial === false);
+  check('POS return: cancelled orders and orders without the item are not asked about; five in a request', ctx.__prAsked, JSON.stringify(ctx.__prAsked) === '[["O20","O17","O16","O15","O14"],["O13"]]');
+  check('POS return: only shipped orders of the last 14 days', ctx.__prOrdersQ, /^created_at:>=\d{4}-\d\d-\d\d AND \(fulfillment_status:fulfilled OR fulfillment_status:partial\)$/.test(ctx.__prOrdersQ));
+  check('POS return: price paid, POS sale, not paid, two shipments of one order', o, o[0].pos && o[0].need === 1 && o[0].lines[0].price === 95.04 && o[3].paid === 'PENDING' && o[2].need === 3 && o[2].lines.map(l => l.locationId).join() === 'L1,L2' && o[0].title === 'Food - 2 kg');
+  const errs = () => sheets.Errors ? sheets.Errors.getLastRow() : 0, e0 = errs();
+  r = find('91126299'); check('POS return: another code never matches, and is not logged', r, !r.ok && /No product found/.test(r.error) && errs() === e0);
+  check('POS return: wrong pass', 0, find('911262', 'nope').error === 'Wrong PIN');
+
+  const make = x => post(Object.assign({ action: 'returnMake', pin: props.POS_PIN, orderId: 'O15', reason: 'UNWANTED', requestId: 'posret-0001', items: [{ fliId: 'FLI1', qty: 1, locationId: 'L1' }] }, x));
+  ctx.__prOrder = { name: '#15', createdAt: new Date(Date.now() - 5 * 864e5).toISOString() };
+  const n0 = ctx.__returns || 0, d0 = ctx.__disposes || 0;
+  r = make(); check('POS return: made and restocked', r, r.ok && r.data.returnName === '#1001-R1' && r.data.order === '#15' && ctx.__returns === n0 + 1 && ctx.__disposes === d0 + 1);
+  r = make(); check('POS return: sent again (lost answer) = made once', r, r.ok && r.data.returnName === '#1001-R1' && ctx.__returns === n0 + 1);
+  check('POS return: in the Activity log as from the POS', 0, sheets.Activity.rows.some(x => x[2] === 'return' && /"from":"POS"/.test(x[5])));
+  ctx.__prOrder.createdAt = new Date(Date.now() - 20 * 864e5).toISOString();
+  r = make({ requestId: 'posret-0002' }); check('POS return: an older order is refused', r, !r.ok && /older than 14 days/.test(r.error) && ctx.__returns === n0 + 1);
+  r = make({ items: [{ fliId: 'F15', qty: -1 }] }); check('POS return: nothing to return', r, !r.ok && r.error === 'Nothing to return' && errs() === e0);
+  // an employee's own pass needs POS and Returns
+  const boss = b => post(Object.assign({ tpin: props.MANAGER_PIN }, b));
+  const who = boss({ action: 'staffSave', staff: { name: 'Cashier', pin: 'cash-77' } }), id = boss({ action: 'permsInit' }).staff.find(x => x.name === 'Cashier').id;
+  boss({ action: 'permsSave', id, perms: ['pos'] });
+  r = find('911262', 'cash-77'); check('POS return: an employee without the Returns permission is refused', r, !r.ok && /permission/.test(r.error) && post({ action: 'today', pin: 'cash-77' }).ok);
+  boss({ action: 'permsSave', id, perms: ['returns'] });
+  check('POS return: nor one without the POS permission', 0, /permission/.test(find('911262', 'cash-77').error));
+  boss({ action: 'permsSave', id, perms: ['pos', 'returns'] });
+  check('POS return: with both it opens', 0, find('911262', 'cash-77').ok);
+  if (shared0) props.SHARED_PASSES = shared0;
 }
 
 // ---- shipment tracking for customer service (owner, 2026-12-28)
