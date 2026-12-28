@@ -32,7 +32,7 @@
   window.pfCan = function (perm) { var m = me(); return !m || !Array.isArray(m.perms) || m.perms.indexOf(perm) !== -1; };
   // the permission each page needs (any one); a page not listed is open to everyone (home, their own tasks)
   var TABS = { pos: ['pos'], check: ['check'], orders: ['fulfill', 'returns'], receive: ['receive'], picklist: ['picklist'],
-    shipments: ['shipments'], returns: ['retships'], customers: ['customers'], dashboard: ['dashboard'] };
+    shipments: ['shipments'], returns: ['retships'], customers: ['customers'], tracking: ['customers'], dashboard: ['dashboard'] };
   window.pfCanTab = function (t) { return !TABS[t] || TABS[t].some(window.pfCan); };
 
   // ---------- changes ----------
@@ -91,7 +91,7 @@
     permStyle();
     var d = el('dialog', 'pfset pfperm'), form = el('form'), state = el('p', 'hint', 'Loading...'), err = el('p', 'err');
     form.appendChild(el('h2', '', 'Order e-mail reader')); form.appendChild(state); state.setAttribute('role', 'status');
-    var l = el('label', '', 'The key of the reader'), i = el('input'); i.type = 'password'; i.id = 'pfMailKey'; i.autocomplete = 'off'; i.dir = 'ltr'; l.appendChild(i);
+    var l = el('label', '', 'The key of the reader'), i = el('input'); i.type = 'password'; i.id = 'pfMailKey'; i.autocomplete = 'off'; i.dir = 'ltr'; i.style.cssText = 'width:100%;box-sizing:border-box'; l.appendChild(i);
     l.appendChild(el('small', 'hint', 'The long key in the execution log of the reader script, after running install.')); form.appendChild(l);
     err.hidden = true; err.setAttribute('role', 'alert'); form.appendChild(err);
     var bar = el('div', 'b'); bar.appendChild(button('c', 'Close', function () { d.close(); }));
@@ -114,7 +114,7 @@
     ['Orders', [['fulfill', 'Fulfill orders'], ['market', 'Create Noon / Amazon orders'], ['returns', 'Returns'], ['picklist', 'Pick list']]],
     ['Products', [['check', 'Check a product'], ['receive', 'Receive purchase orders'], ['edit', 'Edit bins, expiry dates and barcodes']]],
     ['Sales and shipping', [['pos', 'POS'], ['shipments', 'Shipments'], ['retships', 'Return shipments']]],
-    ['Office', [['customers', 'Customer service'], ['dashboard', 'Dashboard']]]
+    ['Office', [['customers', 'Customer service and shipment tracking'], ['dashboard', 'Dashboard']]]
   ];
   var ALL = [].concat.apply([], LABELS.map(function (g) { return g[1].map(function (x) { return x[0]; }); }));
   var css = '.pfperm{width:min(560px,calc(100vw - 20px))}.pfperm .hint{margin:0 0 12px;font-size:14px;line-height:1.5}' +

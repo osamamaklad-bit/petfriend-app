@@ -82,7 +82,7 @@ function htmlText(html) {
     .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&amp;/gi, '&').replace(/[ ]*\n[ ]*/g, '\n');
 }
 
-// The same function as orders/market-mail.js (tests/server-test.js checks it is identical): change it there and copy it here.
+// Reads the text of one e-mail (tested by tests/server-test.js).
 // >>> pfMailOrders
 function pfMailOrders(text) {
   var t = String(text || '').replace(/\r\n?/g, '\n').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\u00ad\ufeff\u034f]/g, '').replace(/[\u00a0\u2007\u202f]/g, ' ');

@@ -66,6 +66,30 @@
     document.head.appendChild(s);
   }
 
+  /* ✕ at the top of EVERY window (owner, 2026-12-28): added here when any <dialog> opens, so new windows get it by
+   * themselves. It stays in sight while the window scrolls (top left in Arabic) and does what Esc / Android Back does:
+   * the window's own 'cancel' listener decides (asks about unsaved changes, or waits while busy), otherwise it closes. */
+  function addCloseX(d) {
+    if (d.querySelector(':scope > .pfx')) return;
+    if (!document.getElementById('pfx-css')) {
+      var s = document.createElement('style'); s.id = 'pfx-css';
+      s.textContent = '.pfx{position:sticky;top:6px;height:0;z-index:5;display:flex;justify-content:flex-end;padding:0 6px;background:inherit}' +
+        '.pfx button{flex:none;width:40px;height:40px;margin:0;padding:0;border:2px solid #b9ecf1;border-radius:50%;background:inherit;color:inherit;font:700 18px/1 system-ui,sans-serif;cursor:pointer}' +
+        '.pfx button:focus-visible{outline:3px solid #e3031b;outline-offset:1px}.pfx~form>:first-child{padding-inline-end:40px}' +
+        '@media (prefers-color-scheme:dark){.pfx button{border-color:#27403f}}';
+      document.head.appendChild(s);
+    }
+    var w = document.createElement('div'), b = document.createElement('button');
+    w.className = 'pfx'; b.type = 'button'; b.textContent = '✕'; b.setAttribute('aria-label', 'Close');
+    b.addEventListener('click', function () { if (d.dispatchEvent(new Event('cancel', { cancelable: true })) && d.open) d.close(); });
+    w.appendChild(b); d.insertBefore(w, d.firstChild);
+  }
+  if (window.HTMLDialogElement && HTMLDialogElement.prototype.showModal) {
+    var showModal = HTMLDialogElement.prototype.showModal;
+    // after opening, so the first box of the window gets the focus as before, not the ✕
+    HTMLDialogElement.prototype.showModal = function () { showModal.call(this); addCloseX(this); };
+  }
+
   // The passes of every section, in one Settings window (owner, 2026-12-23), by their name in localStorage
   var PASSES = {
     pin: { label: 'POS pass', numeric: true },

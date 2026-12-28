@@ -36,9 +36,9 @@ today/index.html         Today (daily summary + expiry dates)
 labels.js                barcode label printing (Code 128), used by Receive and Today
 pos/index.html           POS
 orders/index.html        Fulfill + Returns + Receive
-orders/market.js         Shopify orders from Noon / Amazon e-mails or files (review, then create)
+orders/market.js         Shopify orders from Noon / Amazon e-mails (review, then create)
 orders/noon-prices.js    Noon's price file: prices for the Noon orders, and new prices to upload on Noon
-orders/market-mail.js    reads the text of a Noon / Amazon order e-mail
+orders/supplies.js       packing materials received (Purchase orders tab), nothing goes to Shopify
 shipments/index.html     Shipment photos
 apps-script/Code.gs      the ONE Apps Script server for POS, Orders (fulfill + returns) and Shipments
 mail-reader/             separate Apps Script that reads the order e-mails (copied by hand, see below)
