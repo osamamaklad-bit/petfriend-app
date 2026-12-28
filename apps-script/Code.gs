@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-28.1';
+const SERVER_VERSION = '2026-12-28.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -396,7 +396,7 @@ function ordersApi_(r) {
     const who = sectionWho_('Orders', 'APP_KEY', r.key);
     if (!who) return { ok: false, error: 'Wrong app key' };
     needPerm_(who, ORDER_PERMS[r.action]);
-    return ORDER_ACTIONS[r.action](r);
+    return ORDER_ACTIONS[r.action](r, who);
   } catch (err) {
     if (!err.user) logError_('Orders', r.action, err);    // typing mistakes are shown in the app, not logged
     return { ok: false, error: String(err.message || err) };
@@ -3944,6 +3944,147 @@ function sharedPasses_(r, who) {
   if (r.on) P.deleteProperty('SHARED_PASSES'); else P.setProperty('SHARED_PASSES', 'off');
   logActivity_('Tasks', r.on ? 'section passes on' : 'section passes off', '', 0);
   return { ok: true, shared: !sharedOff_() };
+}
+
+/* =====================================================================================
+ * Supplies (Purchase orders tab, "Receive supplies"; owner, 2026-12-28): packing materials received from suppliers, not products
+ * for sale (packaging for Bosta / Amazon / Noon, bags, flyers, tape, cartons, bubble wrap). Nothing goes to Shopify,
+ * its stock or the unloading bonus: only what came in is kept, one row per material, in the sheet Supplies.
+ * The first list of materials is SUPPLY_FIRST; those added or removed in the app are in the sheet SupplyItems.
+ * What is used up is not recorded, so the app never shows a stock balance.
+ * ===================================================================================== */
+Object.assign(TASK_SHEETS, {
+  SupplyItems: ['Id', 'Name', 'Unit', 'Hidden', 'CreatedAt'],
+  Supplies: ['Id', 'ReceiptId', 'At', 'ItemId', 'Name', 'Qty', 'Unit', 'Supplier', 'Note', 'By', 'Cancelled']
+});
+Object.assign(ORDER_ACTIONS, {
+  supplyList: function () { return supplyState_(); },
+  supplyReceive: function (r, who) { return supplyReceive_(r, who); },
+  supplyCancel: function (r, who) { return supplyCancel_(r, who); },
+  supplyItemSave: function (r) { return supplyItemSave_(r); },
+  supplyItemRemove: function (r) { return supplyItemRemove_(r); }
+});
+Object.assign(ORDER_PERMS, { supplyList: 'receive', supplyReceive: 'receive', supplyCancel: 'receive', supplyItemSave: 'receive', supplyItemRemove: 'receive' });
+const SUPPLY_UNITS = { piece: 'قطعة', roll: 'لفة', pack: 'عبوة', carton: 'كرتونة', kg: 'كجم', metre: 'متر' };
+const SUPPLY_FIRST = [
+  { id: 'bosta', name: 'مواد تغليف بوسطة', en: 'Bosta packaging', unit: 'piece' },
+  { id: 'amazon', name: 'مواد تغليف أمازون', en: 'Amazon packaging', unit: 'piece' },
+  { id: 'noon', name: 'مواد تغليف نون', en: 'Noon packaging', unit: 'piece' },
+  { id: 'bags', name: 'أكياس', en: 'Bags', unit: 'piece' },
+  { id: 'flyers', name: 'أكياس شحن (فلايرات)', en: 'Shipping bags (flyers)', unit: 'piece' },
+  { id: 'tape', name: 'شريط لاصق (سكوتش)', en: 'Packing tape', unit: 'roll' },
+  { id: 'cartons', name: 'كراتين', en: 'Cartons', unit: 'piece' },
+  { id: 'bubble', name: 'غلاف فقاعات (بابلز)', en: 'Bubble wrap', unit: 'roll' }
+];
+const SUPPLY_SHOWN = 30;                            // newest receives shown in the app; the sheet keeps all of them
+
+function supplyItems_() {                           // hidden ones too
+  const list = SUPPLY_FIRST.map(function (x) { return Object.assign({ hidden: false }, x); });
+  tRows_('SupplyItems').forEach(function (r) {
+    const x = { id: String(r.Id), name: String(r.Name), en: '', unit: String(r.Unit), hidden: r.Hidden === true, _row: r._row, at: r.CreatedAt };
+    const k = list.map(function (y) { return y.id; }).indexOf(x.id);
+    if (k === -1) list.push(x); else list[k] = Object.assign(x, { en: list[k].en });      // a first one removed in the app
+  });
+  return list;
+}
+function supplyState_() {
+  const rows = tRows_('Supplies'), last = {}, by = {}, out = [];
+  rows.forEach(function (r) {
+    if (r.Cancelled) return;
+    const at = new Date(r.At).toISOString();
+    if (!last[r.ItemId] || at >= last[r.ItemId].at) last[r.ItemId] = { at: at, qty: Number(r.Qty), unit: r.Unit };
+    let g = by[r.ReceiptId];
+    if (!g) { g = by[r.ReceiptId] = { id: r.ReceiptId, at: at, supplier: r.Supplier, note: r.Note, by: r.By, lines: [] }; out.push(g); }
+    g.lines.push({ itemId: r.ItemId, name: r.Name, qty: Number(r.Qty), unit: r.Unit });
+  });
+  return { ok: true,
+    items: supplyItems_().filter(function (x) { return !x.hidden; }).map(function (x) { return { id: x.id, name: x.name, en: x.en, unit: x.unit, last: last[x.id] || null }; }),
+    receipts: out.sort(function (a, b) { return a.at < b.at ? 1 : -1; }).slice(0, SUPPLY_SHOWN) };
+}
+function supplyText_(v, max) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max); }
+function supplyLines_(lines) { return lines.map(function (l) { return '• ' + l.name + ': ' + l.qty + ' ' + (SUPPLY_UNITS[l.unit] || l.unit); }); }
+
+/** lines: [{itemId, qty, unit}]. The same requestId sent again (the answer was lost) is saved once. */
+function supplyReceive_(r, who) {
+  const rid = String(r.requestId || '');
+  if (!/^[\w-]{8,80}$/.test(rid)) throw uerr_('Bad request');
+  const supplier = supplyText_(r.supplier, 80), note = supplyText_(r.note, 300);
+  let saved = null;
+  const state = withTaskLock_(function () {
+    const items = supplyItems_(), seen = {};
+    const lines = (Array.isArray(r.lines) ? r.lines : []).map(function (l) {
+      const it = items.filter(function (x) { return x.id === String(l && l.itemId); })[0], q = Math.round(Number(l && l.qty) * 100) / 100;
+      if (!it) throw uerr_('This material is not on the list any more. Open the window again.');
+      if (!(q > 0 && q <= 1000000)) throw uerr_('The quantity must be a number above 0');
+      if (!Object.prototype.hasOwnProperty.call(SUPPLY_UNITS, l.unit)) throw uerr_('Choose the unit');
+      if (seen[it.id]) throw uerr_('Bad request');
+      seen[it.id] = 1;
+      return { itemId: it.id, name: it.name, qty: q, unit: l.unit };
+    });
+    if (!lines.length) throw uerr_('Type the quantity of at least one material');
+    const key = function (a) { return JSON.stringify(a.map(function (l) { return [l.itemId, l.qty, l.unit]; })); };
+    const before = tRows_('Supplies').filter(function (x) { return x.ReceiptId === rid; });
+    if (before.length) {
+      if (key(before.map(function (x) { return { itemId: x.ItemId, qty: Number(x.Qty), unit: x.Unit }; })) !== key(lines))
+        throw uerr_('This receive was already saved with other quantities. Open the window again and check the previous receives.');
+      return supplyState_();
+    }
+    const at = new Date(), by = who.shared ? '' : who.name, s = tSheet_('Supplies'), head = TASK_SHEETS.Supplies;
+    const rows = lines.map(function (l) {
+      const o = { Id: tId_('su'), ReceiptId: rid, At: at, ItemId: l.itemId, Name: l.name, Qty: l.qty, Unit: l.unit, Supplier: supplier, Note: note, By: by, Cancelled: '' };
+      return head.map(function (h) { return tCell_(o[h]); });
+    });
+    s.getRange(s.getLastRow() + 1, 1, rows.length, head.length).setValues(rows);         // all the lines at once
+    saved = { lines: lines, by: by };
+    return supplyState_();
+  });
+  if (saved) {
+    logActivity_('Orders', 'receive supplies', supplier, saved.lines.length, { lines: saved.lines.map(function (l) { return [l.name, l.qty, l.unit]; }) });
+    tgNotify_('receive', ['🧰 استلام مواد تغليف'].concat(supplier ? ['المورد: ' + supplier] : [], supplyLines_(saved.lines), note ? ['ملاحظة: ' + note] : [],
+      saved.by ? ['سجّله: ' + (who.manager ? 'المدير' : saved.by)] : []).join('\n'));
+  }
+  return state;
+}
+/** A receive saved by mistake: taken off the app, its rows stay in the sheet with the time and the name in Cancelled. */
+function supplyCancel_(r, who) {
+  let gone = null;
+  const state = withTaskLock_(function () {
+    const rows = tRows_('Supplies').filter(function (x) { return x.ReceiptId === String(r.id || ''); });
+    if (!rows.length) throw uerr_('This receive was not found');
+    if (!rows[0].Cancelled) {
+      gone = rows;
+      rows.forEach(function (x) { x.Cancelled = taskNow_() + (who.shared ? '' : ' ' + who.name); tPut_('Supplies', x); });
+    }
+    return supplyState_();
+  });
+  if (gone) {
+    logActivity_('Orders', 'cancel supplies', gone[0].Supplier, gone.length);
+    tgNotify_('receive', ['↩️ أُلغي تسجيل استلام مواد تغليف'].concat(gone[0].Supplier ? ['المورد: ' + gone[0].Supplier] : [],
+      supplyLines_(gone.map(function (x) { return { name: x.Name, qty: Number(x.Qty), unit: x.Unit }; }))).join('\n'));
+  }
+  return state;
+}
+/** A new material. One removed before comes back with its history. */
+function supplyItemSave_(r) {
+  const name = supplyText_(r.name, 60), low = function (s) { return String(s).toLowerCase(); };
+  if (name.length < 2) throw uerr_('Type the name of the material');
+  if (!Object.prototype.hasOwnProperty.call(SUPPLY_UNITS, r.unit)) throw uerr_('Choose the unit');
+  return withTaskLock_(function () {
+    const all = supplyItems_(), was = all.filter(function (x) { return low(x.name) === low(name) || (x.en && low(x.en) === low(name)); })[0];
+    if (was && !was.hidden) throw uerr_('This material is already on the list');
+    if (!was && all.length >= 200) throw uerr_('The list of materials is full');
+    tPut_('SupplyItems', was ? { _row: was._row, Id: was.id, Name: was.name, Unit: r.unit, Hidden: false, CreatedAt: was.at }
+      : { Id: tId_('si'), Name: name, Unit: r.unit, Hidden: false, CreatedAt: new Date() });
+    return supplyState_();
+  });
+}
+function supplyItemRemove_(r) {
+  return withTaskLock_(function () {
+    const it = supplyItems_().filter(function (x) { return x.id === String(r.id || ''); })[0];
+    if (!it) throw uerr_('This material is not on the list any more. Open the window again.');
+    if (!it.hidden) tPut_('SupplyItems', { _row: it._row, Id: it.id, Name: it.name, Unit: it.unit, Hidden: true, CreatedAt: it.at || new Date() });
+    return supplyState_();
+  });
 }
 
 /* =====================================================================================

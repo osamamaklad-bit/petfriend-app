@@ -181,6 +181,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - Rejected and Cancelled counts per item; Rejected needs the item scanned.
   - Draft shipments are marked in transit, then received.
   - Every inventory mutation sends an `@idempotent` key.
+- Supplies (owner, 2026-12-28; `orders/supplies.js`, "🧰 Receive supplies" above the purchase orders, permission `receive`): packing
+  materials (Bosta / Amazon / Noon packaging, bags, flyers, tape, cartons, bubble wrap), not products. Nothing goes to Shopify, its
+  stock or the unloading bonus. Server `supply*` actions: sheet `Supplies` (one row per material, `ReceiptId` = the app's
+  `requestId`, saved once) and `SupplyItems` (materials added / removed in the app; the first list is `SUPPLY_FIRST`). Quantity +
+  unit (`SUPPLY_UNITS`), supplier and note optional. "Cancel this receive" keeps the rows, marked `Cancelled`. Save and cancel are
+  told to the group (kind `receive`). What is used up is not recorded, so never show a stock balance.
+  `ORDER_ACTIONS` functions get `who` as their second argument.
 - Receive cards (owner, 2026-12-23): Rejected, Cancelled, "Edit bin / expiry" and "＋ Barcode" are behind a "More" button on
   each item (`it.more`); counts above 0 stay in sight as tags ("1 rejected") when it is closed.
 - Fulfill order of the page (owner, 2026-12-23): products first, the two OPTIONAL steps after them (`#stepsEnd`); a finished

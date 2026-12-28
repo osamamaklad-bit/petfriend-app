@@ -11,7 +11,7 @@
 <title>PFOP Orders</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../access.js"></script><script src="../settings.js"></script>
-<script src="../labels.js"></script><script src="noon-prices.js"></script><script src="market.js"></script>
+<script src="../labels.js"></script><script src="noon-prices.js"></script><script src="market.js"></script><script src="supplies.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
   [hidden] { display: none !important; }
@@ -166,7 +166,7 @@
   .item .moreBtn { min-height: 40px; margin-top: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 4px 14px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
   .item .moreBtn::after { content: "\25BE"; margin-inline-start: 6px; } .item .moreBtn[aria-expanded=true]::after { content: "\25B4"; }
   #findOrder { display: block; width: 100%; margin: 0 0 8px; min-height: 44px; font: inherit; padding: 9px 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
-  #marketFile { display: block; width: 100%; margin: 0 0 10px; min-height: 44px; }
+  #marketFile, #suppliesBtn { display: block; width: 100%; margin: 0 0 10px; min-height: 44px; }
   #findOrder:focus { outline: none; border-color: var(--accent); }
   .item .nobc { color: var(--bad); font-weight: 700; font-size: 12px; margin-top: 3px; }
   .item .bin .edit { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 2px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -337,6 +337,7 @@
       <button id="refreshBtn" aria-label="Refresh">&#8635; Refresh</button>
     </div>
     <button class="ghost" id="marketFile" type="button" hidden>＋ Noon / Amazon orders</button>
+    <button class="ghost" id="suppliesBtn" type="button" hidden>🧰 Receive supplies (packing materials)</button>
     <div id="orderList"></div>
     <div id="poHint" hidden>Long-press a purchase order to remove it from the list.</div>
     <button id="showHiddenBtn" type="button" hidden></button>
@@ -599,6 +600,7 @@
     const term = $('orderInput').value.replace(/[^0-9a-z]/gi, '').toLowerCase();
     const who = isRcv() ? '' : pfNorm($('findOrder').value);
     $('findOrder').hidden = isRcv() || !ready();
+    $('suppliesBtn').hidden = !isRcv() || !ready() || !pfCan('receive');
     $('marketFile').hidden = isRcv() || !ready() || !pfCan('market');
     $('marketFile').textContent = state.mailNew ? '📧 New Noon / Amazon orders: ' + state.mailNew : '＋ Noon / Amazon orders';
     Object.keys(MARKETS).forEach(function (k) {
@@ -903,6 +905,8 @@
     if (state.camOn) stopCamera();
     if (await pfMarketFile(api)) loadList();
   });
+  // packing materials: not products, nothing goes to Shopify (supplies.js)
+  $('suppliesBtn').addEventListener('click', function () { if (state.busy) return; if (state.camOn) stopCamera(); pfSupplies(api); });
   async function linkMarket(no) {     // scanned / typed while an order is open
     const o = state.order;
     if (state.busy) return;
