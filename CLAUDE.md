@@ -380,6 +380,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   opens the phone camera); a typed number + one photo also asks for it (`held`, `askFar`). The server refuses fewer than
   `SHIP_MIN_PHOTOS` (2) in `saveShipment` / `saveReturn` unless `force` (more photos of a shipment already saved).
   Other carriers (`saveOther`) are unchanged.
+- Carrier buttons (owner, 2026-12-28; `#cars`, `setCar`), Shipments and Return shipments: Bosta (chosen at first) · Aramex ·
+  Amazon · Noon · Courier (مندوب); no typed carrier there any more. "Other carrier" in these notes = any of them but Bosta.
+  Fulfill / Save tracking (Orders) still ask for the carrier's name.
+- Colours: the selected Check mode and the Dashboard home button use the app red like the rest (owner, 2026-12-28), no own colour.
 - Return shipments (own tab): `saveReturn` saves photos with carrier `Bosta return` (other carriers: `<carrier> return`),
   never touches `Tracking`; logged as `return photo`.
 - Photos of a new shipment (owner, 2026-12-02), Shipments and Return shipments, EVERY carrier: the label (the camera
