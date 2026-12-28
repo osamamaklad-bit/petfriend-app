@@ -14,6 +14,11 @@
 
   var EXACT = {
     // ---- shipment tracking (2026-12-28)
+    '✎ Record the status': '✎ تسجيل الحالة',
+    'Record the status': 'تسجيل الحالة',
+    'Reason (optional)': 'السبب (اختياري)',
+    'Recorded by:': 'سجّلها:',
+    'The status was saved.': 'حُفظت الحالة.',
     'Shipment cancelled': 'ملغاة',
     'Shipment damaged': 'تالفة',
     'Shipment archived': 'مؤرشفة',
@@ -93,7 +98,6 @@
     'Handed over on:': 'سُلّمت يوم:',
     'This status since:': 'هذه الحالة منذ:',
     'Delivery attempts:': 'محاولات التوصيل:',
-    'The status of this carrier is not updated by itself yet.': 'حالة هذه الشركة لا تتحدّث تلقائيًا بعد.',
     'Tracking page': 'صفحة التتبع',
     'Checking...': 'جارٍ السؤال...',
     'The status changed:': 'تغيّرت الحالة:',

@@ -3411,7 +3411,8 @@ Object.assign(TASK_ACTIONS, {
   reqFiles: function (r, who) { return noteFiles_(r, who); },
   reqFile: function (r, who) { return noteFile_(r, who); },
   reqShipments: function () { return followList_(); },
-  reqShipmentCheck: function (r) { return followCheck_(r); }
+  reqShipmentCheck: function (r) { return followCheck_(r); },
+  reqShipmentMark: function (r, who) { return followMark_(r, who); }
 });
 
 function reqOut_(x) {
@@ -5101,7 +5102,14 @@ function syncBostaRun_(only, opts) {
  * Every carrier except Amazon and Noon. Bosta: the status comes from the hourly check above, which already reads each
  * shipment, so the screen adds no Bosta request (only "Check with Bosta now", one shipment). What the screen needs is kept
  * in the Info column of Tracking (JSON): c state code, t type, at when the change was seen, ord, name, tel, city, cod, n
- * attempts, wc / why the reason of a failed attempt. Other carriers: listed from the Shipments sheet as handed over. */
+ * attempts, wc / why the reason of a failed attempt. Other carriers: listed from the Shipments sheet as handed over, then
+ * the status customer service records by hand (sheet ShipmentMarks, one row per shipment; owner, 2026-12-28 for Aramex). */
+TASK_SHEETS.ShipmentMarks = ['Id', 'Status', 'Why', 'At', 'By'];
+const FOLLOW_MARKS = ['way', 'out', 'bad', 'done', 'back'];
+/** Aramex's own page for one shipment; '' when it was saved without a number (an automatic OTH- code). */
+function followUrl_(carrier, tn) {
+  return /aramex|أرامكس|ارامكس/i.test(carrier) && !/^OTH-/.test(tn) ? 'https://www.aramex.com/us/en/track/results?mode=0&ShipmentNumber=' + encodeURIComponent(tn) : '';
+}
 const FOLLOW_OPEN_DAYS = 60, FOLLOW_DONE_DAYS = 30;
 /* Bosta's state codes (docs.bosta.co, "Get Shipment Status via Webhook"); the text is used when there is no code. */
 const FOLLOW_CODES = { 10: 'wait', 11: 'wait', 20: 'wait', 21: 'way', 22: 'way', 23: 'way', 24: 'way', 25: 'way', 30: 'way', 40: 'way', 41: 'out',
@@ -5156,26 +5164,49 @@ function followOut_(r, note) {
     whyCode: i.wc || 0, why: i.why || '', sent: followIso_(r[1]), at: i.at || '', url: bostaTrackingUrl_(tn) || '' };
 }
 function followNote_(v) { return (String(v || '').match(/#[\w-]*\d/) || [''])[0]; }
-function followList_() {
-  const now = Date.now(), age = function (v) { return (now - new Date(v).getTime()) / 864e5; };
-  const notes = {}, others = {};
+function followAge_(v) { return (Date.now() - new Date(v).getTime()) / 864e5; }
+/** The Shipments sheet: { notes: order by Bosta number, others: shipments of the other carriers with their recorded status }. */
+function followOthers_() {
+  const age = followAge_, notes = {}, others = {}, marks = {};
+  tRows_('ShipmentMarks').forEach(function (m) { marks[m.Id] = m; });
   rows_('Shipments').forEach(function (r) {
     const tn = String(r[1] || '').replace(/^'/, ''), carrier = String(r[6] || 'Bosta').replace(/^'/, '').trim();
     if (!tn || !r[0] || /return$/i.test(carrier) || /amazon|noon|أمازون|امازون|نون/i.test(carrier) || age(r[0]) > FOLLOW_OPEN_DAYS) return;
     const note = followNote_(r[4]);
     if (/^bosta$/i.test(carrier)) { if (note) notes[tn] = note; return; }
-    if (age(r[0]) > FOLLOW_DONE_DAYS) return;                  // no status comes for these yet: only the recent ones
-    const k = carrier.toLowerCase() + '|' + tn, o = others[k];
+    const k = carrier.toLowerCase() + '|' + tn, o = others[k], m = marks[k];
+    // never recorded: only the recent ones; delivered / returned: 30 days after it was recorded
+    if (m ? FOLLOW_FINAL[m.Status] && age(m.At) > FOLLOW_DONE_DAYS : age(r[0]) > FOLLOW_DONE_DAYS) return;
     if (o) { if (note) o.order = note; return; }
-    others[k] = { tn: tn, carrier: carrier, group: 'sent', code: 0, state: '', type: '', order: note, name: '', phone: '', city: '', cod: 0, tries: 0,
-      whyCode: 0, why: '', sent: followIso_(r[0]), at: '', url: '' };
+    others[k] = { tn: tn, carrier: carrier, group: m ? m.Status : 'sent', code: 0, state: '', type: '', order: note, name: '', phone: '', city: '', cod: 0, tries: 0,
+      whyCode: 0, why: m ? m.Why : '', sent: followIso_(r[0]), at: m ? followIso_(m.At) : '', by: m ? m.By : '', url: followUrl_(carrier, tn) };
   });
+  return { notes: notes, others: others };
+}
+function followList_() {
+  const o = followOthers_(), notes = o.notes, others = o.others, age = followAge_;
   const list = rows_('Tracking').filter(function (r) { return r[0] && String(r[3]) !== 'NOT IN BOSTA' && age(r[1]) <= FOLLOW_OPEN_DAYS; })
     .map(function (r) { return followOut_(r, notes[String(r[0]).replace(/^'/, '')]); })
     .filter(function (x) { return !FOLLOW_FINAL[x.group] || age(x.at || x.sent) <= FOLLOW_DONE_DAYS; });
   let last = null; try { last = JSON.parse(P.getProperty('BOSTA_LAST_SYNC') || 'null'); } catch (e) {}
   return { ok: true, items: list.concat(Object.keys(others).map(function (k) { return others[k]; })), checkedAt: (last && last.at) || '',
     keyBad: !!bostaKeyState_() };
+}
+/** The status of a shipment that is not Bosta's, recorded by hand. Any of them can be recorded again (a mistake). */
+function followMark_(r, who) {
+  if (FOLLOW_MARKS.indexOf(r.status) === -1) throw uerr_('Choose the status');
+  return withTaskLock_(function () {
+    const k = String(r.carrier || '').trim().toLowerCase() + '|' + String(r.tn || ''), all = followOthers_().others;
+    const x = Object.prototype.hasOwnProperty.call(all, k) ? all[k] : null;
+    if (!x) throw uerr_('This shipment is not in the list any more. Refresh the page.');
+    const m = tRows_('ShipmentMarks').filter(function (y) { return y.Id === k; })[0] || { Id: k };
+    const why = r.status === 'bad' ? String(r.why || '').trim().slice(0, 160) : '';
+    if (m.Status !== r.status) m.At = new Date();              // the same status with another reason keeps its date
+    m.Status = r.status; m.Why = why; m.By = who.name;
+    tPut_('ShipmentMarks', m);
+    logActivity_('Customers', 'shipment status', x.tn, 1, { carrier: x.carrier, status: r.status, by: who.name });
+    return { ok: true, item: Object.assign({}, x, { group: m.Status, why: why, at: followIso_(m.At), by: m.By }) };
+  });
 }
 /** "Check with Bosta now": one shipment of ours, asked at once. */
 function followCheck_(r) {

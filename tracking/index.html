@@ -52,6 +52,11 @@
   .card .acts a, .card .acts button { display: inline-flex; align-items: center; min-height: 40px; border: 2px solid var(--line); border-radius: 9px; padding: 4px 12px; font: inherit; font-size: 14px; font-weight: 700; text-decoration: none; background: var(--card); color: var(--ink); cursor: pointer; }
   .card .acts a.wa { color: #fff; background: #15803d; border-color: #15803d; }
   .card .acts button:disabled { opacity: .55; cursor: default; }
+  .card .acts button.main { background: var(--accent); border-color: var(--accent); color: var(--on); }
+  .marks { display: grid; gap: 8px; margin: 0 0 12px; }
+  .marks button { min-height: 46px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
+  .marks button.on { background: var(--accent); border-color: var(--accent); color: var(--on); }
+  .pfset p.err { color: var(--bad); font-weight: 600; margin: 8px 0 0; }
   @media (min-width: 900px) { header, main { max-width: 1000px; } .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .list .card { margin: 0; } }
 </style>
 </head>
@@ -196,7 +201,7 @@
   function card(x) {
     const c = el('div', 'card' + (x.group === 'bad' ? ' bad' : '')), tags = el('div', 'tags');
     const back = x.code === 41 && x.group === 'way';               // Bosta's 41 also means "on its way back to you"
-    const known = back ? 'On its way back to the store' : CODE[x.code], text = known || (x.state && x.group !== 'new' ? x.state : GROUP[x.group]);
+    const known = back ? 'On its way back to the store' : CODE[x.code] || (x.carrier !== 'Bosta' && x.group === 'bad' ? CODE[47] : ''), text = known || (x.state && x.group !== 'new' ? x.state : GROUP[x.group]);
     tags.appendChild(el('span', 'tag ' + (TONE[x.group] || ''), text, !known && text === x.state && !!x.state));
     tags.appendChild(el('span', 'tag k', x.carrier));
     if (typeOf(x.type) && !(back && /rto/i.test(x.type))) tags.appendChild(el('span', 'tag', typeOf(x.type)));
@@ -218,7 +223,7 @@
     if (x.at) m.appendChild(pair('This status since:', when(x.at)));
     if (x.tries) m.appendChild(pair('Delivery attempts:', String(x.tries)));
     c.appendChild(m);
-    if (x.group === 'sent') { const n = el('div', 'meta', 'The status of this carrier is not updated by itself yet.'); c.appendChild(n); }
+    if (x.by) m.appendChild(pair('Recorded by:', x.by));
     const a = el('div', 'acts'), tel = String(x.phone || '').replace(/[^\d+]/g, '');
     if (tel) {
       const call = el('a', '', '📞 ' + tel, true), wa = waNumber(tel); call.dir = 'ltr'; call.href = 'tel:' + tel; a.appendChild(call);
@@ -226,6 +231,7 @@
     }
     if (/^https:/.test(x.url)) { const l = el('a', '', 'Tracking page'); l.href = x.url; l.target = '_blank'; l.rel = 'noopener'; a.appendChild(l); }
     if (x.carrier === 'Bosta' && !FINAL[x.group]) { const b = btn('↻ Check with Bosta now', '', () => checkNow(x, b)); a.appendChild(b); }
+    if (x.carrier !== 'Bosta') a.appendChild(btn('✎ Record the status', x.group === 'sent' ? 'main' : '', () => record(x)));
     if (a.children.length) c.appendChild(a);
     return c;
   }
@@ -240,6 +246,33 @@
       pfCache.set('shiptrack', p, state.data); render();
       pfToast(T(changed ? 'The status changed:' : 'No change:') + ' ' + x.tn + ' · ' + T(CODE[d.item.code] || d.item.state || GROUP[d.item.group]), d.item.group === 'bad' ? 'bad' : 'ok');
     } catch (e) { b.disabled = false; b.textContent = '↻ Check with Bosta now'; pfToast(T(e.message), 'bad'); }
+  }
+
+  // Carriers without a link to us (owner, 2026-12-28 for Aramex): the status is recorded by hand
+  const MARKS = [['way', 'On its way'], ['out', 'Out for delivery'], ['bad', 'Delivery attempt failed'], ['done', 'Delivered'], ['back', 'Returned to the store']];
+  function record(x) {
+    pfSettingsStyle();
+    const d = el('dialog', 'pfset'), f = el('form'), box = el('div', 'marks'), err = el('p', 'err'); let pick = x.group;
+    f.appendChild(el('h2', '', 'Record the status'));
+    const h = el('p', 'hint'); h.appendChild(el('bdi', '', [x.order, x.tn].filter(Boolean).join(' · '), true)); f.appendChild(h);
+    const why = el('label', '', 'Reason (optional)'), i = el('input'); i.maxLength = 160; i.value = x.why || ''; i.autocomplete = 'off'; why.appendChild(i);
+    const ok = el('button', 'ok', 'Save'); ok.type = 'submit';
+    const paint = () => { [].forEach.call(box.children, (b) => { const on = b.dataset.s === pick; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); why.hidden = pick !== 'bad'; ok.disabled = !MARKS.some((s) => s[0] === pick); };
+    MARKS.forEach(function (s) { const b = btn(s[1], '', () => { pick = s[0]; paint(); }); b.dataset.s = s[0]; box.appendChild(b); });
+    err.hidden = true; err.setAttribute('role', 'alert');
+    const bar = el('div', 'b'); bar.appendChild(btn('Cancel', 'c', () => d.close())); bar.appendChild(ok);
+    f.append(box, why, err, bar); d.appendChild(f); document.body.appendChild(d); paint();
+    f.addEventListener('submit', async function (e) {
+      e.preventDefault(); if (ok.disabled) return;
+      ok.disabled = true; err.hidden = true; const p = pass();
+      try {
+        const r = await api({ action: 'reqShipmentMark', carrier: x.carrier, tn: x.tn, status: pick, why: i.value.trim() });
+        d.close(); if (pass() !== p || !state.data) return;
+        state.data.items = state.data.items.map((y) => y.carrier === x.carrier && y.tn === x.tn ? r.item : y);
+        pfCache.set('shiptrack', p, state.data); render(); pfToast(T('The status was saved.'), 'ok');
+      } catch (z) { ok.disabled = false; err.textContent = z.message; err.hidden = false; }
+    });
+    d.addEventListener('close', () => d.remove()); d.showModal();
   }
 
   async function openSettings() {

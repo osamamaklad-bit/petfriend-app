@@ -2251,6 +2251,15 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Follow: check one shipment now', [r, ctx.__bostaAsked], r.ok && r.item.group === 'done' && ctx.__bostaAsked.join() === '6000000001' && get(L(), '6000000001').group === 'done');
   r = post({ action: 'reqShipmentCheck', tpin: 'boss-9', tn: '6999999999' });
   check('Follow: a number that is not ours is never asked', [r, ctx.__bostaAsked], !r.ok && /not in the list/.test(r.error) && ctx.__bostaAsked.length === 1);
+  { const mark = (tn, status, more) => post(Object.assign({ action: 'reqShipmentMark', tpin: 'boss-9', carrier: 'Aramex', tn, status }, more)), M = () => sheets.ShipmentMarks.rows;
+    check('Follow: Aramex has a link to its tracking page, a shipment without a number has none', get(L(), 'AR-77').url, /aramex\.com\/.*ShipmentNumber=AR-77$/.test(get(L(), 'AR-77').url) && get(L(), 'OTH-1').url === '');
+    r = mark('AR-77', 'bad', { why: '=no answer' }); let x = get(L(), 'AR-77');
+    check('Follow: a status recorded by hand, with its reason and who', [r, x], r.ok && x.group === 'bad' && x.why === '=no answer' && x.by === 'Manager' && x.at && x.order === '#2005');
+    check('Follow: the reason is written as text, never a formula', ctx.tCell_('=no answer'), ctx.tCell_('=no answer') === "'=no answer");
+    r = mark('AR-77', 'done'); x = get(L(), 'AR-77'); check('Follow: recorded again = one row, the reason is cleared', [x, M()], x.group === 'done' && x.why === '' && M().length === 2);
+    check('Follow: refused: a Bosta or unknown shipment, an unknown status', 0, !mark('NOPE', 'done').ok && !mark('6000000002', 'done', { carrier: 'Bosta' }).ok && !mark('AMZ1', 'done', { carrier: 'Amazon' }).ok && !mark('AR-77', 'sent').ok && M().length === 2);
+    M()[1][3] = ago(31); check('Follow: delivered more than 30 days ago is left out', 0, !get(L(), 'AR-77'));
+    M()[1][1] = 'out'; S.forEach(s => { if (s[1] === 'AR-77') s[0] = ago(45); }); check('Follow: recorded but not delivered stays in the list after 30 days', get(L(), 'AR-77'), get(L(), 'AR-77').group === 'out'); }
   r = post({ action: 'reqShipments', tpin: 'wrong' }); check('Follow: wrong pass refused', r, r.ok === false && !r.items);
   { const e = post({ action: 'staffSave', tpin: 'boss-9', staff: { name: 'Follow Test', pin: 'follow-77' } }), id = sheets.TaskStaff.rows.find(x => x[1] === 'Follow Test')[0];
     post({ action: 'permsSave', tpin: 'boss-9', id, perms: ['pos'] }); const no = post({ action: 'reqShipments', tpin: 'follow-77' });
