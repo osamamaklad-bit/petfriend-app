@@ -31,13 +31,16 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
 .kinds{display:flex;gap:8px;margin:0 0 8px}.kinds.hide{display:none}.kinds button{flex:1;padding:14px 8px;font-size:17px;font-weight:800;border-width:2px;border-radius:12px}
 .kinds #kRec.on{background:#15803d;border-color:#15803d;color:#fff}.kinds #kRej.on{background:#b91c1c;border-color:#b91c1c;color:#fff}
 .kinds.need button{border-color:#c2410c;animation:pfPulse 1s ease-in-out 2}@keyframes pfPulse{50%{transform:scale(1.03)}}
+.cars{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.cars button{flex:1 1 50px;min-height:46px;padding:6px 2px;font-size:14px;font-weight:700;border-width:2px;border-radius:10px;white-space:nowrap}
+@media (max-width:359px){.cars{gap:4px}.cars button{font-size:12px}}
+.cars .on{background:var(--acc);border-color:var(--acc);color:var(--on)}body.ret .cars .on{background:#c2410c;border-color:#c2410c;color:#fff}
 .rtag.rej{background:#b91c1c}
 .rtag{display:inline-block;background:#c2410c;color:#fff;border-radius:99px;padding:1px 8px;font-size:12px;font-weight:700;margin-inline-end:6px}
 @media (min-width:900px){
   body{max-width:1100px;padding:20px}
   #login{max-width:420px;margin:40px auto}
   .tabs{max-width:480px}
-  #v1>.row,#v1>#note,#v1>#force,#v1>#oRow{max-width:640px}
+  #v1>.row,#v1>.cars,#v1>#note,#v1>#force,#v1>#oRow{max-width:640px}
   #reader{max-width:560px}
   .thumbs{grid-template-columns:repeat(6,1fr)}
   #v2>.row{max-width:640px}
@@ -52,10 +55,9 @@ body.ret .tabs #t3.on{border-color:#c2410c;color:#c2410c}body.ret button.p{backg
 <div class="tabs"><button id="t1" class="on" onclick="tab(1)">Save</button><button id="t3" class="hide" onclick="tab(3)">Save return</button><button id="t2" onclick="tab(2)">Search</button><button id="t4" onclick="tab(4)">Log</button></div>
 <div id="v1">
   <div id="kinds" class="kinds hide"><button id="kRec" type="button" onclick="setKind('received')">✅ Received return</button><button id="kRej" type="button" onclick="setKind('rejected')">⛔ Rejected return</button></div>
+  <div id="cars" class="cars" role="group" aria-label="Carrier"><button type="button" data-c="Bosta" class="on" aria-pressed="true">Bosta</button><button type="button" data-c="Aramex" aria-pressed="false">Aramex</button><button type="button" data-c="Amazon" aria-pressed="false">Amazon</button><button type="button" data-c="Noon" aria-pressed="false">Noon</button><button type="button" data-c="Courier" aria-pressed="false">Courier</button></div>
   <ol id="steps" class="steps"></ol>
-  <div class="row"><button id="oBtn" style="flex:1;font-size:14px;padding:8px" onclick="setOther(!other)">Other carrier / no tracking</button></div>
   <div id="oRow" class="hide">
-    <div class="row"><input id="car" list="cars" placeholder="Carrier (Aramex, J&amp;T, courier...)"><datalist id="cars"><option>Aramex</option><option>J&amp;T</option><option>Mylerz</option><option>R2S</option><option>Private courier</option></datalist></div>
     <div class="row"><input id="ref" placeholder="Reference (empty = auto code)" oninput="this.value=this.value.toUpperCase().replace(/\s+/g,'')"><button onclick="scan('ref')">Scan</button></div>
   </div>
   <div class="row" id="bRow"><input id="tn" inputmode="numeric" placeholder="Barcode number (last 9 or 10 digits)" oninput="this.value=this.value.replace(/\D/g,'').slice(-10);noMore()" onkeydown="if(event.key==='Enter')snap.click()"><button onclick="scan()">Scan</button></div>
@@ -89,7 +91,7 @@ window.addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='p
   if(e.origin===location.origin&&e.data==='pf-show'&&window.autoCam) autoCam()});
 </script>
 <script>
-let pin='', photos=[], qr=null, busy=false, pending=[], lastTn='', lastAt=0, camMode=false, other=false, ret=false, rkind=''; pin=pfPass('pfs_pin');
+let pin='', photos=[], qr=null, busy=false, pending=[], lastTn='', lastAt=0, camMode=false, camDone=false, carrier='Bosta', other=false, ret=false, rkind=''; pin=pfPass('pfs_pin');
 const $=id=>document.getElementById(id), say=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'');
   // an error is always seen (owner, 2026-12-02): a floating message when the line at the bottom is off screen
   if(t&&bad&&window.pfToast&&!pfInView($('msg'))) pfToast(t,'bad') };
@@ -164,7 +166,6 @@ async function addPhotos(fs){
     if(!other&&$('tn').value.length<9){ try{ await pfScanner(); const r=new Html5Qrcode('reader'); const t=await r.scanFile(f,false); $('tn').value=t.replace(/\D/g,'').slice(-10); r.clear() }catch(e){} } }
   $('snap').value=''; $('th').innerHTML=list.map(p=>'<img src="'+p+'">').join('');
   if(!other&&$('tn').value.length<9) return say('Scan or type the tracking number, then take the photo',true);
-  if(other&&!$('car').value.trim()) return say('Choose the carrier first',true);
   const all=held.concat(list);
   if(all.length<needMin()){ held=all; return askFar() }       // still missing: the whole shipment from a distance (/ the contents)
   if(other){ resetFar(); drawSteps(all.length); $('th').innerHTML=all.map(p=>'<img src="'+p+'">').join(''); return saveOther(all) }
@@ -177,11 +178,12 @@ function frame(){
 }
 async function scan(target){
   if(target!=='q'&&!kindOk()) return;
-  const el=$(target||'tn'); say('Point the camera at the barcode...'); camMode=!target;
+  say('Point the camera at the barcode...'); camMode=!target;
   if(!target) resetFar();
-  let cand='', hits=0, done=false;
+  let cand='', hits=0; camDone=false;
   try{ await pfScanner(); qr=new Html5Qrcode('reader'); await qr.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:120}},async t=>{
-      if(done) return;
+      if(camDone) return;
+      if(target!=='q'){ target=other?'ref':undefined; camMode=!other }        // the carrier can change while the camera is open
       const txt=t.trim().toUpperCase().replace(/\s+/g,''), raw=txt.replace(/\D/g,''); let tn;
       if(target==='ref'){ if(txt.length<3) return; tn=txt }                 // other carrier: any barcode text
       else if(raw.length>=9) tn=raw.slice(-10);                               // Bosta: last 10 digits (the server tries the last 9 too)
@@ -190,8 +192,8 @@ async function scan(target){
       if(!target&&tn===lastTn&&Date.now()-lastAt<8000){ say(tn+' just handled. Move to the next label.',true); return }
       if(tn!==cand){ cand=tn; hits=1; return }                           // need the same number 3 reads in a row
       if(++hits<3) return;
-      done=true; const shot=frame();
-      el.value=tn; if(navigator.vibrate) navigator.vibrate(40);
+      camDone=true; const shot=frame();
+      $(target||'tn').value=tn; if(navigator.vibrate) navigator.vibrate(40);
       if((!target||target==='ref')&&shot){ held=[shot]; return askFar() }  // the label photo; camera stays open for the next ones
       try{await qr.stop();qr.clear()}catch(e){}
       if(target==='q') return find();
@@ -200,15 +202,22 @@ async function scan(target){
   }) }
   catch(e){ say('Camera blocked here. Type the number or take a photo of the label instead.',true) }
 }
-function setOther(on){ other=on; noMore(); $('bRow').classList.toggle('hide',on); $('oRow').classList.toggle('hide',!on); $('force').classList.add('hide');
-  $('oBtn').classList.toggle('on',on); $('oBtn').textContent=on?'Back to Bosta':'Other carrier / no tracking'; $('th').innerHTML=''; say('');
-  if(on&&!$('car').value) try{$('car').value=localStorage.getItem('pfs_car')||''}catch(e){} }
+/* The carrier is chosen with buttons (owner, 2026-12-28): Bosta (its tracking number, checked with Bosta) or Aramex,
+ * Amazon, Noon, Courier (saveOther: any reference, or an automatic code). Going to or from Bosta starts the shipment
+ * again; changing between the others keeps the photos already taken. An open camera goes on with the new carrier. */
+function setCar(c){
+  if(busy||c===carrier) return;
+  const was=other; carrier=c; other=c!=='Bosta';
+  [...$('cars').children].forEach(b=>{ const on=b.dataset.c===c; b.classList.toggle('on',on); b.setAttribute('aria-pressed',on) });
+  if(was===other){ lastSaved=null; moreMode=false; $('more').classList.add('hide'); if(!held.length) say(''); return }
+  noMore(); camDone=false; $('bRow').classList.toggle('hide',other); $('oRow').classList.toggle('hide',!other); $('force').classList.add('hide');
+  $('th').innerHTML=''; say(''); autoCam() }
+$('cars').addEventListener('click',e=>{ const b=e.target.closest('button[data-c]'); if(b) setCar(b.dataset.c) });
 function saveOther(list){
-  const car=$('car').value.trim(); if(busy) return; if(!car) return say('Choose the carrier first',true);
-  try{localStorage.setItem('pfs_car',car)}catch(e){}
+  const car=carrier; if(busy) return;
   busy=true; say('Saving...');
   google.script.run.withSuccessHandler(r=>{ busy=false; $('ref').value=''; $('note').value=''; $('th').innerHTML=''; drawSteps(0);
-    $('msg').innerHTML=(ret?'Return saved: ':'Saved ')+r.saved+' photo(s) · '+car+'<br><b style="font-size:22px;color:var(--ink)">'+esc(r.ref)+'</b>'; $('msg').className='msg';
+    $('msg').innerHTML=(ret?'Return saved: ':'Saved ')+r.saved+' photo(s) · '+esc(T(car))+'<br><b style="font-size:22px;color:var(--ink)">'+esc(r.ref)+'</b>'; $('msg').className='msg';
     if(window.pfToast){ pfToast((ret?(rkind==='rejected'?'Rejected return saved: ':'Received return saved: '):'Saved ')+r.ref,'ok'); pfReveal($('msg'),'ok','nearest') } if(navigator.vibrate) navigator.vibrate(60);
     showMore({ref:r.ref,car:car,ret:ret,kind:ret?rkind:''});
   }).withFailureHandler(fail).saveOther(pin,car,$('ref').value,list,$('note').value,ret,ret?rkind:'')
@@ -249,7 +258,7 @@ function drawLog(){
   $('lSum').textContent=r.total+(r.total===1?' shipment':' shipments')+' · '+r.photos+(r.photos===1?' photo':' photos');
   if(!r.items.length){ $('lList').innerHTML='<div class="msg">'+esc(T('No photos in this period.'))+'</div>'; return }
   $('lList').innerHTML=r.items.map((x,i)=>'<div class="lg" data-i="'+i+'"><div class="h"><span>'+(x.rejected?'<span class="rtag rej">Rejected return</span>':ONLY_RETURNS?'<span class="rtag">Received return</span>':'')+'<b dir="ltr" data-no-i18n>'+esc(x.tn)+'</b></span><span class="n" data-no-i18n dir="ltr">📷 '+x.count+'</span></div>'+
-    '<div class="s"><span dir="ltr" data-no-i18n>'+esc(x.first===x.last?x.first:x.first+' → '+x.last.slice(11))+'</span> · <span data-no-i18n dir="auto">'+esc(x.carrier)+'</span>'+
+    '<div class="s"><span dir="ltr" data-no-i18n>'+esc(x.first===x.last?x.first:x.first+' → '+x.last.slice(11))+'</span> · <span data-no-i18n dir="auto">'+esc(T(x.carrier))+'</span>'+
     (x.notes.length?' · <span data-no-i18n dir="auto">'+esc(x.notes.join(' · '))+'</span>':'')+(x.by.length?' · <span data-no-i18n dir="ltr">'+esc(x.by.join(', '))+'</span>':'')+'</div><div class="ims"></div></div>').join('')
 }
 $('lList').addEventListener('click',e=>{
@@ -264,7 +273,7 @@ document.addEventListener('pf-lang',drawLog);
 
 /* Phones: the scanner camera opens by itself on Save / Save return (owner, 2026-12-02): when the page is shown, the
  * pass is set and (Return shipments) Received / Rejected has been chosen. Not while photos of a shipment are being
- * taken, and not in "Other carrier" (no label to scan). */
+ * taken, and only for Bosta (another carrier: its Scan button). */
 let camStarting=false;
 function camRunning(){ try{ return !!qr&&qr.getState()===2 }catch(e){ return false } }   // 2 = scanning
 function autoCam(){
