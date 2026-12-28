@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-26.2';
+const SERVER_VERSION = '2026-12-28.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -160,7 +160,7 @@ function userErrors_(errs) {
  * POS
  * ===================================================================================== */
 
-const POS_ACTIONS = { search: posSearch_, sale: posSale_, today: posToday_ };
+const POS_ACTIONS = { search: posSearch_, sale: posSale_, today: posToday_, returnFind: posReturnFind_, returnMake: posReturnMake_ };
 const POS_API = '2026-10';
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100; // Shopify accepts at most 2 decimals
 
@@ -169,6 +169,7 @@ function posApi_(r) {
     const who = sectionWho_('POS', 'POS_PIN', r.pin);
     if (!who) throw new Error('Wrong PIN');
     needPerm_(who, 'pos');
+    if (/^return/.test(r.action)) needPerm_(who, 'returns');   // an employee's own pass needs both
     if (r.action === 'sale') return { ok: true, data: posSaleOnce_(r) };
     return { ok: true, data: POS_ACTIONS[r.action](r) };
   } catch (err) {
@@ -333,6 +334,79 @@ function posToday_() {
   const day = Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd');
   return posGql_(`query($q:String!){orders(first:100,query:$q){nodes{name createdAt totalPriceSet{shopMoney{amount}}}}}`, { q: `tag:POS created_at:>=${day}` })
     .orders.nodes.map(o => ({ name: o.name, time: o.createdAt, total: o.totalPriceSet.shopMoney.amount }));
+}
+
+/* Returns in the POS (owner, 2026-12-28): the returned item is scanned, the orders of the last 14 days it can still be
+ * returned from are listed (POS sales and every other order), and the cashier picks one. The return itself is the Orders
+ * one (processReturn_): restocked, made once per requestId, no refund in Shopify. Uses the Orders app login, which has the
+ * returns permissions. */
+const POS_RETURN_DAYS = 14;
+const RETURNABLE_BATCH = 5;     // orders asked about in one request (Shopify refuses a query costing over 1000)
+function posReturnFind_(r) {
+  const code = String(r.code || '').trim().slice(0, 60), n = codeNorm_(code);
+  if (!n) throw uerr_('Scan the returned item');
+  const q = function (v) { return '"' + String(v).replace(/["\\]/g, '') + '"'; };
+  const hits = shopify_('query PosReturnItem($q: String!) { productVariants(first: 20, query: $q) { nodes { id sku barcode barcodes(first: 20) { nodes { value } } } } }',
+    { q: codeForms_(code).map(function (c) { return 'barcode:' + q(c) + ' OR sku:' + q(c); }).join(' OR ') }).productVariants.nodes
+    .filter(function (v) { return barcodes_(v).concat([v.sku]).some(function (c) { return c && codeNorm_(c) === n; }); });
+  if (!hits.length) throw uerr_('No product found for "' + code + '"');
+  const is = {}; hits.forEach(function (v) { is[v.id] = true; });
+
+  const since = Utilities.formatDate(new Date(Date.now() - POS_RETURN_DAYS * 86400000), 'Africa/Cairo', 'yyyy-MM-dd');
+  const orders = [];
+  let after = null, partial = false;
+  for (let page = 0; ; page++) {
+    if (page === 10) { partial = true; break; }              // 500 orders: the newest ones are listed, and the app says so
+    const d = shopify_('query PosReturnOrders($q: String!, $after: String) { orders(first: 50, after: $after, sortKey: CREATED_AT, reverse: true, query: $q) {' +
+      ' pageInfo { hasNextPage endCursor } nodes { id name createdAt cancelledAt tags displayFinancialStatus shippingAddress { name }' +
+      ' lineItems(first: 40) { pageInfo { hasNextPage } nodes { variant { id } } } } } }',
+      { q: 'created_at:>=' + since + ' AND (fulfillment_status:fulfilled OR fulfillment_status:partial)', after: after }).orders;
+    d.nodes.forEach(function (o) {
+      // an order longer than 40 lines is asked about anyway: what can be returned is read in full below
+      if (!o.cancelledAt && (o.lineItems.pageInfo.hasNextPage || o.lineItems.nodes.some(function (l) { return l.variant && is[l.variant.id]; }))) orders.push(o);
+    });
+    if (!d.pageInfo.hasNextPage) break;
+    after = d.pageInfo.endCursor;
+  }
+
+  const out = [];
+  for (let k = 0; k < orders.length; k += RETURNABLE_BATCH) {
+    const part = orders.slice(k, k + RETURNABLE_BATCH), vars = {};
+    part.forEach(function (o, i) { vars['o' + i] = o.id; });
+    const d = shopify_('query PosReturnable(' + part.map(function (o, i) { return '$o' + i + ': ID!'; }).join(', ') + ') {' +
+      part.map(function (o, i) { return ' r' + i + ': returnableFulfillments(orderId: $o' + i + ', first: 10) { nodes { ...R } }'; }).join('') + ' }' +
+      ' fragment R on ReturnableFulfillment { fulfillment { location { id } } returnableFulfillmentLineItems(first: 100) { nodes { quantity' +
+      ' fulfillmentLineItem { id lineItem { title variantTitle variant { id } discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } } } } } } }', vars);
+    part.forEach(function (o, i) {
+      const rows = {};                                        // one row per variant (a code can be on two of them)
+      d['r' + i].nodes.forEach(function (f) {
+        f.returnableFulfillmentLineItems.nodes.forEach(function (x) {
+          const li = x.fulfillmentLineItem.lineItem || {}, v = li.variant && li.variant.id;
+          if (!x.quantity || !is[v]) return;
+          const row = rows[v] || (rows[v] = { id: o.id, name: o.name, at: o.createdAt, pos: (o.tags || []).indexOf('POS') !== -1,
+            customer: (o.shippingAddress && o.shippingAddress.name) || '', paid: o.displayFinancialStatus || '',
+            title: (li.title || 'Item') + (li.variantTitle ? ' - ' + li.variantTitle : ''), need: 0, lines: [] });
+          row.need += x.quantity;
+          row.lines.push({ fliId: x.fulfillmentLineItem.id, locationId: (f.fulfillment && f.fulfillment.location && f.fulfillment.location.id) || '',
+            need: x.quantity, price: r2(li.discountedUnitPriceAfterAllDiscountsSet.shopMoney.amount) });
+        });
+      });
+      Object.keys(rows).forEach(function (v) { out.push(rows[v]); });
+    });
+  }
+  return { orders: out, days: POS_RETURN_DAYS, partial: partial };
+}
+function posReturnMake_(r) {
+  const items = (Array.isArray(r.items) ? r.items : []).map(function (i) {
+    return { fliId: String((i && i.fliId) || ''), qty: Math.floor(Number(i && i.qty) || 0), locationId: String((i && i.locationId) || '') };
+  }).filter(function (i) { return i.fliId && i.qty > 0; });
+  if (!r.orderId || !items.length) throw uerr_('Nothing to return');
+  const o = shopify_('query PosReturnOrder($id: ID!) { order(id: $id) { name createdAt } }', { id: String(r.orderId) }).order;
+  if (!o) throw uerr_('Order not found');
+  // a day more than the list shows: it starts at midnight, and may have been opened just before it
+  if (Date.now() - new Date(o.createdAt).getTime() > (POS_RETURN_DAYS + 2) * 86400000) throw uerr_('This order is older than ' + POS_RETURN_DAYS + ' days');
+  const d = processReturn_({ orderId: String(r.orderId), orderName: o.name, items: items, reason: r.reason, requestId: r.requestId }, 'POS');
+  return { returnName: d.returnName, order: o.name };
 }
 
 /* =====================================================================================
@@ -1259,7 +1333,7 @@ function getReturnable_(body) {
  *  optional photos (`damagedPhotos`, never required).
  *  requestId (the app sends the same one when the same return is sent again): the return is made once. A return whose
  *  answer was lost gives the same answer; one that stopped before restocking goes on from there. */
-function processReturn_(body) {
+function processReturn_(body, from) {
   const items = (body.items || []).filter(function (i) { return i.fliId && i.qty > 0; });
   const damaged = (Array.isArray(body.damaged) ? body.damaged : []).map(function (i) {
     return i && { title: String(i.title || ''), sku: String(i.sku || ''), qty: Math.min(999, Math.floor(Number(i.qty) || 0)) };
@@ -1278,7 +1352,7 @@ function processReturn_(body) {
     if (before) return JSON.parse(before);
     if (items.length) {
       out.returnName = returnMake_(body, items, reason, rid);
-      logActivity_('Orders', 'return', out.returnName, items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), { restock: true, reason: reason, damaged: damaged.length || undefined });
+      logActivity_('Orders', 'return', out.returnName, items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), { restock: true, reason: reason, damaged: damaged.length || undefined, from: from });
     }
     if (rid) cache.put(key, JSON.stringify(out), 6 * 3600);
   } finally { lock.releaseLock(); }

@@ -266,6 +266,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   Check, not in POS).
 - POS (owner, 2026-12-23): "Clear" asks before emptying a cart with products; +100 / +200 / +500 add to the cash received, ✕
   empties that box.
+- Returns in the POS (owner, 2026-12-28): "Sale / Return" switch at the top of the POS (the cart is kept). In Return, scanning an item
+  (`returnFind`, barcode or SKU, exact) lists the orders of the last 14 days (`POS_RETURN_DAYS`) it can still be returned from, POS
+  sales (tagged) AND every other shipped order, newest first; the cashier picks one (a single one is picked at once), the pieces
+  (scan again = one more) and the reason. `returnMake` → `processReturn_`: restocked, once per `requestId`, Activity `return` with
+  `from: 'POS'`. No refund is recorded (as in Returns): the price paid after discounts is shown, with a warning when the order is
+  not paid or already refunded. Uses the Orders app login. An employee's own pass needs `pos` AND `returns`. Damaged pieces: Orders tab.
+  Shopify refuses a query costing over 1000: `returnableFulfillments` is asked for 5 orders at a time (`RETURNABLE_BATCH`).
 - Check (Orders tab): `lookupProduct` finds variants by barcode or SKU (numeric codes also with 12/13/14-digit
   zero padding, and with / without 1-2 leading zeros: the store's SKUs are 6-8 digit numbers, some stored as "0911062"),
   then SKUs that START with the text (4+ characters, `sku:<text>*`, `by: 'sku'`; owner, 2026-12-05), then by name; read-only except the bin locations and the expiry date. "＋ Barcode" on a Check card (owner,

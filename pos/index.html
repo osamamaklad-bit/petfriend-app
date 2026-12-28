@@ -42,6 +42,20 @@ button:focus-visible,input:focus-visible{outline:3px solid #f2b705}
 .hd h1{flex:1;margin:0;font-size:20px}
 .hd button{padding:6px 10px;font-size:13px}
 @media (min-width:900px){.hd{max-width:1200px;padding:20px 20px 0}}
+/* Sale / Return switch and the return panel (owner, 2026-12-28) */
+#mode{display:flex;gap:6px;margin:0 0 8px}#mode button{flex:1;min-height:44px;font-weight:700}
+#mode button[aria-pressed="false"]{background:#fff;color:var(--ink);border:1px solid var(--line)}
+[hidden]{display:none!important}
+.right.ret::before{display:none!important}
+#retBox h2{font-size:18px;margin:4px 0 2px}#retBox p{margin:6px 0;color:#5b675f;line-height:1.5}
+#retBox select,#rf{width:100%;padding:11px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;color:var(--ink)}
+button.o{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:start;background:#fff;color:var(--ink);border:1px solid var(--line);padding:10px 12px;margin:6px 0;min-height:56px}
+button.o b{display:block;font-size:17px}button.o small{color:#5b675f}button.o .n{text-align:end;white-space:nowrap}
+.tag{display:inline-block;background:#e4f3e6;color:#1d6b2c;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700;margin-inline-start:6px}
+#retBox .warn{background:#fff3cd;color:#6b4e00;border-radius:6px;padding:9px 11px}
+#retBox .done{background:#e4f3e6;color:#1d4d27;border-radius:6px;padding:11px}#retBox .done b{display:block;margin-bottom:4px}
+#ramt{font-size:30px;font-weight:700;margin:2px 0}
+#rgo{width:100%;min-height:48px;margin-top:10px}
 @media print{.w,.hd{display:none}#rc{display:block;font:12px monospace;width:72mm}}
 </style></head><body>
 <header class="hd">
@@ -52,6 +66,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #f2b705}
 </header>
 <div class="w">
  <div class="col left">
+  <div id="mode"><button id="mSale" aria-pressed="true">Sale</button><button id="mRet" aria-pressed="false">Return</button></div>
   <div class="r"><input id="q" placeholder="Scan or type barcode / name" autofocus autocomplete="off"><button id="cam">Camera</button></div>
   <video id="v" playsinline muted></video>
   <div id="reader" style="display:none;border-radius:6px;overflow:hidden"></div>
@@ -59,6 +74,8 @@ button:focus-visible,input:focus-visible{outline:3px solid #f2b705}
   <div id="res"></div>
  </div>
  <div class="col right">
+  <div id="retBox" hidden></div>
+  <div id="saleBox">
   <div id="cart"></div>
   <div class="r"><input id="disc" type="number" min="0" placeholder="Discount"><select id="dtype" style="padding:11px;border:1px solid var(--line);border-radius:6px"><option value="pct">%</option><option value="amount">EGP</option></select><input id="cash" type="number" min="0" placeholder="Cash received"></div>
   <div class="r" id="qk" dir="ltr"><button class="g" data-c="100">+100</button><button class="g" data-c="200">+200</button><button class="g" data-c="500">+500</button><button class="g" data-c="0" aria-label="Clear the cash received">✕</button></div>
@@ -66,6 +83,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #f2b705}
   <div id="chg"></div>
   <div class="r"><button id="pay" style="flex:1">Complete cash sale</button><button class="g" id="clr">Clear</button></div>
   <div id="td"></div>
+  </div>
  </div>
 </div>
 <div id="rc"></div>
@@ -102,9 +120,11 @@ function add(v) {
 async function find(text) {
   const q = (text || $('q').value).trim();
   if (!q) return;
+  if (ret.on) return retFind(q);
   say('Searching…');
   try {
     const list = await api('search', { q });
+    if (ret.on) return;                    // switched to Return meanwhile: never add to the cart from there
     say(list.length ? '' : 'No product found for "' + q + '"', list.length ? '' : 'bad');
     if (list.length === 1 && /^\d+$/.test(q)) return add(list[0]);
     $('res').innerHTML = list.map((v, k) => `<div class="i"><span><b>${esc(v.displayName)}</b><small>${esc(v.sku || '')} · stock ${v.inventoryQuantity}</small></span><button data-k="${k}">${v.price}</button></div>`).join('');
@@ -175,7 +195,107 @@ function receipt(o, cash) {
     `<hr>Total: ${Number(o.total).toFixed(2)}<br>Cash: ${cash.toFixed(2)}<br>Change: ${(cash - o.total).toFixed(2)}<br>Thank you!`;
 }
 
+// ---------- Return (owner, 2026-12-28): scan the item, pick one of its orders of the last 14 days, return it ----------
+// The return is made in Shopify and restocked, like Returns in the Orders tab. No refund is recorded: that stays in Shopify.
+const ret = { on: false, code: '', orders: [], pick: null, qty: 1, reason: 'UNKNOWN', busy: false, req: 0, done: null };
+let pendingRet = null;                     // like pendingSale: the same return sent again keeps its id, so it is made once
+const REASONS = [['UNKNOWN', 'Reason: not given'], ['UNWANTED', 'Customer changed their mind'], ['DEFECTIVE', 'Damaged or defective'], ['WRONG_ITEM', 'Wrong item sent'],
+  ['NOT_AS_DESCRIBED', 'Not as described'], ['SIZE_TOO_SMALL', 'Size too small'], ['SIZE_TOO_LARGE', 'Size too large'], ['STYLE', 'Style'], ['COLOR', 'Color'], ['OTHER', 'Other']];
+const data = t => `<bdi dir="ltr" data-no-i18n>${esc(t)}</bdi>`;
+const day = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+function retClear() { ret.req++; Object.assign(ret, { code: '', orders: [], pick: null, qty: 1, reason: 'UNKNOWN', done: null }); }
+function setMode(on) {
+  if (ret.busy || ret.on === on) return;
+  ret.on = on; retClear();
+  $('mSale').setAttribute('aria-pressed', !on); $('mRet').setAttribute('aria-pressed', on);
+  $('saleBox').hidden = on; $('retBox').hidden = !on; document.querySelector('.right').classList.toggle('ret', on);
+  $('res').innerHTML = ''; $('q').value = ''; $('q').placeholder = on ? 'Scan the returned item' : 'Scan or type barcode / name';
+  lastScan = ''; say(''); retDraw(); if (!pfMobile()) $('q').focus(); autoCam();
+}
+$('mSale').onclick = () => setMode(false);
+$('mRet').onclick = () => setMode(true);
+// an employee's own pass needs the Returns permission too (the server checks it)
+function retAccess() { const ok = pfCan('returns'); $('mode').hidden = !ok; if (!ok) setMode(false); }
+pfOnAccess(retAccess);
+
+async function retFind(code) {
+  if (ret.busy) return;
+  $('q').value = '';
+  if (ret.code === code && ret.pick) return retQty(1);          // the same item scanned again: one more piece
+  if (ret.code === code && ret.orders.length) return pfReveal($('retBox'), 'ok', 'nearest');
+  retClear(); retDraw(); say('Searching the orders of the last 14 days…');
+  const req = ret.req;
+  try {
+    const d = await api('returnFind', { code });
+    if (req !== ret.req) return;                                // another item was scanned, or back to Sale
+    if (!d.orders.length) { retDraw(); return say('This item is on no order of the last 14 days that can be returned.', 'bad'); }
+    ret.code = code; ret.orders = d.orders;
+    if (d.orders.length === 1) ret.pick = d.orders[0];
+    say(d.partial ? 'Many orders: only the newest ones were searched.' : ''); retDraw();
+    if (navigator.vibrate) navigator.vibrate(40);
+    pfReveal($('retBox'), 'ok', 'start');
+  } catch (e) { if (req === ret.req) say(e.message, 'bad'); }
+}
+function retQty(d) {
+  const q = ret.qty + d;
+  if (q > ret.pick.need) return say('No more pieces of this item can be returned from this order.', 'bad');
+  if (q < 1) return;
+  ret.qty = q; say(''); retDraw(); pfReveal($('rq'), 'ok', 'nearest');
+}
+/** The pieces to return, taken from the order's lines (one order can have the item on several lines, at different prices). */
+function retLines() {
+  let left = ret.qty;
+  return ret.pick.lines.map(l => { const n = Math.min(left, l.need); left -= n; return { ...l, qty: n }; }).filter(l => l.qty);
+}
+function retDraw() {
+  const box = $('retBox'), o = ret.pick;
+  if (ret.done) {
+    box.innerHTML = `<div class="done"><b>Return saved, and the stock was updated</b>${data(ret.done.returnName)} · ${data(ret.done.qty + ' × ' + ret.done.title)}</div>
+      <p>Price paid for these pieces</p><div id="ramt">${data(ret.done.amount + ' EGP')}</div>
+      <p>The refund is not recorded here. Record it on the order in Shopify.</p><p>Scan the next returned item.</p>`;
+  } else if (o) {
+    const amount = retLines().reduce((s, l) => s + l.price * l.qty, 0);
+    box.innerHTML = `<h2>${data(o.title)}</h2>
+      <div class="i"><span><b>${data(o.name)}${o.pos ? '<span class="tag">POS sale</span>' : ''}</b><small>${data(day(o.at) + (o.customer ? ' · ' + o.customer : ''))}</small></span>${ret.orders.length > 1 ? '<button class="g" id="rback">Change the order</button>' : ''}</div>
+      ${o.paid === 'PAID' ? '' : `<p class="warn">${/REFUND/.test(o.paid) ? 'Money was already refunded on this order. Check it in Shopify before paying anything back.' : 'This order is not marked as paid. Check it before paying anything back.'}</p>`}
+      <div class="i"><span>Pieces to return</span><span class="q" id="rq"><button class="g" id="rm" aria-label="One piece less"${ret.qty > 1 ? '' : ' disabled'}>−</button>${data(ret.qty + ' / ' + o.need)}<button class="g" id="rp" aria-label="One piece more"${ret.qty < o.need ? '' : ' disabled'}>+</button></span></div>
+      <select id="rwhy" aria-label="Return reason">${REASONS.map(x => `<option value="${x[0]}"${x[0] === ret.reason ? ' selected' : ''}>${x[1]}</option>`).join('')}</select>
+      <p>Price paid for these pieces</p><div id="ramt">${data(amount.toFixed(2) + ' EGP')}</div>
+      <button id="rgo">Return to stock</button>
+      <p>A damaged piece is not returned here, because it would go back into the stock.</p>`;
+    if ($('rback')) $('rback').onclick = () => { ret.pick = null; ret.qty = 1; say(''); retDraw(); };
+    $('rm').onclick = () => retQty(-1); $('rp').onclick = () => retQty(1);
+    $('rwhy').onchange = e => { ret.reason = e.target.value; };
+    $('rgo').onclick = () => retMake(amount.toFixed(2));
+  } else if (ret.orders.length) {
+    box.innerHTML = `<h2>${data(ret.orders[0].title)}</h2><p>Choose the order to return it from:</p>
+      ${ret.orders.length > 5 ? '<input id="rf" placeholder="Order number or customer name" autocomplete="off">' : ''}<div id="rl"></div>`;
+    const list = () => {
+      const t = $('rf') ? $('rf').value.trim() : '', hit = ret.orders.filter(x => !t || pfFind(t, [x.name, x.customer]));
+      $('rl').innerHTML = hit.map(x => `<button class="o" data-k="${ret.orders.indexOf(x)}"><span><b>${data(x.name)}${x.pos ? '<span class="tag">POS sale</span>' : ''}</b><small>${data(day(x.at) + (x.customer ? ' · ' + x.customer : ''))}</small>${x.title === ret.orders[0].title ? '' : `<small> · ${data(x.title)}</small>`}</span><span class="n">${data(x.need + ' × ' + x.lines[0].price.toFixed(2))}</span></button>`).join('') || '<p>Nothing found.</p>';
+      $('rl').querySelectorAll('button').forEach(b => b.onclick = () => { ret.pick = ret.orders[b.dataset.k]; ret.qty = 1; retDraw(); pfReveal(box, 'ok', 'start'); });
+    };
+    if ($('rf')) $('rf').oninput = list;
+    list();
+  } else box.innerHTML = '<h2>Return an item</h2><p>Scan the returned item. Its orders of the last 14 days are listed, and you choose the one to return it from.</p>';
+}
+async function retMake(amount) {
+  if (ret.busy) return;
+  const o = ret.pick, qty = ret.qty, items = retLines().map(l => ({ fliId: l.fliId, qty: l.qty, locationId: l.locationId }));
+  const sig = JSON.stringify([o.id, items, ret.reason]);
+  if (!pendingRet || pendingRet.sig !== sig) pendingRet = { sig, id: newSaleId() };
+  ret.busy = true; $('retBox').querySelectorAll('button,select').forEach(b => { b.disabled = true; }); say('Saving the return…');
+  try {
+    const d = await api('returnMake', { orderId: o.id, items, reason: ret.reason, requestId: pendingRet.id });
+    pendingRet = null; retClear();
+    ret.done = { returnName: d.returnName, title: o.title, qty, amount };
+    say(''); retDraw(); pfReveal($('retBox'), 'ok', 'start'); if (window.pfToast) pfToast('Return saved, and the stock was updated', 'ok');
+  } catch (e) { retDraw(); say(e.message, 'bad'); }
+  ret.busy = false;
+}
+
 $('today').onclick = async () => {
+  setMode(false);
   try {
     const l = await api('today', {});
     $('td').innerHTML = `<div class="i"><b>Today: ${l.length} sales</b><b>${l.reduce((s, o) => s + Number(o.total), 0).toFixed(2)}</b></div>` +
@@ -240,7 +360,7 @@ async function openSettings() {
 $('setBtn').onclick = openSettings;
 pfOnPass('pin', v => { pin = v; say(pin ? '' : 'Open Settings and enter the POS pass.'); });   // changed in another section's Settings
 
-render();
+render(); retAccess();
 if (!pin) say('Open Settings and enter the POS pass.');
 // Inside the PetFriend app: stop the camera when the user switches to another tab
 window.addEventListener('message', e => { if (e.origin === location.origin && e.data === 'pf-hide') stopCam(); if (e.origin === location.origin && e.data === 'pf-show') autoCam(); });
