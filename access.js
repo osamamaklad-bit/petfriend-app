@@ -91,7 +91,7 @@
     permStyle();
     var d = el('dialog', 'pfset pfperm'), form = el('form'), state = el('p', 'hint', 'Loading...'), err = el('p', 'err');
     form.appendChild(el('h2', '', 'Order e-mail reader')); form.appendChild(state); state.setAttribute('role', 'status');
-    var l = el('label', '', 'The key of the reader'), i = el('input'); i.type = 'password'; i.id = 'pfMailKey'; i.autocomplete = 'off'; i.dir = 'ltr'; l.appendChild(i);
+    var l = el('label', '', 'The key of the reader'), i = el('input'); i.type = 'password'; i.id = 'pfMailKey'; i.autocomplete = 'off'; i.dir = 'ltr'; i.style.cssText = 'width:100%;box-sizing:border-box'; l.appendChild(i);
     l.appendChild(el('small', 'hint', 'The long key in the execution log of the reader script, after running install.')); form.appendChild(l);
     err.hidden = true; err.setAttribute('role', 'alert'); form.appendChild(err);
     var bar = el('div', 'b'); bar.appendChild(button('c', 'Close', function () { d.close(); }));
