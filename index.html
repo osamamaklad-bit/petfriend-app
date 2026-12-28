@@ -197,7 +197,7 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
       else { go(e.data.tab, v); if (v) tell(e.data.tab, msg); }
       return;
     }
-    if (e.data.type !== 'pf-open-order' || !pfCan('fulfill')) return;
+    if (e.data.type !== 'pf-open-order' || !pfCan(e.data.mode === 'return' ? 'returns' : 'fulfill')) return;
     go('orders');
     tell('orders', e.data);
   });

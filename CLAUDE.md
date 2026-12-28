@@ -26,6 +26,15 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   the page. A charged shipment is asked again until it is delivered / returned / cancelled. Other carriers come from the
   `Shipments` sheet as "Handed over"; customer service records their status by hand (`reqShipmentMark`, sheet `ShipmentMarks`;
   the owner chose this for Aramex over its API, and for couriers over a WhatsApp link or Telegram buttons, 2026-12-28), with a link to Aramex's own tracking page.
+  Short page (owner, 2026-12-28): one line of filters that moves sideways, the carrier as a list, rarely used parts of a card behind
+  "More". A failed delivery's WhatsApp button opens a ready Arabic message (`failedText`: order number + Bosta's reason; a reason typed by
+  hand is never sent to the customer). "☑ Select" (hand-recorded carriers only) records one status for up to 50 shipments
+  (`reqShipmentMark` with `list`). Status words are in `tracking/status.js` (`pfShip`), shared with the order card.
+- One order search on the home screen (owner, 2026-12-28; `today/order.js`, `pfOrderCard`): `reqOrderCard` answers with the Shopify order, its
+  shipments (Shopify tracking numbers + photo notes), photos (counts; `reqOrderPhotos` takes a shipment number, never a file id) and requests.
+  Tasks pass + `customers` permission. Its buttons open the page with that order (`pf-go` with view `find:#…`).
+- `pfChoices(select)` (settings.js; owner, 2026-12-28): a few choices as buttons over a hidden `<select>`: the request kind and note topic in
+  Customer service, the return reason in the POS.
 - `i18n.js`: English → Arabic dictionary (`EXACT`, `PATTERNS`). Screens are written in English and translated
   live. Data (product names, customers, codes, bins, dates) must carry `data-no-i18n` and `dir="ltr"`.
 - `config.js`: the server URL (`PF_API_URL`), used by every tab. Don't copy the URL into pages. Every server reply
@@ -195,7 +204,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   materials (Bosta / Amazon / Noon packaging, bags, flyers, tape, cartons, bubble wrap), not products. Nothing goes to Shopify, its
   stock or the unloading bonus. Server `supply*` actions: sheet `Supplies` (one row per material, `ReceiptId` = the app's
   `requestId`, saved once) and `SupplyItems` (materials added / removed in the app; the first list is `SUPPLY_FIRST`). Quantity +
-  unit (`SUPPLY_UNITS`), supplier and note optional. "Cancel this receive" keeps the rows, marked `Cancelled`. Save and cancel are
+  unit (`SUPPLY_UNITS`), supplier and note optional. A material is taken off the list only after "Edit the list". "Cancel this receive" keeps the rows, marked `Cancelled`. Save and cancel are
   told to the group (kind `receive`). What is used up is not recorded, so never show a stock balance.
   `ORDER_ACTIONS` functions get `who` as their second argument.
 - Receive cards (owner, 2026-12-23): Rejected, Cancelled, "Edit bin / expiry" and "＋ Barcode" are behind a "More" button on
@@ -286,7 +295,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   sales (tagged) AND every other shipped order, newest first; the cashier picks one (a single one is picked at once), the pieces
   (scan again = one more) and the reason. `returnMake` → `processReturn_`: restocked, once per `requestId`, Activity `return` with
   `from: 'POS'`. No refund is recorded (as in Returns): the price paid after discounts is shown, with a warning when the order is
-  not paid or already refunded. Uses the Orders app login. An employee's own pass needs `pos` AND `returns`. Damaged pieces: Orders tab.
+  not paid or already refunded. "Damaged piece" opens the same order in Returns (`pf-open-order` with `mode: 'return'`). Uses the Orders app login. An employee's own pass needs `pos` AND `returns`. Damaged pieces: Orders tab.
   Shopify refuses a query costing over 1000: `returnableFulfillments` is asked for 5 orders at a time (`RETURNABLE_BATCH`).
 - Check (Orders tab): `lookupProduct` finds variants by barcode or SKU (numeric codes also with 12/13/14-digit
   zero padding, and with / without 1-2 leading zeros: the store's SKUs are 6-8 digit numbers, some stored as "0911062"),
@@ -336,11 +345,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   refuses without them (`needShipmentPhoto_`, "Step 1/2" messages, not logged). After Shopify accepts, `saveOrderPhoto_`
   saves the photo like a Shipments photo (Drive + `Shipments` sheet, note "Order #…"; carrier `Bosta` / `<carrier>` /
   `… return`; a Bosta fulfill photo also counts in `Tracking`). A photo that fails to save never fails the action.
-- Today (home) shows ONLY big buttons: Orders, Pick list, Shipments, POS, Purchase orders, Return shipments, Customer
-  service, Tasks, and a
-  full-width Dashboard (`pf-go` message to the main page). The Dashboard is the same page with `?view=dashboard`
+- Today (home) shows the order search, then big buttons in three groups (owner, 2026-12-28), all in sight on a phone: Packing and
+  shipping (Orders, Pick list, Shipments), Store and stock (POS, Purchase orders, Return shipments), Customers and team (Customer
+  service, Shipment tracking, Tasks), and a full-width Dashboard, called "أرقام اليوم" in Arabic (`pf-go` message to the main page). The Dashboard is the same page with `?view=dashboard`
   (tab `dashboard`, no tab-bar button, Back returns home): today's tiles, errors, bulky shipments, expiry dates. Home
-  makes no server calls.
+  makes no server calls until someone searches.
 - Dashboard tiles are buttons with a small arrow (owner, 2026-12-23): `pf-go` with an optional `view` (`fulfill` / `return` for
   Orders, `log` for Shipments), which the main page passes on as `pf-view` (before `pf-show`, and as `#log` when the page is
   first opened, so the Shipments camera never starts and is then stopped half way, which leaves it stuck); Errors, Bulky and Expiring scroll to their section.
