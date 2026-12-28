@@ -21,19 +21,22 @@
     '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141', '114131', '311141', '411131',
     '211412', '211214', '211232', '2331112'];
 
-  /** Bar / space widths for text, or null if it has characters Code 128 B cannot hold. */
+  /** Bar / space widths for text, or null if it has characters Code 128 B cannot hold. Digits are packed two per symbol
+   *  (set C), so the bars can be wider: an EAN-13 is 12 digits in set C + the last one in set B. */
   function code128(text) {
-    var vals;
-    if (/^\d+$/.test(text) && text.length % 2 === 0 && text.length >= 4) {   // all digits: set C, two digits per symbol
-      vals = [105];
-      for (var i = 0; i < text.length; i += 2) vals.push(+text.substr(i, 2));
+    if (!/^[\x20-\x7e]+$/.test(text)) return null;
+    var vals, i;
+    function b(t) { for (var j = 0; j < t.length; j++) vals.push(t.charCodeAt(j) - 32); }
+    function c(t) { for (var j = 0; j < t.length; j += 2) vals.push(+t.substr(j, 2)); }
+    var tail = /\d*$/.exec(text)[0].length;                      // digits at the end
+    if (tail === text.length && tail >= 4) {                     // all digits
+      vals = [105]; i = tail - tail % 2;
+      c(text.slice(0, i));
+      if (tail % 2) { vals.push(100); b(text.slice(i)); }        // 100: switch to set B
     } else {
-      vals = [104];
-      for (var j = 0; j < text.length; j++) {
-        var c = text.charCodeAt(j);
-        if (c < 32 || c > 126) return null;
-        vals.push(c - 32);
-      }
+      vals = [104]; i = text.length - (tail >= 6 ? tail - tail % 2 : 0);
+      b(text.slice(0, i));
+      if (i < text.length) { vals.push(99); c(text.slice(i)); }  // 99: switch to set C
     }
     var sum = vals[0];
     for (var k = 1; k < vals.length; k++) sum += vals[k] * k;
@@ -41,17 +44,29 @@
     return vals.map(function (v) { return P[v]; }).join('');
   }
 
-  /** SVG of the barcode, sized by the CSS around it. */
+  /** SVG of the barcode, as wide as the whole label and drawn in printer dots (see barLayout). */
   function svgFor(text) {
     var w = code128(text);
     if (!w) return '';
-    var q = 10, x = q, bars = '';
+    var at = barLayout(w), d = at.mod / DOT, x = at.x / DOT, bars = '';
     for (var i = 0; i < w.length; i++) {
-      var n = +w[i];
+      var n = +w[i] * d;
       if (i % 2 === 0) bars += '<rect x="' + x + '" y="0" width="' + n + '" height="50"/>';
       x += n;
     }
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + (x + q) + ' 50" preserveAspectRatio="none" shape-rendering="crispEdges">' + bars + '</svg>';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W / DOT + ' 50" preserveAspectRatio="none" shape-rendering="crispEdges">' + bars + '</svg>';
+  }
+
+  /** Where the bars go on the label, in mm: {mod, x, w}. The owner's label printer (Xprinter XP-370B) prints 203 dpi =
+   *  8 dots per mm. Every bar must be a whole number of dots and start on a dot, otherwise equal bars come out unequal and
+   *  the scanner struggles (it was 1.86 dots). A code too long for 2 dots per module fills the width as it can. */
+  var DOT = 0.125;
+  function barLayout(widths) {
+    var n = 0, all = Math.round(W / DOT);
+    for (var i = 0; i < widths.length; i++) n += +widths[i];
+    var d = Math.min(4, Math.floor(all / (n + 20)));             // 10 empty modules on both sides
+    if (d < 2) d = n * 2 <= all - 32 ? 2 : (all - 32) / (n + 20); // long code: at least 2 mm empty on both sides
+    return { mod: d * DOT, x: Math.floor((all - n * d) / 2) * DOT };
   }
 
   // ---------- labels: 50 mm wide x 25 mm tall ----------
@@ -115,7 +130,7 @@
     '#pflabPrint .lb .nm{font-size:6.5pt;font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden}' +
     '#pflabPrint .lb .top{display:flex;justify-content:space-between;gap:2mm;font-size:6.5pt;line-height:1.1;white-space:nowrap}' +
     '#pflabPrint .lb .top span{overflow:hidden;text-overflow:clip}' +
-    '#pflabPrint .lb svg{display:block;width:100%;height:9.3mm;margin-top:.4mm;fill:#000}' +
+    '#pflabPrint .lb svg{display:block;flex:none;width:50mm;height:9.3mm;margin:.4mm 0 0 -2mm;fill:#000}' +
     '#pflabPrint .lb .cd{font-size:7.5pt;text-align:center;letter-spacing:.4px;line-height:1.1}' +
     '#pflabPrint .lb .bin{font-size:6.5pt;font-weight:700;text-align:center;line-height:1.1;white-space:nowrap;overflow:hidden}}' +
     '@media print{@page{size:50mm 25mm;margin:0}html,body{margin:0!important;padding:0!important;background:#fff!important}}';
@@ -217,9 +232,8 @@
     fitText(doc, exp, 18, 6.5, 5); var ew = exp ? doc.getTextWidth(exp) : 0;
     if (exp) doc.text(exp, W - m, 5.6, { align: 'right' });
     var sku = latin(it.sku || ''); fitText(doc, sku, wmax - ew - 2, 6.5, 4.5); if (sku) doc.text(sku, m, 5.6);
-    // 3: bars (quiet zone of 10 modules on both sides) and the barcode number
-    var n = 20; for (var i = 0; i < widths.length; i++) n += +widths[i];
-    var mod = wmax / n, x = m + 10 * mod, y = 6.6, bh = 9.6;
+    // 3: bars (whole printer dots, see barLayout) and the barcode number
+    var at = barLayout(widths), mod = at.mod, x = at.x, y = 6.625, bh = 9.5;
     for (var j = 0; j < widths.length; j++) { var w = +widths[j] * mod; if (j % 2 === 0) doc.rect(x, y, w, bh, 'F'); x += w; }
     doc.setFont('helvetica', 'normal'); fitText(doc, latin(code), wmax, 7.5, 5);
     doc.text(latin(code), W / 2, 19.1, { align: 'center' });
@@ -233,7 +247,8 @@
   function makePdf(list) {
     var needAr = list.some(function (it) { return AR.test(String(it.title || '') + binsText(it)); });
     return Promise.all([loadJsPdf(), needAr ? loadArabicFont() : null]).then(function (got) {
-      var JsPDF = got[0], doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: [H, W], compress: true }), first = true;
+      var JsPDF = got[0], doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: [H, W], compress: true, precision: 5 }), first = true;
+      doc.viewerPreferences({ PrintScaling: 'None' });   // real size in Adobe Reader / SumatraPDF, never fitted to the paper
       list.forEach(function (it) {
         for (var i = 0; i < it.copies; i++) { if (!first) doc.addPage([H, W], 'landscape'); first = false; drawLabel(doc, it); }
       });
@@ -338,5 +353,5 @@
     });
   }
 
-  window.pfLabels = { open: open, svg: svgFor, code128: code128, makePdf: makePdf, shortTitle: shortTitle };
+  window.pfLabels = { open: open, loadJsPdf: loadJsPdf, loadArabicFont: loadArabicFont, svg: svgFor, code128: code128, makePdf: makePdf, shortTitle: shortTitle };
 })();

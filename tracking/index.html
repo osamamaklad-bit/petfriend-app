@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e3031b">
+<link rel="icon" href="../pfop-icon-192.png">
+<title>PFOP Shipment Tracking</title>
+<script src="../config.js"></script><script src="../i18n.js"></script>
+<script src="../access.js"></script><script src="../settings.js"></script>
+<style>
+  /* "hidden" must always win over a class that sets display */
+  [hidden] { display: none !important; }
+  body.nopass main > .bar, body.nopass .chips, body.nopass #find, body.nopass #list, body.nopass #info { display: none !important; }
+  :root {
+    --ink: #2a1417; --paper: #e9fcfd; --card: #ffffff; --line: #b9ecf1; --muted: #6b5f62;
+    --ok: #15803d; --ok-bg: #dcfce7; --bad: #c00018; --bad-bg: #ffe4e7; --accent: #e3031b; --on: #ffffff; --soft: #f1fdfe; --warn: #9a3412; --warn-bg: #fff4e5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #eaf7f8; --paper: #0f1c1e; --card: #17282b; --line: #27403f; --muted: #8fb0b3;
+      --ok: #4ade80; --ok-bg: #12301f; --bad: #ff6b7a; --bad-bg: #3a1218; --accent: #ff4a5c; --on: #1a0508; --soft: #1d3236; --warn: #fbbf24; --warn-bg: #3a2a0f; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; }
+  body { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--paper); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 10px; max-width: 900px; margin: 0 auto; padding: 14px 12px 4px; }
+  header .logo { width: 44px; height: 44px; border-radius: 12px; }
+  header h1 { font-size: 20px; margin: 0; font-weight: 700; flex: 1; }
+  header button { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; }
+  main { max-width: 900px; margin: 0 auto; padding: 8px 12px 40px; }
+  #banner { padding: 10px 14px; border-radius: 10px; font-weight: 600; margin-bottom: 10px; background: var(--card); border: 2px solid var(--line); color: var(--muted); }
+  #banner.bad { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .bar button { flex: none; min-height: 44px; border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; }
+  #find { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; min-height: 44px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+  #find:focus { outline: none; border-color: var(--accent); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chip { border: 2px solid var(--line); background: var(--card); color: var(--ink); min-height: 40px; padding: 5px 12px; font: inherit; font-weight: 600; font-size: 14px; border-radius: 99px; white-space: nowrap; cursor: pointer; }
+  .chip.on { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  #info { color: var(--muted); font-size: 13px; margin: 0 2px 10px; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 8px; }
+  .card.bad { border-color: var(--bad); }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 99px; background: var(--soft); color: var(--muted); }
+  .tag.bad { background: var(--bad-bg); color: var(--bad); } .tag.ok { background: var(--ok-bg); color: var(--ok); } .tag.warn { background: var(--warn-bg); color: var(--warn); }
+  .tag.k { background: var(--ink); color: var(--paper); }
+  .card .t { font-weight: 800; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; margin-top: 6px; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 14px; margin-top: 4px; }
+  .card .why { color: var(--bad); background: var(--bad-bg); border-radius: 8px; padding: 5px 9px; font-size: 14px; font-weight: 700; margin-top: 8px; }
+  .card .meta { color: var(--muted); font-size: 13px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  .card .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+  .card .acts a, .card .acts button { display: inline-flex; align-items: center; min-height: 40px; border: 2px solid var(--line); border-radius: 9px; padding: 4px 12px; font: inherit; font-size: 14px; font-weight: 700; text-decoration: none; background: var(--card); color: var(--ink); cursor: pointer; }
+  .card .acts a.wa { color: #fff; background: #15803d; border-color: #15803d; }
+  .card .acts button:disabled { opacity: .55; cursor: default; }
+  .card .acts button.main { background: var(--accent); border-color: var(--accent); color: var(--on); }
+  .marks { display: grid; gap: 8px; margin: 0 0 12px; }
+  .marks button { min-height: 46px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
+  .marks button.on { background: var(--accent); border-color: var(--accent); color: var(--on); }
+  .pfset p.err { color: var(--bad); font-weight: 600; margin: 8px 0 0; }
+  @media (min-width: 900px) { header, main { max-width: 1000px; } .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .list .card { margin: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <img class="logo" src="../pfop-icon-192.png" alt="PFOP">
+  <h1>Shipment tracking</h1>
+  <button id="settingsBtn">Settings</button>
+</header>
+<main>
+  <div id="banner" hidden></div>
+  <div id="noPass" hidden></div>
+  <div class="bar">
+    <input id="find" type="search" placeholder="Order, name or phone" autocomplete="off" enterkeyhint="search">
+    <button id="refreshBtn">↻ Refresh</button>
+  </div>
+  <div class="chips" id="groups"></div>
+  <div class="chips" id="carriers"></div>
+  <div id="info"></div>
+  <div class="list" id="list"></div>
+</main>
+<script>
+/* Shipment tracking (owner, 2026-12-28): customer service follows every shipment, except Amazon and Noon, until it is
+ * delivered. The list is what the server already knows (reqShipments): Bosta is asked by its own timed check, not by
+ * this page. "Check with Bosta now" asks about one shipment. Same pass and permission as Customer service. */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (s) => (window.pfT ? window.pfT(s) : s);
+  const pass = () => { try { return localStorage.getItem('pf_tpin') || ''; } catch (e) { return ''; } };
+  const state = { data: null, view: 'open', carrier: '', busy: false };
+
+  const FINAL = { done: 1, back: 1, stop: 1 };
+  // what needs someone first; inside each, the oldest shipment first
+  const RANK = { bad: 0, out: 1, way: 2, sent: 3, wait: 4, new: 5, done: 6, back: 7, stop: 8 };
+  const VIEWS = [['open', 'Not delivered yet', (x) => !FINAL[x.group]], ['bad', 'Needs attention', (x) => x.group === 'bad'], ['out', 'Out for delivery', (x) => x.group === 'out'],
+    ['done', 'Delivered', (x) => x.group === 'done'], ['back', 'Returned or cancelled', (x) => x.group === 'back' || x.group === 'stop']];
+  const GROUP = { bad: 'Needs attention', out: 'Out for delivery', way: 'On its way', wait: 'Not picked up yet', new: 'Status not read yet', sent: 'Handed over', done: 'Delivered', back: 'Returned to the store', stop: 'Shipment cancelled' };
+  const TONE = { bad: 'bad', out: 'warn', done: 'ok', back: 'warn' };
+  // Bosta's codes (docs.bosta.co, "Get Shipment Status via Webhook"); a status not listed is shown as Bosta writes it
+  const CODE = { 10: 'Pickup requested', 11: 'Waiting for a route', 20: 'Courier assigned for pickup', 21: 'Picked up from the store', 22: 'Picking up from the customer', 23: 'Picked up from the customer',
+    24: 'At the Bosta warehouse', 25: 'Prepared at the warehouse', 30: 'Moving between Bosta warehouses', 41: 'Out for delivery', 45: 'Delivered', 46: 'Returned to the store', 47: 'Delivery attempt failed',
+    48: 'Ended by Bosta', 49: 'Shipment cancelled', 60: 'Returned to stock', 100: 'Lost', 101: 'Shipment damaged', 102: 'Under investigation', 103: 'Waiting for a decision from the store', 104: 'Shipment archived', 105: 'Shipment on hold' };
+  const WHY = { 1: 'The customer was not at the address', 2: 'The customer changed the address', 3: 'The customer asked to postpone', 4: 'The customer wants to open the shipment', 5: 'The address or phone is wrong or unclear',
+    6: 'The store asked to cancel', 7: 'The customer does not answer', 8: 'The customer refused the shipment', 12: 'The address is outside Bosta coverage', 13: 'The address is unclear', 14: 'The phone number is wrong',
+    20: 'The store changed its address', 21: 'The store asked to postpone', 22: 'The store address or phone is unclear', 23: 'The store did not answer', 24: 'The store refused the shipment', 25: 'The store was closed',
+    26: 'The shipment is damaged', 27: 'The shipment is empty', 28: 'The shipment is incomplete', 29: 'The shipment is not ours', 30: 'The shipment was opened', 100: 'Bad weather', 101: 'Suspicious customer' };
+  const typeOf = (t) => /exchange/i.test(t) ? 'Exchange' : /rto/i.test(t) ? 'Coming back to the store' : /return.*pickup|crp/i.test(t) ? 'Return from the customer' : '';
+
+  function el(tag, cls, text, noI18n) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    if (noI18n) { e.setAttribute('data-no-i18n', ''); e.dir = 'auto'; }
+    return e;
+  }
+  function btn(text, cls, fn) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; }
+  function pair(label, value, ltr) { const s = el('span'); s.appendChild(el('span', '', label)); s.append(' '); const v = el('b', '', value, true); if (ltr) v.dir = 'ltr'; s.appendChild(v); return s; }
+  const loc = () => (window.pfLang && window.pfLang.get() === 'ar' ? 'ar-EG-u-nu-latn' : []);
+  const day = (iso) => iso ? new Date(iso).toLocaleDateString(loc(), { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+  const when = (iso) => iso ? new Date(iso).toLocaleString(loc(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  function say(msg, kind) { const b = $('banner'); b.className = kind || ''; b.textContent = msg; b.hidden = !msg;
+    if (kind && msg && window.pfToast && !pfInView(b)) pfToast(msg, kind); }
+
+  async function api(payload) {
+    const res = await fetch(window.PF_API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ tpin: pass() }, payload)) });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Request failed');
+    return data;
+  }
+  function noPass(on) {
+    document.body.classList.toggle('nopass', on);
+    $('noPass').hidden = !on;
+    if (on) pfEmpty($('noPass'), { icon: '🔑', text: 'Enter the Tasks pass to start.\nThe manager has it, or gives each employee their own.', button: 'Enter the pass', onClick: openSettings });
+  }
+  async function load(quiet) {
+    const p = pass();
+    noPass(!p);
+    if (!p) { say(''); return; }
+    if (state.busy) return;
+    const saved = !state.data ? pfCache.get('shiptrack', p) : null;   // the copy saved on this phone first, then the fresh one
+    if (saved && saved.data && saved.data.items) { state.data = saved.data; render(); say('Updating...'); }
+    else if (!state.data) { pfEmpty($('list'), { icon: '⏳', text: 'Loading...' }); say(''); }
+    else if (!quiet) say('Updating...');
+    state.busy = true;
+    try {
+      const d = await api({ action: 'reqShipments' });
+      if (pass() !== p) return;                          // the pass was changed meanwhile
+      state.data = d; pfCache.set('shiptrack', p, d);
+      render(); say(d.keyBad ? 'Bosta refused the API key: its statuses are not updated. Tell the manager.' : '', d.keyBad ? 'bad' : '');
+    } catch (e) {
+      if (pass() !== p) return;
+      if (!state.data) { say(''); pfEmpty($('list'), { icon: '⚠️', kind: 'err', text: e.message, button: 'Try again', onClick: () => load() }); }
+      else say(e.message, 'bad');
+    } finally { state.busy = false; if (pass() !== p) load(true); }
+  }
+
+  const digits = (s) => String(s || '').replace(/\D/g, '');
+  function found(x, typed) {
+    if (pfFind(typed, [x.order, x.name, x.tn, x.city])) return true;
+    const d = pfNorm(typed).replace(/[ +()-]/g, '');
+    return /^\d{4,}$/.test(d) && !!x.phone && digits(x.phone).indexOf(d.replace(/^(00)?20(?=1)|^0/, '')) !== -1;
+  }
+  function render() {
+    const d = state.data;
+    $('groups').innerHTML = ''; $('carriers').innerHTML = '';
+    if (!d) return;
+    const typed = $('find').value.trim(), finding = !!pfNorm(typed);
+    const names = d.items.map((x) => x.carrier).filter((c, i, a) => a.indexOf(c) === i).sort((a, b) => (b === 'Bosta') - (a === 'Bosta') || a.localeCompare(b));
+    if (names.indexOf(state.carrier) === -1) state.carrier = '';
+    const mine = d.items.filter((x) => !state.carrier || x.carrier === state.carrier);
+    VIEWS.forEach(function (v) {
+      const on = !finding && state.view === v[0], b = btn('', 'chip' + (on ? ' on' : ''), function () { state.view = v[0]; $('find').value = ''; render(); });
+      b.setAttribute('aria-pressed', String(on)); b.appendChild(el('span', '', v[1])); b.append(' · ' + mine.filter(v[2]).length);
+      $('groups').appendChild(b);
+    });
+    if (names.length > 1) [''].concat(names).forEach(function (c) {
+      const on = state.carrier === c, b = btn(c || 'All carriers', 'chip' + (on ? ' on' : ''), function () { state.carrier = c; render(); });
+      b.setAttribute('aria-pressed', String(on)); $('carriers').appendChild(b);
+    });
+    const info = $('info'); info.innerHTML = '';
+    if (d.checkedAt) info.appendChild(pair('Bosta was last asked:', when(d.checkedAt)));
+    const view = VIEWS.filter((v) => v[0] === state.view)[0];
+    const list = mine.filter(finding ? (x) => found(x, typed) : view[2]);
+    const newest = !finding && FINAL[state.view];
+    list.sort((a, b) => newest ? String(b.at || b.sent).localeCompare(String(a.at || a.sent)) : RANK[a.group] - RANK[b.group] || String(a.sent).localeCompare(String(b.sent)));
+    const box = $('list');
+    if (!list.length) {
+      if (finding) pfEmpty(box, { icon: '🔎', text: 'Nothing found.\nShipments older than 60 days are not in the list.', button: 'Clear the search', onClick: function () { $('find').value = ''; render(); } });
+      else pfEmpty(box, { icon: '📦', text: !d.items.length ? 'No shipments yet.\nEach shipment appears here once it is saved in Shipments or read from Bosta.' : 'No shipments with this status.',
+        button: state.view === 'open' && !state.carrier ? '' : 'Show all not delivered', onClick: function () { state.view = 'open'; state.carrier = ''; render(); } });
+      return;
+    }
+    box.innerHTML = '';
+    list.forEach((x) => box.appendChild(card(x)));
+  }
+  // the number as wa.me wants it: Egyptian mobiles, or a full foreign number; else '' (a landline)
+  function waNumber(tel) {
+    const d = tel.replace(/^\+|^00/, ''), eg = /^(?:20|0)?(1[0125]\d{8})$/.exec(d);
+    if (eg) return '20' + eg[1];
+    return d !== tel && !/^20/.test(d) && /^\d{8,15}$/.test(d) ? d : '';
+  }
+  function card(x) {
+    const c = el('div', 'card' + (x.group === 'bad' ? ' bad' : '')), tags = el('div', 'tags');
+    const back = x.code === 41 && x.group === 'way';               // Bosta's 41 also means "on its way back to you"
+    const known = back ? 'On its way back to the store' : CODE[x.code] || (x.carrier !== 'Bosta' && x.group === 'bad' ? CODE[47] : ''), text = known || (x.state && x.group !== 'new' ? x.state : GROUP[x.group]);
+    tags.appendChild(el('span', 'tag ' + (TONE[x.group] || ''), text, !known && text === x.state && !!x.state));
+    tags.appendChild(el('span', 'tag k', x.carrier));
+    if (typeOf(x.type) && !(back && /rto/i.test(x.type))) tags.appendChild(el('span', 'tag', typeOf(x.type)));
+    c.appendChild(tags);
+    const t = el('div', 't'); t.setAttribute('data-no-i18n', '');   // each part keeps its own direction, the line follows the page
+    [x.order, x.name].filter(Boolean).concat(x.order || x.name ? [] : [x.tn]).forEach(function (s, i) { if (i) t.append(' — '); t.appendChild(el('bdi', '', s)); });
+    c.appendChild(t);
+    const r = el('div', 'row');
+    r.appendChild(pair('Tracking number:', x.tn, true));
+    if (x.city) r.appendChild(el('span', '', x.city, true));
+    if (x.cod) r.appendChild(pair('To collect:', x.cod + ' EGP', true));
+    c.appendChild(r);
+    if (!FINAL[x.group] && (x.whyCode || x.why)) {
+      const w = el('div', 'why'); w.appendChild(el('span', '', 'Last failed attempt:')); w.append(' ');
+      w.appendChild(WHY[x.whyCode] ? el('span', '', WHY[x.whyCode]) : el('span', '', x.why || String(x.whyCode), true)); c.appendChild(w);
+    }
+    const m = el('div', 'meta');
+    m.appendChild(pair(x.carrier === 'Bosta' ? 'Followed since:' : 'Handed over on:', day(x.sent)));
+    if (x.at) m.appendChild(pair('This status since:', when(x.at)));
+    if (x.tries) m.appendChild(pair('Delivery attempts:', String(x.tries)));
+    c.appendChild(m);
+    if (x.by) m.appendChild(pair('Recorded by:', x.by));
+    const a = el('div', 'acts'), tel = String(x.phone || '').replace(/[^\d+]/g, '');
+    if (tel) {
+      const call = el('a', '', '📞 ' + tel, true), wa = waNumber(tel); call.dir = 'ltr'; call.href = 'tel:' + tel; a.appendChild(call);
+      if (wa) { const w = el('a', 'wa', 'WhatsApp'); w.href = 'https://wa.me/' + wa; w.target = '_blank'; w.rel = 'noopener'; a.appendChild(w); }
+    }
+    if (/^https:/.test(x.url)) { const l = el('a', '', 'Tracking page'); l.href = x.url; l.target = '_blank'; l.rel = 'noopener'; a.appendChild(l); }
+    if (x.carrier === 'Bosta' && !FINAL[x.group]) { const b = btn('↻ Check with Bosta now', '', () => checkNow(x, b)); a.appendChild(b); }
+    if (x.carrier !== 'Bosta') a.appendChild(btn('✎ Record the status', x.group === 'sent' ? 'main' : '', () => record(x)));
+    if (a.children.length) c.appendChild(a);
+    return c;
+  }
+  async function checkNow(x, b) {
+    b.disabled = true; b.textContent = 'Checking...';
+    const p = pass();
+    try {
+      const d = await api({ action: 'reqShipmentCheck', tn: x.tn });
+      if (pass() !== p || !state.data) return;
+      const changed = d.item.group !== x.group || d.item.code !== x.code || d.item.state !== x.state;
+      state.data.items = state.data.items.map((y) => y.carrier === 'Bosta' && y.tn === x.tn ? d.item : y);
+      pfCache.set('shiptrack', p, state.data); render();
+      pfToast(T(changed ? 'The status changed:' : 'No change:') + ' ' + x.tn + ' · ' + T(CODE[d.item.code] || d.item.state || GROUP[d.item.group]), d.item.group === 'bad' ? 'bad' : 'ok');
+    } catch (e) { b.disabled = false; b.textContent = '↻ Check with Bosta now'; pfToast(T(e.message), 'bad'); }
+  }
+
+  // Carriers without a link to us (owner, 2026-12-28): the status is recorded by hand
+  const MARKS = [['way', 'On its way'], ['out', 'Out for delivery'], ['bad', 'Delivery attempt failed'], ['done', 'Delivered'], ['back', 'Returned to the store']];
+  function record(x) {
+    pfSettingsStyle();
+    const d = el('dialog', 'pfset'), f = el('form'), box = el('div', 'marks'), err = el('p', 'err'); let pick = x.group;
+    f.appendChild(el('h2', '', 'Record the status'));
+    const h = el('p', 'hint'); h.appendChild(el('bdi', '', [x.order, x.tn].filter(Boolean).join(' · '), true)); f.appendChild(h);
+    const why = el('label', '', 'Reason (optional)'), i = el('input'); i.maxLength = 160; i.value = x.why || ''; i.autocomplete = 'off'; why.appendChild(i);
+    const ok = el('button', 'ok', 'Save'); ok.type = 'submit';
+    const paint = () => { [].forEach.call(box.children, (b) => { const on = b.dataset.s === pick; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); why.hidden = pick !== 'bad'; ok.disabled = !MARKS.some((s) => s[0] === pick); };
+    MARKS.forEach(function (s) { const b = btn(s[1], '', () => { pick = s[0]; paint(); }); b.dataset.s = s[0]; box.appendChild(b); });
+    err.hidden = true; err.setAttribute('role', 'alert');
+    const bar = el('div', 'b'); bar.appendChild(btn('Cancel', 'c', () => d.close())); bar.appendChild(ok);
+    f.append(box, why, err, bar); d.appendChild(f); document.body.appendChild(d); paint();
+    f.addEventListener('submit', async function (e) {
+      e.preventDefault(); if (ok.disabled) return;
+      ok.disabled = true; err.hidden = true; const p = pass();
+      try {
+        const r = await api({ action: 'reqShipmentMark', carrier: x.carrier, tn: x.tn, status: pick, why: i.value.trim() });
+        d.close(); if (pass() !== p || !state.data) return;
+        state.data.items = state.data.items.map((y) => y.carrier === x.carrier && y.tn === x.tn ? r.item : y);
+        pfCache.set('shiptrack', p, state.data); render(); pfToast(T('The status was saved.'), 'ok');
+      } catch (z) { ok.disabled = false; err.textContent = z.message; err.hidden = false; }
+    });
+    d.addEventListener('close', () => d.remove()); d.showModal();
+  }
+
+  async function openSettings() {
+    const v = await pfSettings({ title: 'Settings', fields: [{ key: 'tpin', pass: 'pf_tpin', hint: 'The same pass as the Tasks tab: the manager\'s, or your own.' }] });
+    if (!v) return;
+    try { localStorage.setItem('pf_tpin', v.tpin); } catch (e) {}
+    reset();
+  }
+  function reset() { state.data = null; $('list').innerHTML = ''; $('info').innerHTML = ''; render(); load(true); }   // never the previous person's list
+  $('settingsBtn').addEventListener('click', openSettings);
+  $('refreshBtn').addEventListener('click', () => load());
+  $('find').addEventListener('input', render);
+  window.addEventListener('message', function (e) { if (e.origin === location.origin && e.data === 'pf-show') load(true); });
+  document.addEventListener('pf-lang', render);
+  pfOnPass('pf_tpin', reset);                            // changed in another section's Settings
+  pfOnScan(function (code) { $('find').value = code; render(); });
+  pfFold($('list'), 'shiptrack');
+  load();
+})();
+</script>
+</body>
+</html>

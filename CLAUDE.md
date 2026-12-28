@@ -19,6 +19,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   orders, Pick list, Tasks, Customer service, Shipments), loading, could not load (+ "Try again"), or really empty (what it
   means and what to do next, e.g. "No orders with this status" + "Show all orders"). Two-line texts: i18n.js translates
   each line on its own, so add each line to `EXACT`.
+- `tracking/` (Shipment tracking; owner, 2026-12-28): customer service follows every shipment except Amazon and Noon until it
+  is delivered. Home button, Tasks pass, `customers` permission; actions `reqShipments` (list) and `reqShipmentCheck` (one Bosta
+  shipment now). Opening it never asks Bosta: statuses come from `syncBosta`, which keeps them in the `Info` column of
+  `Tracking` (`followRead_`), so they are up to 3 hours old. Bosta codes → groups in `FOLLOW_CODES`, texts and failure reasons in
+  the page. A charged shipment is asked again until it is delivered / returned / cancelled. Other carriers come from the
+  `Shipments` sheet as "Handed over"; customer service records their status by hand (`reqShipmentMark`, sheet `ShipmentMarks`;
+  the owner chose this for Aramex over its API, and for couriers over a WhatsApp link or Telegram buttons, 2026-12-28), with a link to Aramex's own tracking page.
 - `i18n.js`: English → Arabic dictionary (`EXACT`, `PATTERNS`). Screens are written in English and translated
   live. Data (product names, customers, codes, bins, dates) must carry `data-no-i18n` and `dir="ltr"`.
 - `config.js`: the server URL (`PF_API_URL`), used by every tab. Don't copy the URL into pages. Every server reply
@@ -66,7 +73,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   "variant bin | product bin". Every item must have a barcode, otherwise nothing is printed and the items without one are
   listed; bins are optional (owner, 2026-12-14: an item without a bin prints with the bin line left empty). Arabic text (names, bins) is drawn by the browser with the Cairo font shipped in `fonts/Cairo-Bold.ttf` (OFL)
   and put in the PDF as a ~400 dpi picture (jsPDF's own Arabic shaping breaks words and mixed text); Latin text stays real
-  PDF text. Purchase orders (owner, 2026-12-02): the window lists every variant (lines of the same variant added up)
+  PDF text. Bars (owner, 2026-12-28; Xprinter XP-370B, 203 dpi = 8 dots per mm): `barLayout` makes every bar a whole number of
+  printer dots, starting on a dot, in the PDF and in "Print here" (never stretch the barcode to a width: equal bars come out
+  unequal); digits are packed in Code 128 set C, so an EAN-13 fits at 2 dots per module. The PDF asks for its real size
+  (`PrintScaling: None`). A label printed upright is turned by SumatraPDF / the driver (paper read as taller than wide), not by the PDF. Purchase orders (owner, 2026-12-02): the window lists every variant (lines of the same variant added up)
   with a tick box (none ticked at first; "Select all" / "Clear") and an editable number that starts at the PO quantity;
   ONLY the ticked items are printed / saved, with the numbers typed (typing a number ticks the item). An item without a
   barcode cannot be ticked and says so (`pick` option of `pfLabels.open`; Check keeps the old all-or-nothing rule). "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
@@ -178,6 +188,13 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   - Rejected and Cancelled counts per item; Rejected needs the item scanned.
   - Draft shipments are marked in transit, then received.
   - Every inventory mutation sends an `@idempotent` key.
+- Supplies (owner, 2026-12-28; `orders/supplies.js`, "🧰 Receive supplies" above the purchase orders, permission `receive`): packing
+  materials (Bosta / Amazon / Noon packaging, bags, flyers, tape, cartons, bubble wrap), not products. Nothing goes to Shopify, its
+  stock or the unloading bonus. Server `supply*` actions: sheet `Supplies` (one row per material, `ReceiptId` = the app's
+  `requestId`, saved once) and `SupplyItems` (materials added / removed in the app; the first list is `SUPPLY_FIRST`). Quantity +
+  unit (`SUPPLY_UNITS`), supplier and note optional. "Cancel this receive" keeps the rows, marked `Cancelled`. Save and cancel are
+  told to the group (kind `receive`). What is used up is not recorded, so never show a stock balance.
+  `ORDER_ACTIONS` functions get `who` as their second argument.
 - Receive cards (owner, 2026-12-23): Rejected, Cancelled, "Edit bin / expiry" and "＋ Barcode" are behind a "More" button on
   each item (`it.more`); counts above 0 stay in sight as tags ("1 rejected") when it is closed.
 - Fulfill order of the page (owner, 2026-12-23): products first, the two OPTIONAL steps after them (`#stepsEnd`); a finished
@@ -196,31 +213,27 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     then the 250 newest orders' notes). Digits alone (8+) match too. An order can hold several numbers; a number is on one
     order only (moving it asks). Forms: Noon `NEGIA0030805541`, Amazon `405-1234567-1234567` (17 digits without dashes
     only when typed: scanned, they can be a waybill). The Noon AWB is not scanned (owner declined it).
-- Shopify orders from a Noon / Amazon file (owner, 2026-12-23; `orders/market.js`, "＋ Noon / Amazon orders" above the
-  open orders; own permission `market`): CSV / tab-separated TXT / XLSX (own small reader, no library) or pasted rows → review
-  → create. The file is read on the device; only order numbers, SKUs, quantities and prices are sent (never buyers' data).
-  - Columns are found by heading (`COLS`; add new headings there) and the order-number column by its content; what is not found
-    is chosen by hand. Amazon's `item-price` is for the whole line (divided by the quantity). Cancelled / shipped / pending
-    and Amazon- or Noon-fulfilled rows are left out, and rows before "New orders from this date" (orders typed by hand
-    without their number cannot be recognised). The owner's real files were never seen: check with one before changing this.
-  - Amazon's custom shipping ("Amazon Shipping" 26) and custom item ("COD fee" 12) are NOT on every order (owner, 2026-12-24): each
-    is added only when the file shows it (a shipping amount above 0 / cash on delivery), or by hand on the order in the review;
-    a tick (off by default) adds the shipping to every Amazon order. Names, amounts and the tick: `pf_market` on the device.
+- Shopify orders from Noon / Amazon (owner, 2026-12-23; `orders/market.js`, "＋ Noon / Amazon orders" above the
+  open orders; own permission `market`): from the order E-MAILS only → review → create. No file upload and no pasting of
+  e-mails or rows (owner, 2026-12-28: removed, with the "Usual Amazon amounts" box); don't bring them back.
+  - Amazon's custom shipping ("Amazon Shipping", the e-mail's amount) and custom item ("COD fee") are added only when the
+    e-mail shows them, or by hand in the review. **The COD fee is always 12** (`COD_FEE`, owner 2026-12-28): the amount read
+    from an e-mail only says there is a fee (an e-mail once gave 425, probably the amount to collect counted as a fee).
   - `marketPreview` (SKUs matched exactly, numbers already in Shopify) changes nothing; `marketCreate` makes ONE order through the
     POS app (`posGql_`, `write_draft_orders`): marketplace price (`priceOverride`), number in the note and PO number, customer
     and address of the last order of that marketplace, tag `confirmed` + payment pending (so it goes on the pick list),
     then the link in `MarketOrders`. Never twice: lock, the number looked for first (Shopify not answering = nothing made),
     `MARKET_DRAFTS` finds an order whose answer was lost; a cancelled order can be made again. A Shopify total different
     from the reviewed one (taxes) is refused.
-  - Orders from E-MAILS (owner, 2026-12-24): the same window's "From e-mails" part, or a pasted e-mail. Nothing is made without a
+  - Orders from E-MAILS (owner, 2026-12-24): the window's "From e-mails" part. Nothing is made without a
     person tapping Create.
     - `mail-reader/` is a SEPARATE Apps Script project (gmail.readonly), copied by hand (README, "Orders from e-mails"), never
       deployed by the workflow. **Never add a mail permission to `apps-script/`**: it would stop the live app until authorized.
       Every 15 min it POSTs `mailOrders` (own key `MARKET_MAIL_KEY`): number, date, SKU,
       name, quantity and amounts only, never buyers' data. The key is pasted in Settings > "Order e-mail reader" (manager only;
       `mailKeySave`): the live script ("PFOP") is standalone, so a spreadsheet menu can never show; the old menu was removed 2026-12-24, never send the owner to one. Real senders only, by the address, not the display name.
-    - `pfMailOrders` is in `orders/market-mail.js` AND `mail-reader/Code.gs` (a test compares them): change both, and tell the
-      owner to copy the reader again. Tests use made-up order numbers only.
+    - `pfMailOrders` (reads one e-mail's text) is in `mail-reader/Code.gs`: after changing it, tell the owner to copy the reader
+      again. Tests use made-up order numbers only.
     - Noon's e-mail has no price or quantity: 1 piece per row and the last price sold on Noon, both to be reviewed. Amazon's
       sample had no COD line: the review says so. Amounts that do not add up to "Your earnings" are flagged, not guessed.
     - SKUs: the product chosen in the review ("Choose the product", `setMarketSku`, sheet `MarketSkus`) wins, then the exact SKU,
@@ -229,8 +242,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     - Waiting e-mail orders: sheet `MarketMail` (shown 14 days, kept 60; "Take off the list" = `marketMailHide`). An order that
       looks like one typed by hand without its number shows "Maybe already made by hand: #…" and is not ticked.
   - Noon prices (owner, 2026-12-24; `orders/noon-prices.js`, "🏷 Noon prices" in the same window, permission `market`): Noon's price
-    file (`noon_catalog_pricing_priceupdate.csv`) is uploaded there (`setNoonPrices`, sheet `NoonPrices`, the last file replaces all;
-    also recognised when picked as an orders file). `marketPreview` returns `prices`: Noon orders get the price of the order's day
+    file (`noon_catalog_pricing_priceupdate.csv`) is uploaded there (`setNoonPrices`, sheet `NoonPrices`, the last file replaces all). `marketPreview` returns `prices`: Noon orders get the price of the order's day
     (`current_sale_price` on the days of the sale, else `current_price`), before the last order's price.
     - Changing prices: new price / sale / dates are typed and downloaded as the SAME file with only the changed products
       (`price`, `sale_price`, `sale_start`, `sale_end`; dates written like Noon's own `current_*` columns). Nothing changes on Noon until
@@ -451,6 +463,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   closed. A phone shows a call link and, for a mobile number, WhatsApp (`wa.me`). Order requests show the Shopify order's phone
   (`info.phone` from `reqOrder_`), in the app only, never in the group message. "Already fulfilled" is flagged only for
   `FULFILLED` / `PARTIALLY_FULFILLED` (`reqShipped_`): `UNFULFILLED` also contains the word.
+- Paper copy of return / exchange requests (owner, 2026-12-28; `customers/slip.js`, `reqPrint`): saving one makes an A5 PDF (one
+  page, Arabic, drawn by the browser) that the server saves in the Drive folder "Invoices" (`INVOICES_FOLDER_ID` for another).
+  The store's computer prints every PDF there with SumatraPDF (`autoprint.ps1`, not in this repository, shared with the "Invoice
+  Print" script) and moves it to Invoices/Printed, so never save straight in "Printed": it would not be printed. A copy that fails
+  never fails the request; "🖨 Print a copy" on the card makes it again, with the current status.
 - Customer service NOTES (owner, 2026-12-03; 4th section "Notes", kind `note` in `Requests`, topic in `Category`):
   customer service sends the Telegram group a note: address change, rush the shipment, change the delivery date (these 3
   need the order number), discount request, customer question, product photo request, other; optional order / customer /

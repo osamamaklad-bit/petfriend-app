@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-26.2';
+const SERVER_VERSION = '2026-12-28.3';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -396,7 +396,7 @@ function ordersApi_(r) {
     const who = sectionWho_('Orders', 'APP_KEY', r.key);
     if (!who) return { ok: false, error: 'Wrong app key' };
     needPerm_(who, ORDER_PERMS[r.action]);
-    return ORDER_ACTIONS[r.action](r);
+    return ORDER_ACTIONS[r.action](r, who);
   } catch (err) {
     if (!err.user) logError_('Orders', r.action, err);    // typing mistakes are shown in the app, not logged
     return { ok: false, error: String(err.message || err) };
@@ -3407,9 +3407,13 @@ Object.assign(TASK_ACTIONS, {
   reqStatus: function (r, who) { return reqStatus_(r, who); },
   reqAddPhotos: function (r, who) { return reqAddPhotos_(r, who); },
   reqPhotos: function (r, who) { return reqPhotos_(r, who); },
+  reqPrint: function (r, who) { return reqPrint_(r, who); },
   reqReply: function (r, who) { return noteReply_(r, who); },
   reqFiles: function (r, who) { return noteFiles_(r, who); },
-  reqFile: function (r, who) { return noteFile_(r, who); }
+  reqFile: function (r, who) { return noteFile_(r, who); },
+  reqShipments: function () { return followList_(); },
+  reqShipmentCheck: function (r) { return followCheck_(r); },
+  reqShipmentMark: function (r, who) { return followMark_(r, who); }
 });
 
 function reqOut_(x) {
@@ -3504,6 +3508,24 @@ function reqPhotos_(r, who) {
       return { id: id, url: f.getUrl(), thumb: 'data:' + (b.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(b.getBytes()) };
     } catch (e) { return { id: id, url: '', thumb: '', missing: true }; }
   }) };
+}
+/** The A5 paper copy of a return / exchange request (owner, 2026-12-28): the app makes the PDF, it is saved in the Drive folder
+ *  "Invoices" (My Drive; INVOICES_FOLDER_ID to use another). The store's computer prints every PDF there with SumatraPDF
+ *  (autoprint.ps1) and moves it to Invoices/Printed. Saved straight in "Printed" it would never be printed. */
+function reqPrint_(r, who) {
+  const x = tRows_('Requests').filter(function (y) { return y.Id === r.id; })[0];
+  if (!x) throw uerr_('Not found');
+  if (x.Kind !== 'ret' && x.Kind !== 'exchange') throw uerr_('Only return and exchange requests are printed');
+  const b64 = String(r.pdf || '');
+  if (!/^JVBERi0/.test(b64) || b64.length > 6 * 1024 * 1024) throw uerr_('Not a PDF');   // "%PDF-" in base64
+  const id = P.getProperty('INVOICES_FOLDER_ID'), found = id ? null : DriveApp.getRootFolder().getFoldersByName('Invoices');
+  if (found && !found.hasNext()) throw new Error('The "Invoices" folder is not in Google Drive');
+  const folder = id ? DriveApp.getFolderById(id) : found.next();
+  const name = (x.Kind === 'ret' ? 'Return ' : 'Exchange ') + String(x.Order).replace(/[^\w#-]/g, '') + ' - ' +
+    Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyyMMdd-HHmmss') + '.pdf';   // the time: a second copy never replaces the first
+  folder.createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'application/pdf', name));
+  logActivity_('Customers', 'print copy', x.Order, 1, { by: who.name });
+  return { ok: true, name: name };
 }
 /** Open entries, and closed ones of the last 30 days (90 for complaints), newest first. */
 function reqInit_(r, who) {
@@ -3925,6 +3947,147 @@ function sharedPasses_(r, who) {
   if (r.on) P.deleteProperty('SHARED_PASSES'); else P.setProperty('SHARED_PASSES', 'off');
   logActivity_('Tasks', r.on ? 'section passes on' : 'section passes off', '', 0);
   return { ok: true, shared: !sharedOff_() };
+}
+
+/* =====================================================================================
+ * Supplies (Purchase orders tab, "Receive supplies"; owner, 2026-12-28): packing materials received from suppliers, not products
+ * for sale (packaging for Bosta / Amazon / Noon, bags, flyers, tape, cartons, bubble wrap). Nothing goes to Shopify,
+ * its stock or the unloading bonus: only what came in is kept, one row per material, in the sheet Supplies.
+ * The first list of materials is SUPPLY_FIRST; those added or removed in the app are in the sheet SupplyItems.
+ * What is used up is not recorded, so the app never shows a stock balance.
+ * ===================================================================================== */
+Object.assign(TASK_SHEETS, {
+  SupplyItems: ['Id', 'Name', 'Unit', 'Hidden', 'CreatedAt'],
+  Supplies: ['Id', 'ReceiptId', 'At', 'ItemId', 'Name', 'Qty', 'Unit', 'Supplier', 'Note', 'By', 'Cancelled']
+});
+Object.assign(ORDER_ACTIONS, {
+  supplyList: function () { return supplyState_(); },
+  supplyReceive: function (r, who) { return supplyReceive_(r, who); },
+  supplyCancel: function (r, who) { return supplyCancel_(r, who); },
+  supplyItemSave: function (r) { return supplyItemSave_(r); },
+  supplyItemRemove: function (r) { return supplyItemRemove_(r); }
+});
+Object.assign(ORDER_PERMS, { supplyList: 'receive', supplyReceive: 'receive', supplyCancel: 'receive', supplyItemSave: 'receive', supplyItemRemove: 'receive' });
+const SUPPLY_UNITS = { piece: 'قطعة', roll: 'لفة', pack: 'عبوة', carton: 'كرتونة', kg: 'كجم', metre: 'متر' };
+const SUPPLY_FIRST = [
+  { id: 'bosta', name: 'مواد تغليف بوسطة', en: 'Bosta packaging', unit: 'piece' },
+  { id: 'amazon', name: 'مواد تغليف أمازون', en: 'Amazon packaging', unit: 'piece' },
+  { id: 'noon', name: 'مواد تغليف نون', en: 'Noon packaging', unit: 'piece' },
+  { id: 'bags', name: 'أكياس', en: 'Bags', unit: 'piece' },
+  { id: 'flyers', name: 'أكياس شحن (فلايرات)', en: 'Shipping bags (flyers)', unit: 'piece' },
+  { id: 'tape', name: 'شريط لاصق (سكوتش)', en: 'Packing tape', unit: 'roll' },
+  { id: 'cartons', name: 'كراتين', en: 'Cartons', unit: 'piece' },
+  { id: 'bubble', name: 'غلاف فقاعات (بابلز)', en: 'Bubble wrap', unit: 'roll' }
+];
+const SUPPLY_SHOWN = 30;                            // newest receives shown in the app; the sheet keeps all of them
+
+function supplyItems_() {                           // hidden ones too
+  const list = SUPPLY_FIRST.map(function (x) { return Object.assign({ hidden: false }, x); });
+  tRows_('SupplyItems').forEach(function (r) {
+    const x = { id: String(r.Id), name: String(r.Name), en: '', unit: String(r.Unit), hidden: r.Hidden === true, _row: r._row, at: r.CreatedAt };
+    const k = list.map(function (y) { return y.id; }).indexOf(x.id);
+    if (k === -1) list.push(x); else list[k] = Object.assign(x, { en: list[k].en });      // a first one removed in the app
+  });
+  return list;
+}
+function supplyState_() {
+  const rows = tRows_('Supplies'), last = {}, by = {}, out = [];
+  rows.forEach(function (r) {
+    if (r.Cancelled) return;
+    const at = new Date(r.At).toISOString();
+    if (!last[r.ItemId] || at >= last[r.ItemId].at) last[r.ItemId] = { at: at, qty: Number(r.Qty), unit: r.Unit };
+    let g = by[r.ReceiptId];
+    if (!g) { g = by[r.ReceiptId] = { id: r.ReceiptId, at: at, supplier: r.Supplier, note: r.Note, by: r.By, lines: [] }; out.push(g); }
+    g.lines.push({ itemId: r.ItemId, name: r.Name, qty: Number(r.Qty), unit: r.Unit });
+  });
+  return { ok: true,
+    items: supplyItems_().filter(function (x) { return !x.hidden; }).map(function (x) { return { id: x.id, name: x.name, en: x.en, unit: x.unit, last: last[x.id] || null }; }),
+    receipts: out.sort(function (a, b) { return a.at < b.at ? 1 : -1; }).slice(0, SUPPLY_SHOWN) };
+}
+function supplyText_(v, max) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max); }
+function supplyLines_(lines) { return lines.map(function (l) { return '• ' + l.name + ': ' + l.qty + ' ' + (SUPPLY_UNITS[l.unit] || l.unit); }); }
+
+/** lines: [{itemId, qty, unit}]. The same requestId sent again (the answer was lost) is saved once. */
+function supplyReceive_(r, who) {
+  const rid = String(r.requestId || '');
+  if (!/^[\w-]{8,80}$/.test(rid)) throw uerr_('Bad request');
+  const supplier = supplyText_(r.supplier, 80), note = supplyText_(r.note, 300);
+  let saved = null;
+  const state = withTaskLock_(function () {
+    const items = supplyItems_(), seen = {};
+    const lines = (Array.isArray(r.lines) ? r.lines : []).map(function (l) {
+      const it = items.filter(function (x) { return x.id === String(l && l.itemId); })[0], q = Math.round(Number(l && l.qty) * 100) / 100;
+      if (!it) throw uerr_('This material is not on the list any more. Open the window again.');
+      if (!(q > 0 && q <= 1000000)) throw uerr_('The quantity must be a number above 0');
+      if (!Object.prototype.hasOwnProperty.call(SUPPLY_UNITS, l.unit)) throw uerr_('Choose the unit');
+      if (seen[it.id]) throw uerr_('Bad request');
+      seen[it.id] = 1;
+      return { itemId: it.id, name: it.name, qty: q, unit: l.unit };
+    });
+    if (!lines.length) throw uerr_('Type the quantity of at least one material');
+    const key = function (a) { return JSON.stringify(a.map(function (l) { return [l.itemId, l.qty, l.unit]; })); };
+    const before = tRows_('Supplies').filter(function (x) { return x.ReceiptId === rid; });
+    if (before.length) {
+      if (key(before.map(function (x) { return { itemId: x.ItemId, qty: Number(x.Qty), unit: x.Unit }; })) !== key(lines))
+        throw uerr_('This receive was already saved with other quantities. Open the window again and check the previous receives.');
+      return supplyState_();
+    }
+    const at = new Date(), by = who.shared ? '' : who.name, s = tSheet_('Supplies'), head = TASK_SHEETS.Supplies;
+    const rows = lines.map(function (l) {
+      const o = { Id: tId_('su'), ReceiptId: rid, At: at, ItemId: l.itemId, Name: l.name, Qty: l.qty, Unit: l.unit, Supplier: supplier, Note: note, By: by, Cancelled: '' };
+      return head.map(function (h) { return tCell_(o[h]); });
+    });
+    s.getRange(s.getLastRow() + 1, 1, rows.length, head.length).setValues(rows);         // all the lines at once
+    saved = { lines: lines, by: by };
+    return supplyState_();
+  });
+  if (saved) {
+    logActivity_('Orders', 'receive supplies', supplier, saved.lines.length, { lines: saved.lines.map(function (l) { return [l.name, l.qty, l.unit]; }) });
+    tgNotify_('receive', ['🧰 استلام مواد تغليف'].concat(supplier ? ['المورد: ' + supplier] : [], supplyLines_(saved.lines), note ? ['ملاحظة: ' + note] : [],
+      saved.by ? ['سجّله: ' + (who.manager ? 'المدير' : saved.by)] : []).join('\n'));
+  }
+  return state;
+}
+/** A receive saved by mistake: taken off the app, its rows stay in the sheet with the time and the name in Cancelled. */
+function supplyCancel_(r, who) {
+  let gone = null;
+  const state = withTaskLock_(function () {
+    const rows = tRows_('Supplies').filter(function (x) { return x.ReceiptId === String(r.id || ''); });
+    if (!rows.length) throw uerr_('This receive was not found');
+    if (!rows[0].Cancelled) {
+      gone = rows;
+      rows.forEach(function (x) { x.Cancelled = taskNow_() + (who.shared ? '' : ' ' + who.name); tPut_('Supplies', x); });
+    }
+    return supplyState_();
+  });
+  if (gone) {
+    logActivity_('Orders', 'cancel supplies', gone[0].Supplier, gone.length);
+    tgNotify_('receive', ['↩️ أُلغي تسجيل استلام مواد تغليف'].concat(gone[0].Supplier ? ['المورد: ' + gone[0].Supplier] : [],
+      supplyLines_(gone.map(function (x) { return { name: x.Name, qty: Number(x.Qty), unit: x.Unit }; }))).join('\n'));
+  }
+  return state;
+}
+/** A new material. One removed before comes back with its history. */
+function supplyItemSave_(r) {
+  const name = supplyText_(r.name, 60), low = function (s) { return String(s).toLowerCase(); };
+  if (name.length < 2) throw uerr_('Type the name of the material');
+  if (!Object.prototype.hasOwnProperty.call(SUPPLY_UNITS, r.unit)) throw uerr_('Choose the unit');
+  return withTaskLock_(function () {
+    const all = supplyItems_(), was = all.filter(function (x) { return low(x.name) === low(name) || (x.en && low(x.en) === low(name)); })[0];
+    if (was && !was.hidden) throw uerr_('This material is already on the list');
+    if (!was && all.length >= 200) throw uerr_('The list of materials is full');
+    tPut_('SupplyItems', was ? { _row: was._row, Id: was.id, Name: was.name, Unit: r.unit, Hidden: false, CreatedAt: was.at }
+      : { Id: tId_('si'), Name: name, Unit: r.unit, Hidden: false, CreatedAt: new Date() });
+    return supplyState_();
+  });
+}
+function supplyItemRemove_(r) {
+  return withTaskLock_(function () {
+    const it = supplyItems_().filter(function (x) { return x.id === String(r.id || ''); })[0];
+    if (!it) throw uerr_('This material is not on the list any more. Open the window again.');
+    if (!it.hidden) tPut_('SupplyItems', { _row: it._row, Id: it.id, Name: it.name, Unit: it.unit, Hidden: true, CreatedAt: it.at || new Date() });
+    return supplyState_();
+  });
 }
 
 /* =====================================================================================
@@ -4674,7 +4837,7 @@ const SHIP_FNS = { saveShipment: saveShipment, saveReturn: saveReturn, saveOther
 const DEFAULT_URL = 'https://app.bosta.co/api/v2/deliveries/business/{tn}';
 const HEAD = {
   Shipments: ['Time', 'Tracking', 'FileId', 'PhotoURL', 'Note', 'ScannedBy', 'Carrier'],
-  Tracking: ['Tracking', 'FirstScanned', 'Photos', 'BostaState', 'Size', 'Done'],
+  Tracking: ['Tracking', 'FirstScanned', 'Photos', 'BostaState', 'Size', 'Done', 'Info'],
   Bulky: ['Tracking', 'Order', 'Size', 'ExpectedFeeVAT', 'ShippingFee', 'SizeCost', 'MaterialFee',
     'FinalBostaFees', 'State', 'Items', 'PhotoLinks', 'DetectedAt', 'FinalizedAt', 'Status', 'ShipmentDate']
 };
@@ -5052,6 +5215,7 @@ function syncBostaRun_(only, opts) {
   }
   const t0 = Date.now(), limit = opts.limitMs || 300000, flag = new RegExp(P.getProperty('FLAG_REGEX') || 'bulky', 'i');
   const T = sh_('Tracking'), data = T.getDataRange().getValues();
+  if (!T.getRange(1, 7).getValue()) T.getRange(1, 7).setValue('Info');   // a sheet made before 2026-12-28
   // newest first, so new shipments are checked even when an old backlog does not fit in one run
   let lastI = 0;
   const from = opts.from ? Math.min(data.length - 1, Number(opts.from)) : data.length - 1;   // a later round goes on where the last stopped
@@ -5064,7 +5228,7 @@ function syncBostaRun_(only, opts) {
     try {
       st.checked++;
       const d = bosta_(tn), p = pricing_(d), old = (Date.now() - new Date(data[i][1])) > 60 * 864e5;
-      T.getRange(i + 1, 4, 1, 3).setValues([[d.state && d.state.value, p.size, p.final !== '' || old]]);
+      followSave_(T, i + 1, data[i], d, p, old);
       if (!flag.test(p.size || '')) continue;
       const B = sh_('Bulky'), r = findRow_('Bulky', tn), now = new Date();
       if (!B.getRange(1, 15).getValue()) B.getRange(1, 15).setValue('ShipmentDate');
@@ -5093,6 +5257,130 @@ function syncBostaRun_(only, opts) {
   if (feeErr && !(st.keyBad || (bostaKeyState_() && /40[13]/.test(feeErr.message)))) logError_('Shipments', 'Bosta fees import', feeErr);
   if (!only && !opts.skipImport) try { P.setProperty('BOSTA_LAST_SYNC', JSON.stringify(st)); } catch (e) {}
   return st;
+}
+/* ---------- Shipment tracking (owner, 2026-12-28): customer service follows every shipment until it is delivered ----------
+ * Every carrier except Amazon and Noon. Bosta: the status comes from the hourly check above, which already reads each
+ * shipment, so the screen adds no Bosta request (only "Check with Bosta now", one shipment). What the screen needs is kept
+ * in the Info column of Tracking (JSON): c state code, t type, at when the change was seen, ord, name, tel, city, cod, n
+ * attempts, wc / why the reason of a failed attempt. Other carriers: listed from the Shipments sheet as handed over, then
+ * the status customer service records by hand (sheet ShipmentMarks, one row per shipment; owner, 2026-12-28 for Aramex). */
+TASK_SHEETS.ShipmentMarks = ['Id', 'Status', 'Why', 'At', 'By'];
+const FOLLOW_MARKS = ['way', 'out', 'bad', 'done', 'back'];
+/** Aramex's own page for one shipment; '' when it was saved without a number (an automatic OTH- code). */
+function followUrl_(carrier, tn) {
+  return /aramex|أرامكس|ارامكس/i.test(carrier) && !/^OTH-/.test(tn) ? 'https://www.aramex.com/us/en/track/results?mode=0&ShipmentNumber=' + encodeURIComponent(tn) : '';
+}
+const FOLLOW_OPEN_DAYS = 60, FOLLOW_DONE_DAYS = 30;
+/* Bosta's state codes (docs.bosta.co, "Get Shipment Status via Webhook"); the text is used when there is no code. */
+const FOLLOW_CODES = { 10: 'wait', 11: 'wait', 20: 'wait', 21: 'way', 22: 'way', 23: 'way', 24: 'way', 25: 'way', 30: 'way', 40: 'way', 41: 'out',
+  45: 'done', 46: 'back', 47: 'bad', 48: 'stop', 49: 'stop', 60: 'back', 100: 'bad', 101: 'bad', 102: 'bad', 103: 'bad', 104: 'stop', 105: 'bad' };
+const FOLLOW_FINAL = { done: 1, back: 1, stop: 1 };
+/** wait (not picked up yet) | way | out (for delivery) | bad (needs attention) | done | back (returned) | stop (cancelled);
+ *  '' = not read yet. A shipment going back to the store is on its way, not out for delivery to a customer. */
+function followGroup_(code, text, type) {
+  text = String(text || '');
+  const g = FOLLOW_CODES[code] || (!text ? '' : /returned to/i.test(text) ? 'back' : /^deliver(ed|y confirmed)/i.test(text) ? 'done'
+    : /cancel|terminat|archiv/i.test(text) ? 'stop' : /exception|lost|damag|investigat|hold|action/i.test(text) ? 'bad'
+    : /out for delivery|delivering|arrived at customer/i.test(text) ? 'out' : /requested|waiting|route assigned/i.test(text) ? 'wait' : 'way');
+  return g === 'out' && /rto|return.*pickup|crp/i.test(String(type || '')) ? 'way' : g;
+}
+function followInfo_(v) { try { return JSON.parse(String(v || '').replace(/^'/, '')) || {}; } catch (e) { return {}; } }
+/** What Bosta's answer says, in the Info form. was: the row's old values, to know when the status changed. */
+function followRead_(d, was) {
+  const st = d.state || {}, old = followInfo_(was[6]), r = d.receiver || {}, a = d.dropOffAddress || {}, o = {};
+  const txt = function (v, n) { return v == null || typeof v === 'object' ? '' : String(v).trim().slice(0, n); };
+  const put = function (k, v) { if (v !== '' && v != null) o[k] = v; };
+  put('c', Number(st.code) || '');
+  put('t', txt(d.type && typeof d.type === 'object' ? d.type.value : d.type, 40));
+  const before = String(was[3] || ''), same = before === String(st.value || '') && (!old.c || !o.c || old.c === o.c);
+  put('at', same ? old.at : new Date().toISOString());         // unknown for a status first seen before this column existed
+  const ref = String(d.businessReference || ''), num = (ref.match(/#?\s*(\d+)\s*$/) || [])[1];
+  put('ord', num ? '#' + num : txt(ref, 40));
+  put('name', txt(r.fullName, 80) || txt([txt(r.firstName, 40), txt(r.lastName, 40)].join(' '), 80));
+  put('tel', txt(r.phone, 20).replace(/[^\d+]/g, ''));
+  put('city', txt(a.city && typeof a.city === 'object' ? a.city.name : a.city, 40));
+  if (Number(d.cod) > 0) o.cod = Number(d.cod);
+  put('n', Number(d.numberOfAttempts) || Number(d.attemptsCount) || '');
+  // the reason of the last failed attempt: on the state, on the shipment, or the last one of its history
+  const ex = [].concat(st.exception || []).pop() || {};
+  const h = (Array.isArray(d.history) ? d.history : []).filter(function (x) { return x && (x.exceptionCode || x.exceptionReason); }).pop() || {};
+  put('wc', Number(ex.code || d.exceptionCode || h.exceptionCode) || '');
+  put('why', txt(ex.reason || d.exceptionReason || h.exceptionReason, 160));
+  return o;
+}
+/** Saves one Bosta answer on its Tracking row. Done (not asked again) = charged and at its end, or older than 60 days. */
+function followSave_(T, row, was, d, p, old) {
+  const state = (d.state && d.state.value) || '', info = followRead_(d, was), g = followGroup_(info.c, state, info.t);
+  const vals = [state, p.size, (p.final !== '' && (!g || !!FOLLOW_FINAL[g])) || old, JSON.stringify(info)];
+  T.getRange(row, 4, 1, 4).setValues([vals]);
+  return [was[0], was[1], was[2]].concat(vals);
+}
+function followIso_(v) { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toISOString() : ''; }
+/** One Tracking row as the app shows it. */
+function followOut_(r, note) {
+  const i = followInfo_(r[6]), tn = String(r[0]).replace(/^'/, '');
+  return { tn: tn, carrier: 'Bosta', group: followGroup_(i.c, r[3], i.t) || 'new', code: i.c || 0, state: String(r[3] || ''), type: i.t || '',
+    order: i.ord || note || '', name: i.name || '', phone: i.tel || '', city: i.city || '', cod: i.cod || 0, tries: i.n || 0,
+    whyCode: i.wc || 0, why: i.why || '', sent: followIso_(r[1]), at: i.at || '', url: bostaTrackingUrl_(tn) || '' };
+}
+function followNote_(v) { return (String(v || '').match(/#[\w-]*\d/) || [''])[0]; }
+function followAge_(v) { return (Date.now() - new Date(v).getTime()) / 864e5; }
+/** The Shipments sheet: { notes: order by Bosta number, others: shipments of the other carriers with their recorded status }. */
+function followOthers_() {
+  const age = followAge_, notes = {}, others = {}, marks = {};
+  tRows_('ShipmentMarks').forEach(function (m) { marks[m.Id] = m; });
+  rows_('Shipments').forEach(function (r) {
+    const tn = String(r[1] || '').replace(/^'/, ''), carrier = String(r[6] || 'Bosta').replace(/^'/, '').trim();
+    if (!tn || !r[0] || /return$/i.test(carrier) || /amazon|noon|أمازون|امازون|نون/i.test(carrier) || age(r[0]) > FOLLOW_OPEN_DAYS) return;
+    const note = followNote_(r[4]);
+    if (/^bosta$/i.test(carrier)) { if (note) notes[tn] = note; return; }
+    const k = carrier.toLowerCase() + '|' + tn, o = others[k], m = marks[k];
+    // never recorded: only the recent ones; delivered / returned: 30 days after it was recorded
+    if (m ? FOLLOW_FINAL[m.Status] && age(m.At) > FOLLOW_DONE_DAYS : age(r[0]) > FOLLOW_DONE_DAYS) return;
+    if (o) { if (note) o.order = note; return; }
+    others[k] = { tn: tn, carrier: carrier, group: m ? m.Status : 'sent', code: 0, state: '', type: '', order: note, name: '', phone: '', city: '', cod: 0, tries: 0,
+      whyCode: 0, why: m ? m.Why : '', sent: followIso_(r[0]), at: m ? followIso_(m.At) : '', by: m ? m.By : '', url: followUrl_(carrier, tn) };
+  });
+  return { notes: notes, others: others };
+}
+function followList_() {
+  const o = followOthers_(), notes = o.notes, others = o.others, age = followAge_;
+  const list = rows_('Tracking').filter(function (r) { return r[0] && String(r[3]) !== 'NOT IN BOSTA' && age(r[1]) <= FOLLOW_OPEN_DAYS; })
+    .map(function (r) { return followOut_(r, notes[String(r[0]).replace(/^'/, '')]); })
+    .filter(function (x) { return !FOLLOW_FINAL[x.group] || age(x.at || x.sent) <= FOLLOW_DONE_DAYS; });
+  let last = null; try { last = JSON.parse(P.getProperty('BOSTA_LAST_SYNC') || 'null'); } catch (e) {}
+  return { ok: true, items: list.concat(Object.keys(others).map(function (k) { return others[k]; })), checkedAt: (last && last.at) || '',
+    keyBad: !!bostaKeyState_() };
+}
+/** The status of a shipment that is not Bosta's, recorded by hand. Any of them can be recorded again (a mistake). */
+function followMark_(r, who) {
+  if (FOLLOW_MARKS.indexOf(r.status) === -1) throw uerr_('Choose the status');
+  return withTaskLock_(function () {
+    const k = String(r.carrier || '').trim().toLowerCase() + '|' + String(r.tn || ''), all = followOthers_().others;
+    const x = Object.prototype.hasOwnProperty.call(all, k) ? all[k] : null;
+    if (!x) throw uerr_('This shipment is not in the list any more. Refresh the page.');
+    const m = tRows_('ShipmentMarks').filter(function (y) { return y.Id === k; })[0] || { Id: k };
+    const why = r.status === 'bad' ? String(r.why || '').trim().slice(0, 160) : '';
+    if (m.Status !== r.status) m.At = new Date();              // the same status with another reason keeps its date
+    m.Status = r.status; m.Why = why; m.By = who.name;
+    tPut_('ShipmentMarks', m);
+    logActivity_('Customers', 'shipment status', x.tn, 1, { carrier: x.carrier, status: r.status, by: who.name });
+    return { ok: true, item: Object.assign({}, x, { group: m.Status, why: why, at: followIso_(m.At), by: m.By }) };
+  });
+}
+/** "Check with Bosta now": one shipment of ours, asked at once. */
+function followCheck_(r) {
+  const tn = String(r.tn || '').replace(/\D/g, ''), row = tn ? findRow_('Tracking', tn) : 0;
+  if (!row) throw uerr_('This shipment is not in the list any more. Refresh the page.');
+  const T = sh_('Tracking'), was = T.getRange(row, 1, 1, 7).getValues()[0];
+  let d;
+  try { d = bosta_(tn); } catch (e) {
+    throw uerr_(e.keyBad ? 'Bosta refused the API key. Tell the manager.' : /Bosta (400|404)/.test(e.message) ? 'Bosta does not know this shipment.' : 'Bosta did not answer. Try again later.');
+  }
+  if (!d) throw uerr_('Bosta did not answer. Try again later.');
+  const saved = followSave_(T, row, was, d, pricing_(d), was[5] === true);
+  const s = rows_('Shipments').filter(function (x) { return String(x[1]).replace(/^'/, '') === tn && followNote_(x[4]); }).pop();
+  return { ok: true, item: followOut_(saved, s ? followNote_(s[4]) : '') };
 }
 /** The day Bosta created the shipment (its own date), else ''. */
 function bostaDate_(d) {
