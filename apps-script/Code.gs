@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-26.2';
+const SERVER_VERSION = '2026-12-28.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3409,7 +3409,9 @@ Object.assign(TASK_ACTIONS, {
   reqPhotos: function (r, who) { return reqPhotos_(r, who); },
   reqReply: function (r, who) { return noteReply_(r, who); },
   reqFiles: function (r, who) { return noteFiles_(r, who); },
-  reqFile: function (r, who) { return noteFile_(r, who); }
+  reqFile: function (r, who) { return noteFile_(r, who); },
+  reqShipments: function () { return followList_(); },
+  reqShipmentCheck: function (r) { return followCheck_(r); }
 });
 
 function reqOut_(x) {
@@ -4674,7 +4676,7 @@ const SHIP_FNS = { saveShipment: saveShipment, saveReturn: saveReturn, saveOther
 const DEFAULT_URL = 'https://app.bosta.co/api/v2/deliveries/business/{tn}';
 const HEAD = {
   Shipments: ['Time', 'Tracking', 'FileId', 'PhotoURL', 'Note', 'ScannedBy', 'Carrier'],
-  Tracking: ['Tracking', 'FirstScanned', 'Photos', 'BostaState', 'Size', 'Done'],
+  Tracking: ['Tracking', 'FirstScanned', 'Photos', 'BostaState', 'Size', 'Done', 'Info'],
   Bulky: ['Tracking', 'Order', 'Size', 'ExpectedFeeVAT', 'ShippingFee', 'SizeCost', 'MaterialFee',
     'FinalBostaFees', 'State', 'Items', 'PhotoLinks', 'DetectedAt', 'FinalizedAt', 'Status', 'ShipmentDate']
 };
@@ -5052,6 +5054,7 @@ function syncBostaRun_(only, opts) {
   }
   const t0 = Date.now(), limit = opts.limitMs || 300000, flag = new RegExp(P.getProperty('FLAG_REGEX') || 'bulky', 'i');
   const T = sh_('Tracking'), data = T.getDataRange().getValues();
+  if (!T.getRange(1, 7).getValue()) T.getRange(1, 7).setValue('Info');   // a sheet made before 2026-12-28
   // newest first, so new shipments are checked even when an old backlog does not fit in one run
   let lastI = 0;
   const from = opts.from ? Math.min(data.length - 1, Number(opts.from)) : data.length - 1;   // a later round goes on where the last stopped
@@ -5064,7 +5067,7 @@ function syncBostaRun_(only, opts) {
     try {
       st.checked++;
       const d = bosta_(tn), p = pricing_(d), old = (Date.now() - new Date(data[i][1])) > 60 * 864e5;
-      T.getRange(i + 1, 4, 1, 3).setValues([[d.state && d.state.value, p.size, p.final !== '' || old]]);
+      followSave_(T, i + 1, data[i], d, p, old);
       if (!flag.test(p.size || '')) continue;
       const B = sh_('Bulky'), r = findRow_('Bulky', tn), now = new Date();
       if (!B.getRange(1, 15).getValue()) B.getRange(1, 15).setValue('ShipmentDate');
@@ -5093,6 +5096,100 @@ function syncBostaRun_(only, opts) {
   if (feeErr && !(st.keyBad || (bostaKeyState_() && /40[13]/.test(feeErr.message)))) logError_('Shipments', 'Bosta fees import', feeErr);
   if (!only && !opts.skipImport) try { P.setProperty('BOSTA_LAST_SYNC', JSON.stringify(st)); } catch (e) {}
   return st;
+}
+/* ---------- Shipment tracking (owner, 2026-12-28): customer service follows every shipment until it is delivered ----------
+ * Every carrier except Amazon and Noon. Bosta: the status comes from the hourly check above, which already reads each
+ * shipment, so the screen adds no Bosta request (only "Check with Bosta now", one shipment). What the screen needs is kept
+ * in the Info column of Tracking (JSON): c state code, t type, at when the change was seen, ord, name, tel, city, cod, n
+ * attempts, wc / why the reason of a failed attempt. Other carriers: listed from the Shipments sheet as handed over. */
+const FOLLOW_OPEN_DAYS = 60, FOLLOW_DONE_DAYS = 30;
+/* Bosta's state codes (docs.bosta.co, "Get Shipment Status via Webhook"); the text is used when there is no code. */
+const FOLLOW_CODES = { 10: 'wait', 11: 'wait', 20: 'wait', 21: 'way', 22: 'way', 23: 'way', 24: 'way', 25: 'way', 30: 'way', 40: 'way', 41: 'out',
+  45: 'done', 46: 'back', 47: 'bad', 48: 'stop', 49: 'stop', 60: 'back', 100: 'bad', 101: 'bad', 102: 'bad', 103: 'bad', 104: 'stop', 105: 'bad' };
+const FOLLOW_FINAL = { done: 1, back: 1, stop: 1 };
+/** wait (not picked up yet) | way | out (for delivery) | bad (needs attention) | done | back (returned) | stop (cancelled);
+ *  '' = not read yet. A shipment going back to the store is on its way, not out for delivery to a customer. */
+function followGroup_(code, text, type) {
+  text = String(text || '');
+  const g = FOLLOW_CODES[code] || (!text ? '' : /returned to/i.test(text) ? 'back' : /^deliver(ed|y confirmed)/i.test(text) ? 'done'
+    : /cancel|terminat|archiv/i.test(text) ? 'stop' : /exception|lost|damag|investigat|hold|action/i.test(text) ? 'bad'
+    : /out for delivery|delivering|arrived at customer/i.test(text) ? 'out' : /requested|waiting|route assigned/i.test(text) ? 'wait' : 'way');
+  return g === 'out' && /rto|return.*pickup|crp/i.test(String(type || '')) ? 'way' : g;
+}
+function followInfo_(v) { try { return JSON.parse(String(v || '').replace(/^'/, '')) || {}; } catch (e) { return {}; } }
+/** What Bosta's answer says, in the Info form. was: the row's old values, to know when the status changed. */
+function followRead_(d, was) {
+  const st = d.state || {}, old = followInfo_(was[6]), r = d.receiver || {}, a = d.dropOffAddress || {}, o = {};
+  const txt = function (v, n) { return v == null || typeof v === 'object' ? '' : String(v).trim().slice(0, n); };
+  const put = function (k, v) { if (v !== '' && v != null) o[k] = v; };
+  put('c', Number(st.code) || '');
+  put('t', txt(d.type && typeof d.type === 'object' ? d.type.value : d.type, 40));
+  const before = String(was[3] || ''), same = before === String(st.value || '') && (!old.c || !o.c || old.c === o.c);
+  put('at', same ? old.at : new Date().toISOString());         // unknown for a status first seen before this column existed
+  const ref = String(d.businessReference || ''), num = (ref.match(/#?\s*(\d+)\s*$/) || [])[1];
+  put('ord', num ? '#' + num : txt(ref, 40));
+  put('name', txt(r.fullName, 80) || txt([txt(r.firstName, 40), txt(r.lastName, 40)].join(' '), 80));
+  put('tel', txt(r.phone, 20).replace(/[^\d+]/g, ''));
+  put('city', txt(a.city && typeof a.city === 'object' ? a.city.name : a.city, 40));
+  if (Number(d.cod) > 0) o.cod = Number(d.cod);
+  put('n', Number(d.numberOfAttempts) || Number(d.attemptsCount) || '');
+  // the reason of the last failed attempt: on the state, on the shipment, or the last one of its history
+  const ex = [].concat(st.exception || []).pop() || {};
+  const h = (Array.isArray(d.history) ? d.history : []).filter(function (x) { return x && (x.exceptionCode || x.exceptionReason); }).pop() || {};
+  put('wc', Number(ex.code || d.exceptionCode || h.exceptionCode) || '');
+  put('why', txt(ex.reason || d.exceptionReason || h.exceptionReason, 160));
+  return o;
+}
+/** Saves one Bosta answer on its Tracking row. Done (not asked again) = charged and at its end, or older than 60 days. */
+function followSave_(T, row, was, d, p, old) {
+  const state = (d.state && d.state.value) || '', info = followRead_(d, was), g = followGroup_(info.c, state, info.t);
+  const vals = [state, p.size, (p.final !== '' && (!g || !!FOLLOW_FINAL[g])) || old, JSON.stringify(info)];
+  T.getRange(row, 4, 1, 4).setValues([vals]);
+  return [was[0], was[1], was[2]].concat(vals);
+}
+function followIso_(v) { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toISOString() : ''; }
+/** One Tracking row as the app shows it. */
+function followOut_(r, note) {
+  const i = followInfo_(r[6]), tn = String(r[0]).replace(/^'/, '');
+  return { tn: tn, carrier: 'Bosta', group: followGroup_(i.c, r[3], i.t) || 'new', code: i.c || 0, state: String(r[3] || ''), type: i.t || '',
+    order: i.ord || note || '', name: i.name || '', phone: i.tel || '', city: i.city || '', cod: i.cod || 0, tries: i.n || 0,
+    whyCode: i.wc || 0, why: i.why || '', sent: followIso_(r[1]), at: i.at || '', url: bostaTrackingUrl_(tn) || '' };
+}
+function followNote_(v) { return (String(v || '').match(/#[\w-]*\d/) || [''])[0]; }
+function followList_() {
+  const now = Date.now(), age = function (v) { return (now - new Date(v).getTime()) / 864e5; };
+  const notes = {}, others = {};
+  rows_('Shipments').forEach(function (r) {
+    const tn = String(r[1] || '').replace(/^'/, ''), carrier = String(r[6] || 'Bosta').replace(/^'/, '').trim();
+    if (!tn || !r[0] || /return$/i.test(carrier) || /amazon|noon|أمازون|امازون|نون/i.test(carrier) || age(r[0]) > FOLLOW_OPEN_DAYS) return;
+    const note = followNote_(r[4]);
+    if (/^bosta$/i.test(carrier)) { if (note) notes[tn] = note; return; }
+    if (age(r[0]) > FOLLOW_DONE_DAYS) return;                  // no status comes for these yet: only the recent ones
+    const k = carrier.toLowerCase() + '|' + tn, o = others[k];
+    if (o) { if (note) o.order = note; return; }
+    others[k] = { tn: tn, carrier: carrier, group: 'sent', code: 0, state: '', type: '', order: note, name: '', phone: '', city: '', cod: 0, tries: 0,
+      whyCode: 0, why: '', sent: followIso_(r[0]), at: '', url: '' };
+  });
+  const list = rows_('Tracking').filter(function (r) { return r[0] && String(r[3]) !== 'NOT IN BOSTA' && age(r[1]) <= FOLLOW_OPEN_DAYS; })
+    .map(function (r) { return followOut_(r, notes[String(r[0]).replace(/^'/, '')]); })
+    .filter(function (x) { return !FOLLOW_FINAL[x.group] || age(x.at || x.sent) <= FOLLOW_DONE_DAYS; });
+  let last = null; try { last = JSON.parse(P.getProperty('BOSTA_LAST_SYNC') || 'null'); } catch (e) {}
+  return { ok: true, items: list.concat(Object.keys(others).map(function (k) { return others[k]; })), checkedAt: (last && last.at) || '',
+    keyBad: !!bostaKeyState_() };
+}
+/** "Check with Bosta now": one shipment of ours, asked at once. */
+function followCheck_(r) {
+  const tn = String(r.tn || '').replace(/\D/g, ''), row = tn ? findRow_('Tracking', tn) : 0;
+  if (!row) throw uerr_('This shipment is not in the list any more. Refresh the page.');
+  const T = sh_('Tracking'), was = T.getRange(row, 1, 1, 7).getValues()[0];
+  let d;
+  try { d = bosta_(tn); } catch (e) {
+    throw uerr_(e.keyBad ? 'Bosta refused the API key. Tell the manager.' : /Bosta (400|404)/.test(e.message) ? 'Bosta does not know this shipment.' : 'Bosta did not answer. Try again later.');
+  }
+  if (!d) throw uerr_('Bosta did not answer. Try again later.');
+  const saved = followSave_(T, row, was, d, pricing_(d), was[5] === true);
+  const s = rows_('Shipments').filter(function (x) { return String(x[1]).replace(/^'/, '') === tn && followNote_(x[4]); }).pop();
+  return { ok: true, item: followOut_(saved, s ? followNote_(s[4]) : '') };
 }
 /** The day Bosta created the shipment (its own date), else ''. */
 function bostaDate_(d) {

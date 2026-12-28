@@ -19,6 +19,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   orders, Pick list, Tasks, Customer service, Shipments), loading, could not load (+ "Try again"), or really empty (what it
   means and what to do next, e.g. "No orders with this status" + "Show all orders"). Two-line texts: i18n.js translates
   each line on its own, so add each line to `EXACT`.
+- `tracking/` (Shipment tracking; owner, 2026-12-28): customer service follows every shipment except Amazon and Noon until it
+  is delivered. Home button, Tasks pass, `customers` permission; actions `reqShipments` (list) and `reqShipmentCheck` (one Bosta
+  shipment now). Opening it never asks Bosta: statuses come from `syncBosta`, which keeps them in the `Info` column of
+  `Tracking` (`followRead_`), so they are up to 3 hours old. Bosta codes → groups in `FOLLOW_CODES`, texts and failure reasons in
+  the page. A charged shipment is asked again until it is delivered / returned / cancelled. Other carriers come from the
+  `Shipments` sheet as "Handed over" (30 days): how Aramex and couriers are updated is the owner's choice, not built yet.
 - `i18n.js`: English → Arabic dictionary (`EXACT`, `PATTERNS`). Screens are written in English and translated
   live. Data (product names, customers, codes, bins, dates) must carry `data-no-i18n` and `dir="ltr"`.
 - `config.js`: the server URL (`PF_API_URL`), used by every tab. Don't copy the URL into pages. Every server reply
