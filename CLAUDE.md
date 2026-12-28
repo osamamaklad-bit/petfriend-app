@@ -199,31 +199,27 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     then the 250 newest orders' notes). Digits alone (8+) match too. An order can hold several numbers; a number is on one
     order only (moving it asks). Forms: Noon `NEGIA0030805541`, Amazon `405-1234567-1234567` (17 digits without dashes
     only when typed: scanned, they can be a waybill). The Noon AWB is not scanned (owner declined it).
-- Shopify orders from a Noon / Amazon file (owner, 2026-12-23; `orders/market.js`, "＋ Noon / Amazon orders" above the
-  open orders; own permission `market`): CSV / tab-separated TXT / XLSX (own small reader, no library) or pasted rows → review
-  → create. The file is read on the device; only order numbers, SKUs, quantities and prices are sent (never buyers' data).
-  - Columns are found by heading (`COLS`; add new headings there) and the order-number column by its content; what is not found
-    is chosen by hand. Amazon's `item-price` is for the whole line (divided by the quantity). Cancelled / shipped / pending
-    and Amazon- or Noon-fulfilled rows are left out, and rows before "New orders from this date" (orders typed by hand
-    without their number cannot be recognised). The owner's real files were never seen: check with one before changing this.
-  - Amazon's custom shipping ("Amazon Shipping" 26) and custom item ("COD fee" 12) are NOT on every order (owner, 2026-12-24): each
-    is added only when the file shows it (a shipping amount above 0 / cash on delivery), or by hand on the order in the review;
-    a tick (off by default) adds the shipping to every Amazon order. Names, amounts and the tick: `pf_market` on the device.
+- Shopify orders from Noon / Amazon (owner, 2026-12-23; `orders/market.js`, "＋ Noon / Amazon orders" above the
+  open orders; own permission `market`): from the order E-MAILS only → review → create. No file upload and no pasting of
+  e-mails or rows (owner, 2026-12-28: removed, with the "Usual Amazon amounts" box); don't bring them back.
+  - Amazon's custom shipping ("Amazon Shipping", the e-mail's amount) and custom item ("COD fee") are added only when the
+    e-mail shows them, or by hand in the review. **The COD fee is always 12** (`COD_FEE`, owner 2026-12-28): the amount read
+    from an e-mail only says there is a fee (an e-mail once gave 425, probably the amount to collect counted as a fee).
   - `marketPreview` (SKUs matched exactly, numbers already in Shopify) changes nothing; `marketCreate` makes ONE order through the
     POS app (`posGql_`, `write_draft_orders`): marketplace price (`priceOverride`), number in the note and PO number, customer
     and address of the last order of that marketplace, tag `confirmed` + payment pending (so it goes on the pick list),
     then the link in `MarketOrders`. Never twice: lock, the number looked for first (Shopify not answering = nothing made),
     `MARKET_DRAFTS` finds an order whose answer was lost; a cancelled order can be made again. A Shopify total different
     from the reviewed one (taxes) is refused.
-  - Orders from E-MAILS (owner, 2026-12-24): the same window's "From e-mails" part, or a pasted e-mail. Nothing is made without a
+  - Orders from E-MAILS (owner, 2026-12-24): the window's "From e-mails" part. Nothing is made without a
     person tapping Create.
     - `mail-reader/` is a SEPARATE Apps Script project (gmail.readonly), copied by hand (README, "Orders from e-mails"), never
       deployed by the workflow. **Never add a mail permission to `apps-script/`**: it would stop the live app until authorized.
       Every 15 min it POSTs `mailOrders` (own key `MARKET_MAIL_KEY`): number, date, SKU,
       name, quantity and amounts only, never buyers' data. The key is pasted in Settings > "Order e-mail reader" (manager only;
       `mailKeySave`): the live script ("PFOP") is standalone, so a spreadsheet menu can never show; the old menu was removed 2026-12-24, never send the owner to one. Real senders only, by the address, not the display name.
-    - `pfMailOrders` is in `orders/market-mail.js` AND `mail-reader/Code.gs` (a test compares them): change both, and tell the
-      owner to copy the reader again. Tests use made-up order numbers only.
+    - `pfMailOrders` (reads one e-mail's text) is in `mail-reader/Code.gs`: after changing it, tell the owner to copy the reader
+      again. Tests use made-up order numbers only.
     - Noon's e-mail has no price or quantity: 1 piece per row and the last price sold on Noon, both to be reviewed. Amazon's
       sample had no COD line: the review says so. Amounts that do not add up to "Your earnings" are flagged, not guessed.
     - SKUs: the product chosen in the review ("Choose the product", `setMarketSku`, sheet `MarketSkus`) wins, then the exact SKU,
@@ -232,8 +228,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
     - Waiting e-mail orders: sheet `MarketMail` (shown 14 days, kept 60; "Take off the list" = `marketMailHide`). An order that
       looks like one typed by hand without its number shows "Maybe already made by hand: #…" and is not ticked.
   - Noon prices (owner, 2026-12-24; `orders/noon-prices.js`, "🏷 Noon prices" in the same window, permission `market`): Noon's price
-    file (`noon_catalog_pricing_priceupdate.csv`) is uploaded there (`setNoonPrices`, sheet `NoonPrices`, the last file replaces all;
-    also recognised when picked as an orders file). `marketPreview` returns `prices`: Noon orders get the price of the order's day
+    file (`noon_catalog_pricing_priceupdate.csv`) is uploaded there (`setNoonPrices`, sheet `NoonPrices`, the last file replaces all). `marketPreview` returns `prices`: Noon orders get the price of the order's day
     (`current_sale_price` on the days of the sale, else `current_price`), before the last order's price.
     - Changing prices: new price / sale / dates are typed and downloaded as the SAME file with only the changed products
       (`price`, `sale_price`, `sale_start`, `sale_end`; dates written like Noon's own `current_*` columns). Nothing changes on Noon until
