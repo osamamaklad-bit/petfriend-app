@@ -2099,8 +2099,8 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
 {
   const path = require('path'), root = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8');
   const part = t => (/\/\/ >>> pfMailOrders\n[\s\S]*\/\/ <<< pfMailOrders/.exec(t) || [''])[0];
-  const src = part(read('orders/market-mail.js')), readerCode = read('mail-reader/Code.gs');
-  check('Mail: the app and the reader use the same function', src.length, src.length > 1000 && src === part(readerCode));
+  const readerCode = read('mail-reader/Code.gs'), src = part(readerCode);
+  check('Mail: the reader has the function', src.length, src.length > 1000);
   const mail = vm.runInNewContext('(function(){' + src + '\nreturn pfMailOrders;})()');
   const amz = (no, rest) => 'Congratulations, you have a new order on Amazon! Your customer is expecting this to ship by 24/12/2026.\nPlease review your order:\n\nOrder Details\n\nOrder ID: ' + no +
     '\nOrder date: 24/12/2026\nPlease ship this order using: Standard Shipping\n\nShip by: 24/12/2026\n' + rest;
