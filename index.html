@@ -107,7 +107,7 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
 (function () {
   // Each tool is its own page with its own login (PIN / key); loaded on first use and kept alive after that,
   // so e.g. a POS cart survives while you check a shipment.
-  const PAGES = { pos: 'pos/index.html', check: 'orders/index.html?only=check', orders: 'orders/index.html', receive: 'orders/index.html?only=receive', picklist: 'picklist/index.html', shipments: 'shipments/index.html', returns: 'shipments/index.html?only=returns', tasks: 'tasks/index.html', customers: 'customers/index.html', dashboard: 'today/index.html?view=dashboard', today: 'today/index.html' };
+  const PAGES = { pos: 'pos/index.html', check: 'orders/index.html?only=check', orders: 'orders/index.html', receive: 'orders/index.html?only=receive', picklist: 'picklist/index.html', shipments: 'shipments/index.html', returns: 'shipments/index.html?only=returns', tasks: 'tasks/index.html', customers: 'customers/index.html', tracking: 'tracking/index.html', dashboard: 'today/index.html?view=dashboard', today: 'today/index.html' };
   const frames = {};
   let current = null;
 
@@ -175,7 +175,7 @@ try { history.scrollRestoration = 'manual'; } catch (e) {}
   // The order follows the tab bar exactly (read from it, so it stays in step): home first, then the tab-bar pages left to
   // right as they stand on the screen, then the pages that only have a home button.
   const ORDER = ['today'].concat([].map.call(document.querySelectorAll('#tabs button[data-t]'), function (b) { return b.dataset.t; }),
-    ['customers', 'tasks', 'dashboard'].filter(function (t) { return !document.querySelector('#tabs button[data-t="' + t + '"]'); }));
+    ['customers', 'tracking', 'tasks', 'dashboard'].filter(function (t) { return !document.querySelector('#tabs button[data-t="' + t + '"]'); }));
   function swipe(dir) {
     const rtl = document.documentElement.dir === 'rtl', step = (dir === 'left') !== rtl ? 1 : -1;
     const open = ORDER.filter(function (t) { return t === current || pfCanTab(t); });

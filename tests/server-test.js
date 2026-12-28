@@ -203,6 +203,7 @@ const ctx = {
       { trackingNumber: '4440000002', createdAt: new Date(Date.now() - 5 * 864e5).toISOString() }] : [{ trackingNumber: '4440000009', createdAt: new Date(Date.now() - 40 * 864e5).toISOString() }] } }; }
     else if (url.includes('wallet/transactions')) { const pg = +(url.match(/page=(\d+)/) || [0, 1])[1]; ctx.__feedPages = (ctx.__feedPages || 0) + 1;
       ans = { data: { transactions: pg === 1 ? [{ type: 'cashout' }, { trackingNumber: '5550000001' }] : pg === 2 ? [{ trackingNumber: 5550000002 }, { delivery: { trackingNumber: '5550000001' } }] : [] } }; }
+    else if (url.includes('bosta') && (ctx.__bostaD || {})[url.split('/').pop()]) { ctx.__bostaAsked = (ctx.__bostaAsked || []).concat([url.split('/').pop()]); ans = { data: ctx.__bostaD[url.split('/').pop()] }; }
     else if (url.includes('bosta') && url.split('/').pop() === '7770000001') { code = 500; ans = {}; }
     else if (url.includes('bosta')) { const tn = url.split('/').pop(); ctx.__bostaAsked = (ctx.__bostaAsked || []).concat([tn]); if (/^1{9,10}$/.test(tn) || tn === '4123456789') { code = 404; ans = {}; } else ans = { data: { createdAt: tn === '5550000002' ? '2026-10-01T09:00:00.000Z' : undefined, state: { value: 'Delivered' }, log: [], wallet: { cashCycle: { size: 'Light Bulky', bosta_fees: 55 } }, businessReference: tn === '2222222222' ? 'petsfriend-5972:#1007' : tn === '8888888888' || tn === '8888888889' ? 'petsfriend-5972:#1008' : '#1001' } }; }
     else ans = shopifyAnswer(url, body);
@@ -2227,6 +2228,56 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   ctx.__mk = { drafts: [], orders: {}, deleted: [], n: 40 };
   r = M('marketCreate', { number: A, lines: [{ variantId: pv.variantId, qty: 1, price: 375 }], shipping: { title: 'Amazon Shipping', price: 26 } });
   check('Mail: created = off the waiting list', r, r.ok && r.total === 401 && M('listOrders').mailNew === 1 && M('marketMailList').orders[0].number === N);
+}
+
+// ---- shipment tracking for customer service (owner, 2026-12-28)
+{
+  const T = sheets.Tracking.rows, S = sheets.Shipments.rows, keep = [T.slice(), S.slice()], mgr = props.MANAGER_PIN;
+  props.MANAGER_PIN = 'boss-9'; T.length = 1; S.length = 1; delete props.BOSTA_KEY_BAD; ctx.__bostaKey401 = false; ctx.__cache = {};
+  const L = () => post({ action: 'reqShipments', tpin: 'boss-9' }), get = (x, tn) => x.items.find(i => i.tn === tn), ago = n => new Date(Date.now() - n * 864e5);
+  const D = (code, value, more) => Object.assign({ state: { code, value }, type: { code: 10, value: 'Send' }, businessReference: 'pf-1:#2001', receiver: { fullName: 'Sara Ali', phone: '+201001234567' },
+    dropOffAddress: { city: { name: 'Giza' } }, cod: 350, log: [] }, more);
+  T.push(['6000000001', ago(2), 2, '', '', false], ['6000000002', ago(3), 0, '', '', false], ['6000000003', ago(4), 0, '', '', false], ['6000000004', ago(1), 0, 'NOT IN BOSTA', '', true],
+    ['6000000005', ago(70), 0, 'Exception', '', true], ['6000000006', ago(45), 0, 'Delivered', '', true], ['6000000007', ago(5), 0, '', '', false], ['6000000008', ago(5), 0, '', '', false], ['6000000009', ago(1), 1, '', '', false]);
+  S.push([ago(1), 'AR-77', 'f1', 'u', 'Order #2005', 'app', 'Aramex'], [ago(1), 'AR-77', 'f2', 'u', '', 'app', 'Aramex'], [ago(1), 'OTH-1', 'f3', 'u', '', 'app', 'Courier'], [ago(1), 'AMZ1', 'f4', 'u', '', 'app', 'Amazon'],
+    [ago(1), 'N1', 'f5', 'u', '', 'app', 'Noon'], [ago(1), 'AR-78', 'f6', 'u', '', 'app', 'Aramex return'], [ago(40), 'AR-79', 'f7', 'u', '', 'app', 'Aramex'], [ago(1), '6000000009', 'f8', 'u', 'Order #2009', 'app', 'Bosta']);
+  ctx.__bostaD = { '6000000001': D(41, 'Out for delivery'), '6000000002': D(47, 'Exception', { state: { code: 47, value: 'Exception', exception: [{ code: 1, reason: 'old' }, { code: 7, reason: 'Customer not answering' }] }, numberOfAttempts: 2 }),
+    '6000000003': D(45, 'Delivered', { wallet: { cashCycle: { size: 'Normal', bosta_fees: 40 } } }), '6000000007': D(41, 'Out for delivery', { type: { code: 25, value: 'Customer Return Pickup' } }),
+    '6000000008': D(30, 'In transit between Hubs', { wallet: { cashCycle: { size: 'Normal', bosta_fees: 40 } } }), '6000000009': D(null, '', { state: null, businessReference: '' }) };
+  ctx.syncBosta('', { skipImport: true });
+  r = L();
+  check('Follow: Bosta statuses, customer and order come from the hourly check', get(r, '6000000001'), r.ok && (x => x.group === 'out' && x.order === '#2001' && x.name === 'Sara Ali' && x.phone === '+201001234567' && x.city === 'Giza' && x.cod === 350 && x.at)(get(r, '6000000001')));
+  check('Follow: a failed attempt needs attention, with its last reason', get(r, '6000000002'), (x => x.group === 'bad' && x.whyCode === 7 && x.why === 'Customer not answering' && x.tries === 2)(get(r, '6000000002')));
+  check('Follow: a shipment coming back is not "out for delivery"', get(r, '6000000007'), get(r, '6000000007').group === 'way');
+  check('Follow: charged but still on its way is asked again; delivered and charged is not', T.map(x => x[5]), T.find(x => x[0] === '6000000008')[5] === false && T.find(x => x[0] === '6000000003')[5] === true);
+  check('Follow: not in Bosta, too old and long delivered shipments are left out', r.items.map(i => i.tn), !['6000000004', '6000000005', '6000000006'].some(n => get(r, n)));
+  check('Follow: other carriers once each; no Amazon, no Noon, no returns, no old ones', r.items.filter(i => i.carrier !== 'Bosta'), r.items.filter(i => i.carrier !== 'Bosta').map(i => i.tn + i.group + i.order).join() === 'AR-77sent#2005,OTH-1sent');
+  check('Follow: no answer yet = new, the order from the photo note', get(r, '6000000009'), get(r, '6000000009').group === 'new' && get(r, '6000000009').order === '#2009');
+  { const n = (ctx.__bostaAsked || []).length; L(); check('Follow: opening the list asks Bosta nothing', 0, ctx.__bostaAsked.length === n); }
+  const at0 = get(r, '6000000001').at; ctx.syncBosta('', { skipImport: true });
+  check('Follow: the same status keeps the time it was first seen', get(L(), '6000000001').at, get(L(), '6000000001').at === at0);
+  ctx.__bostaD['6000000001'] = D(45, 'Delivered'); ctx.__bostaAsked = [];
+  r = post({ action: 'reqShipmentCheck', tpin: 'boss-9', tn: '6000000001' });
+  check('Follow: check one shipment now', [r, ctx.__bostaAsked], r.ok && r.item.group === 'done' && ctx.__bostaAsked.join() === '6000000001' && get(L(), '6000000001').group === 'done');
+  r = post({ action: 'reqShipmentCheck', tpin: 'boss-9', tn: '6999999999' });
+  check('Follow: a number that is not ours is never asked', [r, ctx.__bostaAsked], !r.ok && /not in the list/.test(r.error) && ctx.__bostaAsked.length === 1);
+  { const mark = (tn, status, more) => post(Object.assign({ action: 'reqShipmentMark', tpin: 'boss-9', carrier: 'Aramex', tn, status }, more)), M = () => sheets.ShipmentMarks.rows;
+    check('Follow: Aramex has a link to its tracking page, a shipment without a number has none', get(L(), 'AR-77').url, /aramex\.com\/.*ShipmentNumber=AR-77$/.test(get(L(), 'AR-77').url) && get(L(), 'OTH-1').url === '');
+    r = mark('AR-77', 'bad', { why: '=no answer' }); let x = get(L(), 'AR-77');
+    check('Follow: a status recorded by hand, with its reason and who', [r, x], r.ok && x.group === 'bad' && x.why === '=no answer' && x.by === 'Manager' && x.at && x.order === '#2005');
+    check('Follow: the reason is written as text, never a formula', ctx.tCell_('=no answer'), ctx.tCell_('=no answer') === "'=no answer");
+    r = mark('AR-77', 'done'); x = get(L(), 'AR-77'); check('Follow: recorded again = one row, the reason is cleared', [x, M()], x.group === 'done' && x.why === '' && M().length === 2);
+    check('Follow: refused: a Bosta or unknown shipment, an unknown status', 0, !mark('NOPE', 'done').ok && !mark('6000000002', 'done', { carrier: 'Bosta' }).ok && !mark('AMZ1', 'done', { carrier: 'Amazon' }).ok && !mark('AR-77', 'sent').ok && M().length === 2);
+    M()[1][3] = ago(31); check('Follow: delivered more than 30 days ago is left out', 0, !get(L(), 'AR-77'));
+    M()[1][1] = 'out'; S.forEach(s => { if (s[1] === 'AR-77') s[0] = ago(45); }); check('Follow: recorded but not delivered stays in the list after 30 days', get(L(), 'AR-77'), get(L(), 'AR-77').group === 'out'); }
+  r = post({ action: 'reqShipments', tpin: 'wrong' }); check('Follow: wrong pass refused', r, r.ok === false && !r.items);
+  { const e = post({ action: 'staffSave', tpin: 'boss-9', staff: { name: 'Follow Test', pin: 'follow-77' } }), id = sheets.TaskStaff.rows.find(x => x[1] === 'Follow Test')[0];
+    post({ action: 'permsSave', tpin: 'boss-9', id, perms: ['pos'] }); const no = post({ action: 'reqShipments', tpin: 'follow-77' });
+    post({ action: 'permsSave', tpin: 'boss-9', id, perms: ['customers'] }); const yes = post({ action: 'reqShipments', tpin: 'follow-77' });
+    check('Follow: opened by the Customer service permission only', [e, no, yes.ok], !no.ok && /permission/.test(no.error) && yes.ok); }
+  check('Follow: states without a code are read from their text', 0, [['Delivering', 'out'], ['Returned to business', 'back'], ['Delivered', 'done'], ['Pickup requested', 'wait'], ['Received at warehouse', 'way'], ['Lost', 'bad'], ['', '']]
+    .every(x => ctx.followGroup_(0, x[0], 'Send') === x[1]));
+  ctx.__bostaD = null; props.MANAGER_PIN = mgr; T.splice(0, T.length, ...keep[0]); S.splice(0, S.length, ...keep[1]);
 }
 
 { // ---- Supplies (owner, 2026-12-28): packing materials received, never in Shopify
