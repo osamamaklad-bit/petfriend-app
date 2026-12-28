@@ -38,6 +38,7 @@ pos/index.html           POS
 orders/index.html        Fulfill + Returns + Receive
 orders/market.js         Shopify orders from Noon / Amazon e-mails or files (review, then create)
 orders/noon-prices.js    Noon's price file: prices for the Noon orders, and new prices to upload on Noon
+orders/supplies.js       packing materials received (Purchase orders tab), nothing goes to Shopify
 orders/market-mail.js    reads the text of a Noon / Amazon order e-mail
 shipments/index.html     Shipment photos
 apps-script/Code.gs      the ONE Apps Script server for POS, Orders (fulfill + returns) and Shipments
