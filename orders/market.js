@@ -1,10 +1,9 @@
-/* Shopify orders from Noon / Amazon e-mails (owner, 2026-12-24) or a file (2026-12-23). Loaded by orders/index.html.
+/* Shopify orders from Noon / Amazon e-mails (owner, 2026-12-24). Loaded by orders/index.html.
  *
- * pfMarketFile(api) opens the window: 1. orders the server got from e-mails, a pasted e-mail (market-mail.js), or a file
- * (CSV, TXT, XLSX) or pasted rows, 2. every order for review, with custom
- * items (Amazon "COD fee") and custom shipping ("Amazon Shipping"), 3. "Create", one order after the other.
- * The file is read here and never leaves the device: only order numbers, SKUs, quantities and prices are sent.
- * Resolves true when at least one order was made. pfMarketRead is the reading alone (used by the checks).
+ * pfMarketFile(api) opens the window: 1. the orders the server got from e-mails (mail-reader/Code.gs), 2. every order for
+ * review, with custom items (Amazon "COD fee") and custom shipping ("Amazon Shipping"), 3. "Create", one order after the other.
+ * No file upload or pasting of orders (owner, 2026-12-28). The only file read here is Noon's price file (noon-prices.js).
+ * Resolves true when at least one order was made.
  */
 (function () {
   'use strict';
@@ -99,82 +98,10 @@
     return textRows(decode(buf));
   }
 
-  // ---------- which column is what (the first name found wins) ----------
-  var COLS = {
-    sku: ['partner sku', 'partner sku id', 'psku', 'seller sku', 'merchant sku', 'msku', 'sku', 'item sku', 'product sku', 'رمز المنتج'],
-    qty: ['quantity to ship', 'quantity purchased', 'quantity', 'qty', 'units', 'ordered quantity', 'الكمية', 'كمية'],
-    price: ['item price', 'unit price', 'offer price', 'selling price', 'sale price', 'invoice price', 'price', 'السعر', 'سعر'],
-    date: ['purchase date', 'order date', 'ordered at', 'order created at', 'order timestamp', 'created at', 'received on', 'date', 'payments date', 'التاريخ'],
-    status: ['order status', 'item status', 'status', 'الحالة'],
-    pay: ['payment method', 'payment method details', 'payment type', 'payment mode', 'cod collectible amount', 'طريقة الدفع'],
-    ship: ['shipping price', 'shipping fee', 'delivery fee'],
-    channel: ['fulfillment channel', 'fulfilment model', 'fulfillment model', 'fulfillment type', 'fulfilled by'],
-    item: ['order item id', 'item nr', 'order item number', 'item id'],
-    name: ['product name', 'item name', 'product title', 'title', 'item', 'title en', 'name en', 'اسم المنتج']
-  };
-  var norm = function (s) { return String(s || '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ').trim(); };
-  function guess(rows) {
-    var hits = {}, first = -1;
-    rows.forEach(function (r, i) { r.forEach(function (c, j) { if (numberIn(c)) { hits[j] = (hits[j] || 0) + 1; if (first < 0) first = i; } }); });
-    var cols = {}, num = Object.keys(hits).sort(function (a, b) { return hits[b] - hits[a] || a - b; })[0];
-    cols.number = num === undefined ? -1 : +num;
-    var head = -1, most = 0;
-    rows.slice(0, first < 0 ? 15 : first).forEach(function (r, i) {     // the headings are above the first order
-      var n = r.filter(function (c) { var h = norm(c); return h && Object.keys(COLS).some(function (k) { return COLS[k].indexOf(h) !== -1; }); }).length;
-      if (n > most) { most = n; head = i; }
-    });
-    var names = head < 0 ? [] : rows[head].map(norm);
-    Object.keys(COLS).forEach(function (k) { cols[k] = -1; COLS[k].some(function (a) { return (cols[k] = names.indexOf(a)) !== -1; }); });
-    if (cols.item === cols.number) cols.item = -1;
-    return { head: head, names: head < 0 ? [] : rows[head], cols: cols,
-      lineTotal: cols.price >= 0 && names[cols.price] === 'item price' };   // Amazon's item-price is for the whole line
-  }
-  function latin(s) { return String(s == null ? '' : s).replace(/[٠-٩]/g, function (d) { return d.charCodeAt(0) - 1632; }).replace(/٫/g, '.').replace(/٬/g, ','); }
-  function money(s) {
-    var t = latin(s).replace(/[^\d.,-]/g, '').replace(/^[.,]+|[.,]+$/g, '');   // "EGP 1,250.00", "375 LE."
-    if (/,\d{1,2}$/.test(t) && t.indexOf('.') === -1) t = t.replace(/,(\d{1,2})$/, '.$1');
-    t = t.replace(/,/g, '');
-    return /^\d+(\.\d+)?$/.test(t) ? Math.round(Number(t) * 100) / 100 : null;
-  }
   var ymd = function (d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); };
-  function day(s) {    // yyyy-mm-dd on this device's clock, '' when it is not a date
-    s = latin(s).trim();
-    var m, d;
-    if (/^\d{5}(\.\d+)?$/.test(s)) { d = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5); return d.toISOString().slice(0, 10); }   // Excel
-    if (/^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:?\d\d)$/.test(s)) { d = new Date(s); return isNaN(d) ? '' : ymd(d); }
-    if ((m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(s))) d = [m[1], m[2], m[3]];
-    else if ((m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/.exec(s))) d = +m[2] > 12 ? [m[3], m[1], m[2]] : [m[3], m[2], m[1]];   // day first, as in Egypt
-    if (d) return +d[1] > 12 || +d[2] > 31 ? '' : d[0] + '-' + ('0' + d[1]).slice(-2) + '-' + ('0' + d[2]).slice(-2);
-    d = /[a-z]{3}/i.test(s) ? new Date(s) : new Date(NaN);
-    return isNaN(d) ? '' : ymd(d);
-  }
-  var OUT = /cancel|^shipped|^delivered|return|refund|^pending$|ملغ|تم الشحن|تم التوصيل|تم التسليم|مرتجع/i;
-  /** Rows + columns → { orders, before (older than `from`), out (cancelled, shipped, not ours), codKnown }. */
-  function build(rows, g, from) {
-    var by = {}, list = [], c = g.cols, seen = {}, before = {}, out = {};
-    rows.slice(g.head + 1).forEach(function (r) {
-      var no = numberIn(r[c.number]), at = function (k) { return c[k] >= 0 ? String(r[c[k]] == null ? '' : r[c[k]]).trim() : ''; };
-      if (!no) return;
-      var qty = c.qty >= 0 ? Math.floor(Number(latin(at('qty')).replace(/,/g, ''))) : 1;
-      if (OUT.test(at('status')) || /^(amazon|afn|fba|fbn)/i.test(at('channel')) || (c.qty >= 0 && at('qty') && !(qty > 0))) { out[no.number] = 1; return; }
-      if (!(qty > 0)) qty = 1;
-      var d = day(at('date'));
-      if (from && d && d < from) { before[no.number] = 1; return; }
-      if (at('item')) { var id = no.number + '|' + at('item'); if (seen[id]) return; seen[id] = 1; }   // the same line twice in the file
-      var o = by[no.number];
-      if (!o) { o = by[no.number] = { number: no.number, kind: no.kind, date: d, lines: [], cod: false, ship: null }; list.push(o); }
-      var pay = at('pay');
-      if (/\bcod\b|cash|الاستلام|نقد/i.test(pay) || (/collectible/.test(norm(g.names[c.pay])) && money(pay) > 0)) o.cod = true;
-      var s = money(at('ship')); if (s) o.ship = Math.round(((o.ship || 0) + s) * 100) / 100;
-      var sku = at('sku').replace(/^'/, '').replace(/^(\d+)\.0$/, '$1'), price = money(at('price'));
-      if (price !== null && g.lineTotal && qty > 1) price = Math.round(price / qty * 100) / 100;
-      var same = o.lines.filter(function (l) { return l.sku === sku && l.price === price; })[0];
-      if (same) same.qty += qty; else o.lines.push({ sku: sku, name: at('name'), qty: qty, price: price });
-    });
-    var not = function (m) { return Object.keys(m).filter(function (n) { return !by[n]; }).length; };
-    return { orders: list, before: not(before), out: not(out), codKnown: c.pay >= 0, shipKnown: c.ship >= 0 };
-  }
-  window.pfMarketRead = { textRows: textRows, fileRows: fileRows, guess: guess, build: build, money: money, day: day };
+
+  // Amazon's amounts (owner, 2026-12-28): the cash on delivery fee is always 12, whatever amount an e-mail seems to give
+  var COD_TITLE = 'COD fee', COD_FEE = 12, SHIP_TITLE = 'Amazon Shipping', SHIP_PRICE = 26;
 
   // ---------- the window ----------
   var css = '.mkt{width:min(720px,calc(100vw - 16px));max-height:calc(100dvh - 16px)}' +
@@ -205,20 +132,13 @@
     if (type === 'text') i.dir = 'auto';
     i.addEventListener('input', function () { fn(i.value); }); parent.appendChild(i); return i;
   }
-  var KEY = 'pf_market';
-  function saved() {
-    var d = { codTitle: 'COD fee', cod: 12, shipTitle: 'Amazon Shipping', ship: 26, shipAll: false, from: '' };
-    try { return Object.assign(d, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { return d; }
-  }
   var r2 = function (n) { return Math.round(n * 100) / 100; };
   var amount = function (v) { return v === '' || v == null || !(Number(v) >= 0) ? NaN : Number(v); };
 
   window.pfMarketFile = function (api) {
     if (window.pfSettingsStyle) window.pfSettingsStyle();
     if (!document.getElementById('mkt-css')) { var st = el('style'); st.id = 'mkt-css'; st.textContent = css; document.head.appendChild(st); }
-    var cfg = saved(), rows = null, g = null, read = null, orders = [], busy = false, made = 0, fileName = '', pasted = '', mail = null;
-    if (!cfg.from) cfg.from = ymd(new Date());
-    var keep = function () { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {} };
+    var read = null, orders = [], busy = false, made = 0, mail = null;
 
     return new Promise(function (resolve) {
       var d = el('dialog', 'pfset mkt'), form = el('form', '', '', d);
@@ -233,53 +153,23 @@
         m.className = 'msg2 main ' + kind; m.setAttribute('role', 'status'); m.textContent = text; m.scrollIntoView({ block: 'nearest' });
       }
 
-      // ----- 1. the file -----
+      // ----- 1. the window -----
       function start(err) {
         head('Noon / Amazon orders');
         if (err) message(err, 'bad');
         fromMail();
         var np = el('button', 'btn', '🏷 Noon prices', form); np.type = 'button'; np.id = 'mktPrices'; np.style.cssText = 'width:100%;margin-top:12px'; np.addEventListener('click', function () { prices(); });
-        el('h3', '', 'From a file', form);
-        var f = el('input', '', '', form); f.type = 'file'; f.hidden = true; f.id = 'mktFile';
-        f.accept = '.csv,.txt,.tsv,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-        var fl = el('label', '', 'New orders from this date', form), fr = el('div', 'in', '', fl), fd = input(fr, 'date', cfg.from, 'New orders from this date', function (v) { cfg.from = v; keep(); }); fd.dir = 'ltr';
-        el('span', 'hint', 'Orders typed into Shopify by hand without their Noon / Amazon number cannot be recognised: choose a date after them.', fl);
-        var pick = el('button', 'btn big', '📄 Choose the file', form); pick.type = 'button';
-        pick.addEventListener('click', function () { f.click(); });
-        f.addEventListener('change', async function () {
-          if (!f.files[0]) return;
-          fileName = f.files[0].name; pasted = '';
-          try { load(await fileRows(f.files[0])); } catch (e) { rows = null; start(e.message); }
-        });
-        el('span', 'hint', 'CSV, TXT or XLSX, downloaded from Noon or Amazon. Names and addresses are not sent or kept.', form);
-        if (rows) columns();
-        var dt = el('details', '', '', form); el('summary', '', 'Or paste an order e-mail, or rows with their headings', dt); dt.open = !!pasted;
-        var ta = el('textarea', '', '', dt); ta.dir = 'ltr'; ta.value = pasted; ta.setAttribute('aria-label', 'Or paste an order e-mail, or rows with their headings');
-        var pb = el('button', 'btn', 'Read what was pasted', dt); pb.type = 'button';
-        pb.addEventListener('click', function () { if (!ta.value.trim()) return; pasted = ta.value; fileName = '';
-          var m = window.pfMailOrders(pasted);
-          if (m.length) { rows = null; readMail(m); } else load(textRows(pasted)); });
-        var fs = el('fieldset', '', '', form); el('legend', '', 'Usual Amazon amounts', fs);
-        el('span', 'hint', 'Added only when the file shows them, or when you add them to an order in the review.', fs).style.margin = '0 0 10px';
-        [['shipTitle', 'ship', 'Custom shipping'], ['codTitle', 'cod', 'Cash on delivery fee']].forEach(function (x) {
-          var l = el('div', 'fld', x[2], fs), r = el('div', 'in', '', l);
-          input(r, 'text', cfg[x[0]], x[2], function (v) { cfg[x[0]] = v; keep(); });
-          var a = input(r, 'number', cfg[x[1]], 'Amount', function (v) { cfg[x[1]] = v; keep(); }); a.style.flex = '0 0 96px';
-        });
-        var all = el('label', 'top all', '', fs), at = el('input', '', '', all); at.type = 'checkbox'; at.checked = !!cfg.shipAll; el('span', '', 'Add the shipping to every Amazon order', all);
-        at.addEventListener('change', function () { cfg.shipAll = at.checked; keep(); });
         var bar = el('div', 'b', '', form);
         var c = el('button', 'c', 'Close', bar); c.type = 'button'; c.addEventListener('click', function () { d.close(); });
-        if (rows) { var n = el('button', 'ok', 'Continue', bar); n.type = 'button'; n.addEventListener('click', readRows); }
       }
       // ----- orders read from e-mails: they wait on the server (mail-reader/Code.gs sends them) -----
-      function readMail(list) { read = { orders: list, mail: true, before: 0, out: 0 }; check(); }
+      function readMail(list) { read = list; check(); }
       function fromMail() {
         var box = el('div', '', '', form); box.id = 'mktMail';
         var show = function () {
           box.innerHTML = ''; el('h3', '', 'From e-mails', box);
           if (mail.error) { el('div', 'msg2 bad', mail.error, box); var a = el('button', 'btn', 'Try again', box); a.type = 'button'; a.addEventListener('click', function () { mail = null; ask(); }); return; }
-          if (!mail.connected) { el('span', 'hint', 'The e-mail reader is not connected yet: Settings, then Order e-mail reader. You can also paste an order e-mail below.', box); return; }
+          if (!mail.connected) { el('span', 'hint', 'The e-mail reader is not connected yet: Settings, then Order e-mail reader.', box); return; }
           if (mail.orders.length) {
             var b = el('button', 'btn big', '📧 ' + (mail.orders.length === 1 ? 'Review 1 order from e-mails' : 'Review ' + mail.orders.length + ' orders from e-mails'), box); b.type = 'button'; b.id = 'mktMailGo';
             b.addEventListener('click', function () { readMail(mail.orders); });
@@ -294,49 +184,20 @@
         };
         if (mail && !mail.stale) show(); else ask();
       }
-      function columns() {      // what each column of the file is; opened when something was not found
-        var dt = el('details', '', '', form); dt.id = 'mktCols'; dt.open = g.cols.number < 0 || g.cols.sku < 0;
-        var s = el('summary', '', 'Columns of the file', dt);
-        if (fileName) data(el('span', '', '', s), ' · ' + fileName);
-        var grid = el('div', 'grid', '', dt), width = rows.reduce(function (m, r) { return Math.max(m, r.length); }, 0);
-        [['number', 'Order number'], ['sku', 'SKU'], ['qty', 'Quantity'], ['price', 'Price'], ['date', 'Order date'], ['status', 'Order status'], ['pay', 'Payment method']].forEach(function (x) {
-          var l = el('label', '', x[1], grid), sel = el('select', '', '', l); sel.dataset.col = x[0];
-          el('option', '', 'Not in the file', sel).value = -1;
-          for (var j = 0; j < width; j++) data(el('option', '', '', sel), g.names[j] || String((rows[g.head + 1] || [])[j] || '').slice(0, 30) || '#' + (j + 1)).value = j;
-          sel.value = g.cols[x[0]];
-          sel.addEventListener('change', function () { g.cols[x[0]] = +sel.value; });
-        });
-        var l = el('label', '', 'The price is for', grid), sel = el('select', '', '', l);
-        el('option', '', 'One piece', sel).value = ''; el('option', '', 'The whole line (all its pieces)', sel).value = '1';
-        sel.value = g.lineTotal ? '1' : ''; sel.addEventListener('change', function () { g.lineTotal = !!sel.value; });
-      }
       /** Noon's price file: its prices for the orders, and new prices for Noon (noon-prices.js). */
       function prices(list) {
         window.pfNoonPrices({ form: form, el: el, data: data, input: input, api: api, head: head, message: message, fileRows: fileRows, rows: list,
           today: function () { return ymd(new Date()); }, day: function (at) { return ymd(new Date(at)); }, back: function () { start(); } });
       }
-      function load(r) {
-        rows = r.filter(function (x) { return x.some(Boolean); });
-        if (window.pfNoonFile.is(rows)) { var pr = rows; rows = null; return prices(pr); }
-        g = guess(rows);
-        if (g.cols.number < 0) { rows = null; return start('No Noon or Amazon order numbers were found in this file.'); }
-        if (g.cols.sku < 0) return start('The SKU column was not found. Choose it below, then tap Continue.');
-        readRows();
-      }
-      function readRows() {
-        if (g.cols.number < 0 || g.cols.sku < 0) return start('Choose the order number and SKU columns.');
-        read = build(rows, g, cfg.from); check();
-      }
-
       // ----- 2. the orders, checked with Shopify -----
       async function check() {
         if (busy) return;
-        if (!read.orders.length) return start([T('No new orders in this file.')].concat(skipped().map(T)).join('\n'));
+        if (!read.length) return start();
         busy = true; head('Noon / Amazon orders'); message('Checking the orders with Shopify...', 'info');
         try {
-          var skus = []; read.orders.forEach(function (o) { o.lines.forEach(function (l) { if (l.sku && skus.indexOf(l.sku) === -1) skus.push(l.sku); }); });
-          var a = await api({ action: 'marketPreview', numbers: read.orders.map(function (o) { return o.number; }), skus: skus });
-          orders = read.orders.map(function (o) {
+          var skus = []; read.forEach(function (o) { o.lines.forEach(function (l) { if (l.sku && skus.indexOf(l.sku) === -1) skus.push(l.sku); }); });
+          var a = await api({ action: 'marketPreview', numbers: read.map(function (o) { return o.number; }), skus: skus });
+          orders = read.map(function (o) {
             var x = { number: o.number, kind: o.kind, date: o.date, exists: a.orders[o.number] || '', check: o.check, custom: [], shipping: { title: '', price: '' } };
             var last = (a.last || {})[o.kind] || {};
             x.lines = o.lines.map(function (l) {
@@ -346,9 +207,9 @@
             });
             (o.extras || []).forEach(function (c) { x.custom.push({ title: c.title, price: c.price }); });
             if (o.kind === 'amazon') {
-              if (o.cod || o.codFee) x.custom.push({ title: cfg.codTitle, price: o.codFee || cfg.cod });
-              // neither is on every order (owner, 2026-12-24): only when the file / e-mail shows it, or added by hand below
-              if (o.ship || (cfg.shipAll && !read.mail)) x.shipping = { title: String(cfg.shipTitle).trim() || 'Amazon Shipping', price: o.ship || cfg.ship };
+              // neither is on every order (owner, 2026-12-24): only when the e-mail shows it, or added by hand below
+              if (o.codFee) x.custom.push({ title: COD_TITLE, price: COD_FEE });
+              if (o.ship) x.shipping = { title: SHIP_TITLE, price: o.ship };
             } else if (o.ship) x.shipping = { title: 'Noon Shipping', price: o.ship };
             x.loose = (a.loose || []).filter(function (l) { return l.kind === o.kind; });
             settle(x);
@@ -381,23 +242,15 @@
         }).map(function (x) { return x.name; });
         o.on = !o.exists && !o.stop.length && !o.check && !o.maybe.length;
       }
-      function skipped() {
-        var out = [];
-        if (read.before) out.push('Older than the chosen date: ' + read.before);
-        if (read.out) out.push('Cancelled, shipped, or not ready yet: ' + read.out);
-        return out;
-      }
       function review(quiet) {
         var on = orders.filter(function (o) { return o.on; }).length;
         head('Review before creating');
-        var notes = skipped(), have = orders.filter(function (o) { return o.exists; }).length;
+        var notes = [], have = orders.filter(function (o) { return o.exists; }).length;
         if (have) notes.unshift('Already in Shopify: ' + have);
         if (notes.length) el('div', 'msg2 info', notes.map(T).join('\n'), form);
         var some = function (kind, fn) { return orders.some(function (o) { return o.kind === kind && !o.exists && (!fn || fn(o)); }); };
-        if (read.mail && some('noon')) el('div', 'msg2 warn', 'Noon e-mails show no price and no quantity. Check them before creating.', form);
-        if (read.mail && some('amazon', function (o) { return !o.custom.some(function (c) { return c.title === cfg.codTitle; }); })) el('div', 'msg2 warn', 'No cash on delivery fee was found in some Amazon e-mails. Tap "＋ Cash on delivery fee" on the orders that have it.', form);
-        if (!read.mail && !read.codKnown && orders.some(function (o) { return o.kind === 'amazon' && o.on; })) el('div', 'msg2 warn', 'The file does not say which Amazon orders are cash on delivery. Tap "＋ Cash on delivery fee" on those orders.', form);
-        if (!read.mail && !read.shipKnown && !cfg.shipAll && orders.some(function (o) { return o.kind === 'amazon' && o.on; })) el('div', 'msg2 warn', 'The file has no shipping amounts. Tap "＋ Custom shipping" on the Amazon orders that have it.', form);
+        if (some('noon')) el('div', 'msg2 warn', 'Noon e-mails show no price and no quantity. Check them before creating.', form);
+        if (some('amazon', function (o) { return !o.custom.some(function (c) { return c.title === COD_TITLE; }); })) el('div', 'msg2 warn', 'No cash on delivery fee was found in some Amazon e-mails. Tap "＋ Cash on delivery fee" on the orders that have it.', form);
         var list = el('div', '', '', form); list.id = 'mktList';
         // what needs a look first, then the ones to create, then the ones already there
         var rank = function (o) { return o.stop.length && !o.exists ? 0 : o.exists ? 2 : 1; };
@@ -448,7 +301,7 @@
           var q = el('label', '', '', n); el('span', '', 'Quantity', q); input(q, 'number', l.qty, 'Quantity', function (v) { l.qty = v === '' ? '' : Number(v); tot(); }).step = 1;
           var p = el('label', '', '', n); el('span', '', 'Piece price', p); input(p, 'number', l.price, 'Piece price', function (v) { l.price = v === '' ? '' : Number(v); tot(); });
         });
-        if (!open && !(read.mail && !o.exists)) return box;
+        if (!open && o.exists) return box;
         if (open && o.custom.length) el('div', 'cap', 'Custom items', box);
         if (open) o.custom.forEach(function (c, i) {
           var r = el('div', 'x2 custom', '', box);
@@ -467,10 +320,10 @@
         }
         var add = el('div', 'add', '', box);
         var more = function (text, fn) { var b = el('button', 'btn', text, add); b.type = 'button'; b.addEventListener('click', fn); };
-        if (open && o.kind === 'amazon' && !o.custom.some(function (c) { return c.title === cfg.codTitle; })) more('＋ Cash on delivery fee', function () { o.custom.push({ title: cfg.codTitle, price: cfg.cod }); redraw(); });
+        if (open && o.kind === 'amazon' && !o.custom.some(function (c) { return c.title === COD_TITLE; })) more('＋ Cash on delivery fee', function () { o.custom.push({ title: COD_TITLE, price: COD_FEE }); redraw(); });
         if (open) more('＋ Custom item', function () { o.custom.push({ title: '', price: '' }); var n = redraw().querySelectorAll('.custom input[type=text]'); n[n.length - 1].focus(); });
-        if (open && !o.showShip && !String(o.shipping.title).trim()) more('＋ Custom shipping', function () { o.showShip = true; o.shipping = o.kind === 'amazon' ? { title: cfg.shipTitle, price: cfg.ship } : { title: '', price: '' }; redraw().querySelector('.ship input').focus(); });
-        if (read.mail) more('Take off the list', async function () {     // cancelled on the marketplace, or typed into Shopify by hand
+        if (open && !o.showShip && !String(o.shipping.title).trim()) more('＋ Custom shipping', function () { o.showShip = true; o.shipping = o.kind === 'amazon' ? { title: SHIP_TITLE, price: SHIP_PRICE } : { title: '', price: '' }; redraw().querySelector('.ship input').focus(); });
+        more('Take off the list', async function () {     // cancelled on the marketplace, or typed into Shopify by hand
           if (busy || !(await window.pfConfirm(T('Take this order off the list? It will not be created.') + '\n' + o.number, { ok: 'Take off the list', cancel: 'Cancel' }))) return;
           try { await api({ action: 'marketMailHide', number: o.number }); } catch (e) { message(e.message, 'bad'); return; }
           orders.splice(orders.indexOf(o), 1); mail = mail || { orders: [] }; mail.changed = mail.stale = true;
