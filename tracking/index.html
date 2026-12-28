@@ -248,7 +248,7 @@
     } catch (e) { b.disabled = false; b.textContent = '↻ Check with Bosta now'; pfToast(T(e.message), 'bad'); }
   }
 
-  // Carriers without a link to us (owner, 2026-12-28 for Aramex): the status is recorded by hand
+  // Carriers without a link to us (owner, 2026-12-28): the status is recorded by hand
   const MARKS = [['way', 'On its way'], ['out', 'Out for delivery'], ['bad', 'Delivery attempt failed'], ['done', 'Delivered'], ['back', 'Returned to the store']];
   function record(x) {
     pfSettingsStyle();
