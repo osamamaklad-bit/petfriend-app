@@ -353,5 +353,5 @@
     });
   }
 
-  window.pfLabels = { open: open, svg: svgFor, code128: code128, makePdf: makePdf, shortTitle: shortTitle };
+  window.pfLabels = { open: open, loadJsPdf: loadJsPdf, loadArabicFont: loadArabicFont, svg: svgFor, code128: code128, makePdf: makePdf, shortTitle: shortTitle };
 })();

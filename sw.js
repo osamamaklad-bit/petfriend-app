@@ -3,7 +3,7 @@
 const CACHE = 'petfriend-v126';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './pfop-icon-192.png', './pfop-icon-512.png', './config.js', './i18n.js', './access.js', './settings.js', './labels.js', './fonts/Cairo-Bold.ttf',
-  './pos/index.html', './orders/index.html', './orders/noon-prices.js', './orders/market.js', './picklist/index.html', './shipments/index.html', './today/index.html', './tasks/index.html', './customers/index.html',
+  './pos/index.html', './orders/index.html', './orders/noon-prices.js', './orders/market.js', './picklist/index.html', './shipments/index.html', './today/index.html', './tasks/index.html', './customers/index.html', './customers/slip.js',
   './vendor/html5-qrcode.min.js', './vendor/jspdf.umd.min.js'   // libraries shipped with the app, never from another site
 ];
 

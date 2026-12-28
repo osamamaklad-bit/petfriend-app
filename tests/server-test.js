@@ -209,7 +209,8 @@ const ctx = {
     return { getResponseCode: () => code, getContentText: () => JSON.stringify(ans) }; } },
   ContentService: { createTextOutput: t => ({ setMimeType() { return this; }, getContent: () => t }), MimeType: { JSON: 'json' } },
   SpreadsheetApp: { getActive: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => sheet(n) }) },
-  DriveApp: { createFolder: (n) => { ctx.__folders = (ctx.__folders || []).concat([n]); return { getId: () => 'F', getUrl: () => 'https://drive/folder/F', createFile: b => { ctx.__files = (ctx.__files || []).concat([b]); return { getId: () => 'file1', getUrl: () => 'https://drive/file1' }; } }; },
+  DriveApp: { getRootFolder: () => ({ getFoldersByName: n => { let left = ctx.__noInvoices ? 0 : 1; return { hasNext: () => left > 0, next: () => { left--; return { createFile: b => { ctx.__printed = (ctx.__printed || []).concat([[n, b]]); } }; } }; } }),
+    createFolder: (n) => { ctx.__folders = (ctx.__folders || []).concat([n]); return { getId: () => 'F', getUrl: () => 'https://drive/folder/F', createFile: b => { ctx.__files = (ctx.__files || []).concat([b]); return { getId: () => 'file1', getUrl: () => 'https://drive/file1' }; } }; },
     getFolderById: () => ({ getUrl: () => 'https://drive/folder/F', createFile: b => { ctx.__files = (ctx.__files || []).concat([b]); return { getId: () => 'file1', getUrl: () => 'https://drive/file1' }; } }), getFileById: (id) => { if (id === 'gone') throw new Error('not found'); return { getUrl: () => 'https://drive/' + id, getThumbnail: () => ({ getBytes: () => [1, 2, 3, 4, 5, 6], getContentType: () => 'image/png' }), getBlob: () => ({ getBytes: () => [1], getContentType: () => 'image/jpeg' }) }; } },
   Session: { getActiveUser: () => ({ getEmail: () => 'me@x' }), getScriptTimeZone: () => 'Africa/Cairo' },
   Utilities: { getUuid: () => 'uuid-' + Math.random().toString(36).slice(2), formatDate: (d, tz, f) => f === 'u' ? String(ctx.__day || 1) : f === 'H' ? String(ctx.__hour || 11) : f === 'yyyyMMdd-HHmm' ? '20261118-1000' : f === 'yyyy-MM-dd' ? (ctx.__today || '2026-11-15') : f === 'HH:mm' ? (ctx.__hm || '11:00') : '20261115', newBlob: (bytes, type, name) => ({ type, name }), base64Decode: () => [], base64Encode: b => Array.isArray(b) && b.length > 4 ? Buffer.from(b).toString('base64') : 'AA==',
@@ -1241,6 +1242,15 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Return request: the group gets 3 buttons (free / customer pays / refuse)', apMsg && apMsg.body.reply_markup,
     apMsg && JSON.stringify(apMsg.body.reply_markup.inline_keyboard.flat().map(b => b.callback_data.split(':')[0])) === '["rf","rp","rr"]');
   const retId = r.item.id;
+  // the A5 paper copy: into the Drive folder the store's computer prints from, not straight into "Printed"
+  const PDF = 'JVBERi0xLjM=';
+  r = post({ action: 'reqPrint', tpin: '1234', id: retId, pdf: PDF });
+  check('Return request: the paper copy is saved in the Invoices folder', ctx.__printed, r.ok && ctx.__printed.length === 1 && ctx.__printed[0][0] === 'Invoices' &&
+    ctx.__printed[0][1].type === 'application/pdf' && /^Return #1001 - .+\.pdf$/.test(ctx.__printed[0][1].name));
+  check('Paper copy: only a PDF, only returns and exchanges, only with the pass', 0, !post({ action: 'reqPrint', tpin: '1234', id: retId, pdf: 'AAAA' }).ok &&
+    !post({ action: 'reqPrint', tpin: '1234', id: cq, pdf: PDF }).ok && !post({ action: 'reqPrint', tpin: 'nope', id: retId, pdf: PDF }).ok && ctx.__printed.length === 1);
+  ctx.__noInvoices = true; r = post({ action: 'reqPrint', tpin: '1234', id: retId, pdf: PDF }); ctx.__noInvoices = false;
+  check('Paper copy: a missing Invoices folder is said clearly', r, !r.ok && /Invoices/.test(r.error));
   r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'exchange', order: '1001', details: '' } });
   check('Exchange request: needs the details (what to exchange)', r, r.ok === false && /details/.test(r.error));
   r = post({ action: 'reqSave', tpin: '1234', req: { kind: 'exchange', order: '1001', details: '2kg instead of 4kg' } });

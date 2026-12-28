@@ -8,6 +8,7 @@
 <title>PFOP Customer Service</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../access.js"></script><script src="../settings.js"></script>
+<script src="../labels.js"></script><script src="slip.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display */
   [hidden] { display: none !important; }
@@ -352,9 +353,15 @@
       if (x.photos) a.appendChild(btn('📷 Photos', '', () => showPhotos(x, ph)));
       if (x.photos < 10) a.appendChild(btn('＋ Add photos', '', () => addPhotos(x)));
     }
+    if (RX[x.kind]) a.appendChild(btn('🖨 Print a copy', '', () => run('Making the paper copy...', async function () {
+      await printCopy(x); say('The paper copy was sent to the store printer.', 'ok');
+    })));
     if (a.children.length) c.appendChild(a);
     return c;
   }
+
+  // the A5 paper copy of a return / exchange request, printed by the store's computer (owner, 2026-12-28; see slip.js)
+  async function printCopy(x) { await api({ action: 'reqPrint', id: x.id, pdf: await pfSlip.makePdf(x) }); }
 
   // ---------- photos (complaints, returns, exchanges) ----------
   function shrinkPhoto(file) {   // longest side 1600 px, JPEG: fast on mobile data
@@ -592,8 +599,11 @@
     await run('Saving...', async function () {
       if (v.photos && !PHOTO_KINDS[kind || v.kind]) delete v.photos;
       const r = await api({ action: 'reqSave', req: Object.assign({ kind: kind || v.kind }, v) });
+      let paper = '';   // a paper copy that fails never fails the request: it can be printed again from the card
+      if (RX[r.item.kind]) { try { await printCopy(r.item); paper = 'The paper copy was sent to the store printer.'; } catch (e) { paper = 'The paper copy was not made. Use "Print a copy" on the request.'; } }
       await load(true);
       let tg = r.sent ? 'Saved and sent to the Telegram group.' : 'Saved. (Not sent: check the Telegram group settings.)';
+      if (paper) tg = T(tg) + '\n' + T(paper);
       // cancel / change: what happened to the pick list (see plRevise_ on the server)
       if (r.pick) tg = T(tg) + '\n' + T(r.pick.revised ? (r.pick.pickList ? 'The pick list was made again without this order.' : 'The pick list had only this order, so it was closed.')
         : r.pick.finished ? 'This order is on a finished pick list: its items may have to be put back.'

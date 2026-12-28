@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-26.2';
+const SERVER_VERSION = '2026-12-28.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -3407,6 +3407,7 @@ Object.assign(TASK_ACTIONS, {
   reqStatus: function (r, who) { return reqStatus_(r, who); },
   reqAddPhotos: function (r, who) { return reqAddPhotos_(r, who); },
   reqPhotos: function (r, who) { return reqPhotos_(r, who); },
+  reqPrint: function (r, who) { return reqPrint_(r, who); },
   reqReply: function (r, who) { return noteReply_(r, who); },
   reqFiles: function (r, who) { return noteFiles_(r, who); },
   reqFile: function (r, who) { return noteFile_(r, who); }
@@ -3504,6 +3505,24 @@ function reqPhotos_(r, who) {
       return { id: id, url: f.getUrl(), thumb: 'data:' + (b.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(b.getBytes()) };
     } catch (e) { return { id: id, url: '', thumb: '', missing: true }; }
   }) };
+}
+/** The A5 paper copy of a return / exchange request (owner, 2026-12-28): the app makes the PDF, it is saved in the Drive folder
+ *  "Invoices" (My Drive; INVOICES_FOLDER_ID to use another). The store's computer prints every PDF there with SumatraPDF
+ *  (autoprint.ps1) and moves it to Invoices/Printed. Saved straight in "Printed" it would never be printed. */
+function reqPrint_(r, who) {
+  const x = tRows_('Requests').filter(function (y) { return y.Id === r.id; })[0];
+  if (!x) throw uerr_('Not found');
+  if (x.Kind !== 'ret' && x.Kind !== 'exchange') throw uerr_('Only return and exchange requests are printed');
+  const b64 = String(r.pdf || '');
+  if (!/^JVBERi0/.test(b64) || b64.length > 6 * 1024 * 1024) throw uerr_('Not a PDF');   // "%PDF-" in base64
+  const id = P.getProperty('INVOICES_FOLDER_ID'), found = id ? null : DriveApp.getRootFolder().getFoldersByName('Invoices');
+  if (found && !found.hasNext()) throw new Error('The "Invoices" folder is not in Google Drive');
+  const folder = id ? DriveApp.getFolderById(id) : found.next();
+  const name = (x.Kind === 'ret' ? 'Return ' : 'Exchange ') + String(x.Order).replace(/[^\w#-]/g, '') + ' - ' +
+    Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyyMMdd-HHmmss') + '.pdf';   // the time: a second copy never replaces the first
+  folder.createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'application/pdf', name));
+  logActivity_('Customers', 'print copy', x.Order, 1, { by: who.name });
+  return { ok: true, name: name };
 }
 /** Open entries, and closed ones of the last 30 days (90 for complaints), newest first. */
 function reqInit_(r, who) {
