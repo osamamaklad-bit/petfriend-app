@@ -1908,12 +1908,15 @@
     if (ONLY || e.origin !== location.origin || !e.data || e.data.type !== 'pf-view') return;
     setMode(allowedMode(e.data.view === 'return' ? 'return' : 'fulfill'));
   });
-  // From the Pick list (through the main page): open an order in Fulfill
+  // From the Pick list, the POS or the order card (through the main page): open an order in Fulfill or Returns
   window.addEventListener('message', async function (e) {
-    if (ONLY || e.origin !== location.origin || !e.data || e.data.type !== 'pf-open-order' || state.busy) return;
+    if (ONLY || e.origin !== location.origin || !e.data || e.data.type !== 'pf-open-order') return;
+    for (let i = 0; state.busy && i < 100; i++) await new Promise((r) => setTimeout(r, 100));   // showing the page may be checking the open order (syncOrder)
+    if (state.busy) return;
     if (state.order && hasScans() && !await pfConfirm(T('Discard the scans for ' + state.order.name + '?'), { ok: 'Discard', danger: true })) return;
     closeOrder();
-    if (state.mode !== 'fulfill') setMode('fulfill', true); else render();
+    const to = e.data.mode === 'return' ? 'return' : 'fulfill';   // 'return': a damaged piece from the POS (owner, 2026-12-28)
+    if (state.mode !== to) setMode(to, true); else render();
     loadOrder(String(e.data.order || ''));
   });
 

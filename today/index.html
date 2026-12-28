@@ -8,7 +8,7 @@
 <title>PFOP Today</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../access.js"></script><script src="../settings.js"></script>
-<script src="../labels.js"></script>
+<script src="../labels.js"></script><script src="../tracking/status.js"></script><script src="order.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
   [hidden] { display: none !important; }
@@ -49,8 +49,10 @@
   .tile.pos .v { color: var(--accent); } .tile.rcv .v { color: var(--teal); } .tile.err .v { color: var(--ok); } .tile.err.has .v { color: var(--bad); }
   .tile.err.has { border-color: var(--bad); }
   h2 { font-size: 16px; margin: 18px 2px 8px; }
-  .go { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 6px 0 14px; }
-  .go button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 104px; padding: 14px; text-align: start; cursor: pointer;
+  /* three groups, all in sight without scrolling on a phone (owner, 2026-12-28) */
+  .go { margin: 6px 0 14px; } .go h2 { font-size: 14px; margin: 12px 2px 6px; color: var(--muted); }
+  .g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .go button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; min-height: 96px; padding: 8px 4px; text-align: center; cursor: pointer;
     background: var(--card); color: var(--ink); border: 2px solid var(--line); border-radius: 16px; font: inherit; box-shadow: 0 2px 6px #0000000d; }
   /* every button looks the same; it lights up only while pressed (no button stays colored) */
   .go button:active { transform: scale(.98); background: var(--accent); border-color: var(--accent); color: var(--on); }
@@ -59,15 +61,18 @@
   .go button.last { background: var(--accent); border-color: var(--accent); color: var(--on); }
   .go button.last svg { stroke: var(--on); } .go button.last small { color: var(--on); opacity: .9; }
   .go button:focus { outline: none; } .go button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  .go button svg { width: 34px; height: 34px; stroke: var(--accent); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 6px; }
-  .go button span { font-size: 18px; font-weight: 800; line-height: 1.2; }
+  .go button svg { width: 32px; height: 32px; stroke: var(--accent); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 4px; }
+  .go button span { font-size: 15px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
   .go button small { font-size: 12px; color: var(--muted); }
-  .go button.d { grid-column: 1 / -1; min-height: 88px; flex-direction: row; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .go button.d svg { margin: 0; } .go button.d span { flex: 1; } .go button.d small { flex-basis: 100%; }
-
-  /* on a phone the ninth button takes the whole line, so no gap is left beside it */
-  @media (max-width: 699px) { .go button.w { grid-column: 1 / -1; min-height: 72px; display: grid; grid-template-columns: 34px 1fr; column-gap: 12px; align-items: center; } .go button.w svg { grid-row: 1 / 3; margin: 0; } }
-  @media (min-width: 700px) { .go { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .go button.d { width: 100%; min-height: 64px; flex-direction: row; justify-content: flex-start; gap: 12px; margin-top: 12px; padding: 8px 14px; text-align: start; }
+  .go button.d svg { margin: 0; } .go button.d span { flex: none; }
+  @media (max-width: 699px) { .g3 button small { display: none; } }
+  @media (min-width: 700px) { .go button { min-height: 124px; } .go button span { font-size: 18px; } .go button.d { min-height: 76px; } }
+  /* one search for an order (owner, 2026-12-28; order.js) */
+  #oneFind { display: flex; gap: 8px; margin: 4px 0 0; }
+  #oneFind input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; min-height: 46px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); }
+  #oneFind input:focus { outline: none; border-color: var(--accent); }
+  #oneFind button { min-height: 46px; border: 2px solid var(--accent); border-radius: 12px; background: var(--accent); color: var(--on); padding: 8px 16px; font: inherit; font-weight: 700; cursor: pointer; }
   .err-row { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; }
   .err-row b { color: var(--bad); }
   .err-row .m { color: var(--muted); word-break: break-word; margin-top: 2px; }
@@ -101,17 +106,24 @@
   <button id="settingsBtn">Settings</button>
 </header>
 <main>
+  <form id="oneFind" hidden><input id="oneNum" type="search" inputmode="numeric" placeholder="Order number: everything about it" aria-label="Order number" autocomplete="off" enterkeyhint="search"><button>Search</button></form>
   <!-- the main work, one tap away (big buttons for the phone) -->
   <nav class="go" id="goBtns" aria-label="Main operations">
-    <button data-go="orders"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/></svg><span>Orders</span><small>Fulfill and returns</small></button>
-    <button data-go="picklist"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10l1.5 1.5L13 9M9 16l1.5 1.5L13 15M15 11h1M15 17h1"/></svg><span>Pick list</span><small>What to collect</small></button>
-    <button data-go="shipments"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Shipments</span><small>Photos and search</small></button>
-    <button data-go="pos"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10M12 16v4M7 8h4"/></svg><span>POS</span><small>Sell in the store</small></button>
-    <button data-go="receive"><svg viewBox="0 0 24 24"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.7"/><circle cx="17" cy="17.5" r="1.7"/></svg><span>Purchase orders</span><small>Receive stock</small></button>
-    <button data-go="returns"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5v-3M9 17l-3-3 3-3M6 14h7"/></svg><span>Return shipments</span><small>Packages that came back</small></button>
-    <button data-go="customers"><svg viewBox="0 0 24 24"><path d="M4 14v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19c0 1.5-2 2.5-5 2.5"/></svg><span>Customer service</span><small>Requests and complaints</small></button>
-    <button data-go="tasks"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span>Tasks</span><small>Staff tasks and evaluation</small></button>
-    <button data-go="tracking" class="w"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z"/><circle cx="12" cy="10" r="2.6"/></svg><span>Shipment tracking</span><small>Every shipment until it is delivered</small></button>
+    <section><h2>Packing and shipping</h2><div class="g3">
+      <button data-go="orders"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/></svg><span>Orders</span><small>Fulfill and returns</small></button>
+      <button data-go="picklist"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10l1.5 1.5L13 9M9 16l1.5 1.5L13 15M15 11h1M15 17h1"/></svg><span>Pick list</span><small>What to collect</small></button>
+      <button data-go="shipments"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Shipments</span><small>Photos and search</small></button>
+    </div></section>
+    <section><h2>Store and stock</h2><div class="g3">
+      <button data-go="pos"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10M12 16v4M7 8h4"/></svg><span>POS</span><small>Sell in the store</small></button>
+      <button data-go="receive"><svg viewBox="0 0 24 24"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.7"/><circle cx="17" cy="17.5" r="1.7"/></svg><span>Purchase orders</span><small>Receive stock</small></button>
+      <button data-go="returns"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5v-3M9 17l-3-3 3-3M6 14h7"/></svg><span>Return shipments</span><small>Packages that came back</small></button>
+    </div></section>
+    <section><h2>Customers and team</h2><div class="g3">
+      <button data-go="customers"><svg viewBox="0 0 24 24"><path d="M4 14v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19c0 1.5-2 2.5-5 2.5"/></svg><span>Customer service</span><small>Requests and complaints</small></button>
+      <button data-go="tracking"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z"/><circle cx="12" cy="10" r="2.6"/></svg><span>Shipment tracking</span><small>Every shipment until it is delivered</small></button>
+      <button data-go="tasks"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span>Tasks</span><small>Staff tasks and evaluation</small></button>
+    </div></section>
     <button data-go="dashboard" class="d"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Dashboard</span><small>Today's numbers, errors, bulky, expiry</small></button>
   </nav>
   <div id="dash">
@@ -378,7 +390,10 @@
     document.querySelectorAll('#goBtns button').forEach(function (x) { x.classList.toggle('last', x.dataset.go === tab); });
   }
   // only the pages this person may open (access.js; owner, 2026-12-23)
-  function applyAccess() { document.querySelectorAll('#goBtns button').forEach(function (b) { b.hidden = !pfCanTab(b.dataset.go); }); render(); }
+  function applyAccess() { document.querySelectorAll('#goBtns button').forEach(function (b) { b.hidden = !pfCanTab(b.dataset.go); });
+    document.querySelectorAll('#goBtns section').forEach(function (s) { s.hidden = !s.querySelector('button:not([hidden])'); });   // a group with nothing allowed
+    $('oneFind').hidden = DASH || !pfCanTab('customers'); render(); }
+  $('oneFind').addEventListener('submit', function (e) { e.preventDefault(); const n = $('oneNum').value.trim(); if (n) { $('oneNum').blur(); pfOrderCard(n); } });
   pfOnAccess(applyAccess); applyAccess();
   markLast(store.get('pf_home_last'));
   $('goBtns').addEventListener('click', function (e) {

@@ -67,7 +67,7 @@
   .tform::backdrop { background: #0006; }
   .tform form { padding: 16px; margin: 0; }
   .tform h3 { margin: 0 0 12px; font-size: 18px; }
-  .tform label { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 11px; }
+  .tform label, .tform .lab { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 11px; }
   .tform input, .tform select, .tform textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 17px; padding: 10px 11px; border: 2px solid var(--line);
     border-radius: 10px; background: var(--card); color: var(--ink); }
   .tform textarea { min-height: 70px; resize: vertical; }
@@ -492,7 +492,7 @@
       f.appendChild(el('h3', '', title));
       const inputs = {};
       fields.forEach(function (x) {
-        const lab = el('label'); lab.appendChild(document.createTextNode(T(x.label)));
+        const lab = el(x.buttons ? 'div' : 'label', x.buttons ? 'lab' : ''); lab.appendChild(document.createTextNode(T(x.label)));
         let i;
         if (x.type === 'files') {    // photos and documents (notes): up to 5, each removable
           i = el('div', 'phpick'); i._photos = [];
@@ -534,6 +534,7 @@
         if (x.data) { i.setAttribute('data-no-i18n', ''); i.dir = 'auto'; }
         if (x.type !== 'photos' && x.type !== 'files') i.name = x.key;
         lab.appendChild(i);
+        if (x.buttons) { i.setAttribute('aria-label', x.label); pfChoices(i); }
         if (x.hint) lab.appendChild(el('small', 'hint', x.hint));
         inputs[x.key] = i; lab.dataset.k = x.key; f.appendChild(lab);
       });
@@ -567,7 +568,7 @@
     let onInput = null;
     if (state.view === 'change') {
       fields = [
-        { key: 'kind', label: 'Request', type: 'select', options: [['cancel', 'Cancel the order'], ['edit', 'Change the order'], ['ret', 'Return items'], ['exchange', 'Exchange items']] },
+        { key: 'kind', label: 'Request', type: 'select', buttons: true, options: [['cancel', 'Cancel the order'], ['edit', 'Change the order'], ['ret', 'Return items'], ['exchange', 'Exchange items']] },
         { key: 'order', label: 'Order number', mode: 'numeric', required: true, data: true },
         { key: 'details', label: 'Details', type: 'textarea', data: true, required: (v) => v.kind === 'edit' || v.kind === 'exchange',
           hint: 'Change or exchange: what should change. Cancel or return: the reason.' },
@@ -578,7 +579,7 @@
       { key: 'order', label: 'Order number', mode: 'numeric', required: true, data: true },
       { key: 'details', label: 'Notes (optional)', type: 'textarea', data: true }]; }
     else if (state.view === 'note') { kind = 'note'; fields = [
-      { key: 'topic', label: 'About', type: 'select', options: TOPICS },
+      { key: 'topic', label: 'About', type: 'select', buttons: true, options: TOPICS },
       { key: 'order', label: 'Order number', mode: 'numeric', data: true, required: (v) => !!ORDER_TOPICS[v.topic], hint: 'Needed for an address change, a rush or a new delivery date.' },
       { key: 'customer', label: 'Customer name (optional)', data: true },
       { key: 'phone', label: 'Phone (optional)', type: 'tel', data: true },
@@ -639,6 +640,11 @@
   $('refreshBtn').addEventListener('click', () => load());
   window.addEventListener('message', function (e) { if (e.origin === location.origin && e.data === 'pf-show' && !state.busy) load(true); });
   document.addEventListener('pf-lang', render);
+  // from the order card of the home screen: find that order (owner, 2026-12-28)
+  window.addEventListener('message', function (e) {
+    if (e.origin !== location.origin || !e.data || e.data.type !== 'pf-view' || !/^find:/.test(e.data.view)) return;
+    $('find').value = e.data.view.slice(5); render();
+  });
   async function openSettings() {
     const v = await pfSettings({ title: 'Settings', fields: [{ key: 'tpin', pass: 'pf_tpin', hint: 'The same pass as the Tasks tab: the manager\'s, or your own.' }] });
     if (!v) return;

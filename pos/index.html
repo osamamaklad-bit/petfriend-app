@@ -41,6 +41,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #f2b705}
 .hd .logo{width:44px;height:44px;border-radius:12px}
 .hd h1{flex:1;margin:0;font-size:20px}
 .hd button{padding:6px 10px;font-size:13px}
+@media (max-width:350px){.hd{gap:6px}.hd button{padding:6px 7px}}
 @media (min-width:900px){.hd{max-width:1200px;padding:20px 20px 0}}
 /* Sale / Return switch and the return panel (owner, 2026-12-28) */
 #mode{display:flex;gap:6px;margin:0 0 8px}#mode button{flex:1;min-height:44px;font-weight:700}
@@ -55,7 +56,8 @@ button.o b{display:block;font-size:17px}button.o small{color:#5b675f}button.o .n
 #retBox .warn{background:#fff3cd;color:#6b4e00;border-radius:6px;padding:9px 11px}
 #retBox .done{background:#e4f3e6;color:#1d4d27;border-radius:6px;padding:11px}#retBox .done b{display:block;margin-bottom:4px}
 #ramt{font-size:30px;font-weight:700;margin:2px 0}
-#rgo{width:100%;min-height:48px;margin-top:10px}
+#rgo{width:100%;min-height:48px;margin-top:10px}#rdmg{width:100%;min-height:44px;font-weight:700}
+#retBox .pfch{margin:8px 0}#retBox .pfch button{font-size:14px;border-width:1px;border-radius:6px}
 @media print{.w,.hd{display:none}#rc{display:block;font:12px monospace;width:72mm}}
 </style></head><body>
 <header class="hd">
@@ -262,10 +264,12 @@ function retDraw() {
       <select id="rwhy" aria-label="Return reason">${REASONS.map(x => `<option value="${x[0]}"${x[0] === ret.reason ? ' selected' : ''}>${x[1]}</option>`).join('')}</select>
       <p>Price paid for these pieces</p><div id="ramt">${data(amount.toFixed(2) + ' EGP')}</div>
       <button id="rgo">Return to stock</button>
-      <p>A damaged piece is not returned here, because it would go back into the stock.</p>`;
+      <p>A damaged piece is not returned here, because it would go back into the stock.</p>
+      <button class="g" id="rdmg">Damaged piece: open this order in Returns</button>`;
     if ($('rback')) $('rback').onclick = () => { ret.pick = null; ret.qty = 1; say(''); retDraw(); };
     $('rm').onclick = () => retQty(-1); $('rp').onclick = () => retQty(1);
-    $('rwhy').onchange = e => { ret.reason = e.target.value; };
+    $('rwhy').onchange = e => { ret.reason = e.target.value; }; pfChoices($('rwhy'));
+    $('rdmg').onclick = () => { try { window.parent.postMessage({ type: 'pf-open-order', order: o.name, mode: 'return' }, location.origin); } catch (x) {} };
     $('rgo').onclick = () => retMake(amount.toFixed(2));
   } else if (ret.orders.length) {
     box.innerHTML = `<h2>${data(ret.orders[0].title)}</h2><p>Choose the order to return it from:</p>

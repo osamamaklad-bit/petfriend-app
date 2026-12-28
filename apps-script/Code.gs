@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-28.4';
+const SERVER_VERSION = '2026-12-28.5';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -2916,8 +2916,8 @@ function expiryWeeklyAlert(force) {
   if (past.length) parts.push('⛔ منتهي الصلاحية وموجود بالمخزون (' + past.length + '): اسحبه من الرفوف ولا ترسله\n' + past.map(line).join('\n'));
   if (soon.length) parts.push('⚠️ تنتهي صلاحيته خلال ' + days + ' يومًا (' + soon.length + '): بِعه أولًا أو أعِده إلى المورد\n' + soon.map(line).join('\n'));
   if (!past.length && !soon.length) parts.push('✅ لا توجد منتجات بالمخزون منتهية الصلاحية أو تنتهي خلال ' + days + ' يومًا.');
-  if (later) parts.push('📅 تنتهي خلال ' + EXPIRY_DAYS + ' يومًا: ' + later + ' منتج آخر (التفاصيل في لوحة المتابعة).');
-  if (rep.truncated) parts.push('ℹ️ القائمة غير كاملة: المنتجات كثيرة، وتُعرض القائمة كاملة في لوحة المتابعة.');
+  if (later) parts.push('📅 تنتهي خلال ' + EXPIRY_DAYS + ' يومًا: ' + later + ' منتج آخر (التفاصيل في «أرقام اليوم»).');
+  if (rep.truncated) parts.push('ℹ️ القائمة غير كاملة: المنتجات كثيرة، وتُعرض القائمة كاملة في «أرقام اليوم».');
   // Telegram takes up to 4096 characters per message: split between lines
   const msgs = [];
   let cur = '';
@@ -3487,7 +3487,9 @@ Object.assign(TASK_ACTIONS, {
   reqFile: function (r, who) { return noteFile_(r, who); },
   reqShipments: function () { return followList_(); },
   reqShipmentCheck: function (r) { return followCheck_(r); },
-  reqShipmentMark: function (r, who) { return followMark_(r, who); }
+  reqShipmentMark: function (r, who) { return followMark_(r, who); },
+  reqOrderCard: function (r) { return orderCard_(r); },
+  reqOrderPhotos: function (r) { return orderPhotosOf_(r); }
 });
 
 function reqOut_(x) {
@@ -5091,14 +5093,16 @@ function getShipmentThumbs(pin, ids) {
   const known = {};
   rows_('Shipments').forEach(function (r) { known[String(r[2])] = 1; });
   return (Array.isArray(ids) ? ids : []).slice(0, 12).map(function (id) {
-    if (!known[String(id)]) return { id: id, missing: true };
-    try {
-      const f = DriveApp.getFileById(String(id));
-      let b = null; try { b = f.getThumbnail(); } catch (e) {}
-      if (!b) b = f.getBlob();
-      return { id: id, url: f.getUrl(), thumb: 'data:' + (b.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(b.getBytes()) };
-    } catch (e) { return { id: id, missing: true }; }
+    return known[String(id)] ? shipThumb_(id) : { id: id, missing: true };
   });
+}
+function shipThumb_(id) {                                // only for ids read from the Shipments sheet
+  try {
+    const f = DriveApp.getFileById(String(id));
+    let b = null; try { b = f.getThumbnail(); } catch (e) {}
+    if (!b) b = f.getBlob();
+    return { id: id, url: f.getUrl(), thumb: 'data:' + (b.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(b.getBytes()) };
+  } catch (e) { return { id: id, missing: true }; }
 }
 
 /** q = Bosta tracking (last 10 digits used) or any other-carrier reference / OTH- code. */
@@ -5339,7 +5343,7 @@ function syncBostaRun_(only, opts) {
  * attempts, wc / why the reason of a failed attempt. Other carriers: listed from the Shipments sheet as handed over, then
  * the status customer service records by hand (sheet ShipmentMarks, one row per shipment; owner, 2026-12-28 for Aramex). */
 TASK_SHEETS.ShipmentMarks = ['Id', 'Status', 'Why', 'At', 'By'];
-const FOLLOW_MARKS = ['way', 'out', 'bad', 'done', 'back'];
+const FOLLOW_MARKS = ['way', 'out', 'bad', 'done', 'back'], FOLLOW_MARK_MAX = 50;
 /** Aramex's own page for one shipment; '' when it was saved without a number (an automatic OTH- code). */
 function followUrl_(carrier, tn) {
   return /aramex|أرامكس|ارامكس/i.test(carrier) && !/^OTH-/.test(tn) ? 'https://www.aramex.com/us/en/track/results?mode=0&ShipmentNumber=' + encodeURIComponent(tn) : '';
@@ -5429,18 +5433,66 @@ function followList_() {
 /** The status of a shipment that is not Bosta's, recorded by hand. Any of them can be recorded again (a mistake). */
 function followMark_(r, who) {
   if (FOLLOW_MARKS.indexOf(r.status) === -1) throw uerr_('Choose the status');
+  // one shipment (carrier, tn), or several at once with the same status (list; owner, 2026-12-28)
+  const many = Array.isArray(r.list), asked = many ? r.list : [r];
+  if (!asked.length) throw uerr_('Choose the shipments first');
+  if (asked.length > FOLLOW_MARK_MAX) throw uerr_('At most 50 shipments at a time');
   return withTaskLock_(function () {
-    const k = String(r.carrier || '').trim().toLowerCase() + '|' + String(r.tn || ''), all = followOthers_().others;
-    const x = Object.prototype.hasOwnProperty.call(all, k) ? all[k] : null;
-    if (!x) throw uerr_('This shipment is not in the list any more. Refresh the page.');
-    const m = tRows_('ShipmentMarks').filter(function (y) { return y.Id === k; })[0] || { Id: k };
-    const why = r.status === 'bad' ? String(r.why || '').trim().slice(0, 160) : '';
-    if (m.Status !== r.status) m.At = new Date();              // the same status with another reason keeps its date
-    m.Status = r.status; m.Why = why; m.By = who.name;
-    tPut_('ShipmentMarks', m);
-    logActivity_('Customers', 'shipment status', x.tn, 1, { carrier: x.carrier, status: r.status, by: who.name });
-    return { ok: true, item: Object.assign({}, x, { group: m.Status, why: why, at: followIso_(m.At), by: m.By }) };
+    const all = followOthers_().others, rows = {}, why = r.status === 'bad' ? String(r.why || '').trim().slice(0, 160) : '';
+    tRows_('ShipmentMarks').forEach(function (y) { rows[y.Id] = y; });
+    const seen = {}, found = [];
+    let missing = 0;
+    asked.forEach(function (y) {
+      const k = String(y && y.carrier || '').trim().toLowerCase() + '|' + String(y && y.tn || '');
+      if (seen[k]) return; seen[k] = 1;
+      if (Object.prototype.hasOwnProperty.call(all, k)) found.push(k); else missing++;
+    });
+    if (!found.length || (missing && !many)) throw uerr_('This shipment is not in the list any more. Refresh the page.');
+    const items = found.map(function (k) {
+      const x = all[k], m = Object.prototype.hasOwnProperty.call(rows, k) ? rows[k] : { Id: k };
+      if (m.Status !== r.status) m.At = new Date();              // the same status with another reason keeps its date
+      m.Status = r.status; m.Why = why; m.By = who.name;
+      tPut_('ShipmentMarks', m);
+      return Object.assign({}, x, { group: m.Status, why: why, at: followIso_(m.At), by: m.By });
+    });
+    // one line in the log, however many there are (a line each would keep the others waiting)
+    logActivity_('Customers', 'shipment status', items.map(function (x) { return x.tn; }).join(', '), items.length, { carrier: items[0].carrier, status: r.status, by: who.name });
+    return many ? { ok: true, items: items, missing: missing } : { ok: true, item: items[0] };
   });
+}
+/* ---------- One order search on the home screen (owner, 2026-12-28) ----------
+ * reqOrderCard: the order in Shopify + its shipments, their photos and its customer service requests, in one answer.
+ * Customer service permission (it shows the customer). Bosta is not asked: the statuses are the ones of Shipment tracking. */
+function orderKey_(v) { return String(v || '').toUpperCase().replace(/[^0-9A-Z-]/g, ''); }
+function orderCard_(r) {
+  const info = reqOrder_(r.order), key = orderKey_(info.name), nums = {}, ships = {}, tns = {}, photos = {};
+  let partial = !!info.unchecked;
+  if (!info.unchecked) try {                              // numbers saved on the order in Shopify, also without a photo note
+    (orderFulfillments_(info.name).order.fulfillments || []).forEach(function (f) { if (f.status !== 'CANCELLED') (f.trackingInfo || []).forEach(function (t) { if (t.number) nums[String(t.number)] = 1; }); });
+  } catch (e) { partial = true; }
+  const o = followOthers_();
+  rows_('Tracking').forEach(function (t) {
+    const tn = String(t[0] || '').replace(/^'/, ''); if (!tn || String(t[3]) === 'NOT IN BOSTA') return;
+    const x = followOut_(t, o.notes[tn]);
+    if (nums[tn] || orderKey_(x.order) === key) { ships['bosta|' + tn] = x; tns['bosta|' + tn] = 1; }
+  });
+  Object.keys(o.others).forEach(function (k) { const x = o.others[k]; if (nums[x.tn] || orderKey_(x.order) === key) { ships[k] = x; tns[k] = 1; } });
+  rows_('Shipments').forEach(function (s) {
+    const tn = String(s[1] || '').replace(/^'/, ''), carrier = String(s[6] || 'Bosta').replace(/^'/, '').trim(), k = carrier.toLowerCase() + '|' + tn;
+    if (!tn || !s[0] || !s[2] || !(tns[k] || nums[tn] || orderKey_(followNote_(s[4])) === key)) return;
+    const g = photos[k] || (photos[k] = { tn: tn, carrier: carrier, count: 0, at: followIso_(s[0]) });
+    g.count++;
+  });
+  const list = function (m) { return Object.keys(m).map(function (k) { return m[k]; }); };
+  return { ok: true, order: info, partial: partial, shipments: list(ships).slice(0, 10), photos: list(photos).slice(0, 10),
+    requests: tRows_('Requests').filter(function (x) { return x.Order && orderKey_(x.Order) === key; }).reverse().slice(0, 20).map(reqOut_) };
+}
+/** The photos of one shipment of the card, by its number and carrier; never by a file id the app sends. */
+function orderPhotosOf_(r) {
+  const tn = String(r.tn || ''), carrier = String(r.carrier || '').trim().toLowerCase();
+  const ids = !tn ? [] : rows_('Shipments').filter(function (s) {
+    return s[2] && String(s[1] || '').replace(/^'/, '') === tn && String(s[6] || 'Bosta').replace(/^'/, '').trim().toLowerCase() === carrier; }).map(function (s) { return String(s[2]); });
+  return { ok: true, photos: ids.slice(-6).map(shipThumb_) };
 }
 /** "Check with Bosta now": one shipment of ours, asked at once. */
 function followCheck_(r) {

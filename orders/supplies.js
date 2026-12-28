@@ -10,17 +10,18 @@
   var css = '.sup{width:min(560px,calc(100vw - 16px));max-height:calc(100dvh - 16px)}' +
     '.sup input,.sup select{box-sizing:border-box;min-height:44px;font:inherit;font-size:16px;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}' +
     '.sup label input{width:100%;margin-top:5px}.sup h3{font-size:16px;margin:18px 0 6px}' +
-    '.sup .m{display:grid;grid-template-columns:minmax(0,1fr) 84px 104px 40px;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}' +
+    '.sup .top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px}.sup .top h3{margin:0}.sup .top .btn{min-height:40px;font-size:14px;padding:4px 12px}' +
+    '.sup .m{display:grid;grid-template-columns:minmax(0,1fr) 84px 104px;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}' +
     '.sup .m .n{font-weight:700;overflow-wrap:anywhere}.sup .m small{display:block;font-weight:400;font-size:12px;color:var(--muted)}.sup .m input,.sup .m select{width:100%;min-width:0}' +
-    '.sup .m.on{background:var(--done-bg)}.sup .m.on input{border-color:var(--ok)}' +
+    '.sup .m.ed{grid-template-columns:minmax(0,1fr) 84px 104px 40px}.sup .m.on{background:var(--done-bg)}.sup .m.on input{border-color:var(--ok)}' +
     '.sup .x{min-height:44px;border:0;background:transparent;color:var(--muted);font-size:16px;cursor:pointer;padding:0}' +
     '.sup .btn{font:inherit;font-weight:700;min-height:44px;padding:8px 14px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}' +
     '.sup .new{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:6px;border-top:1px solid var(--line);padding-top:10px}.sup .new .btn{grid-column:1/-1}' +
     '.sup .msg2{border-radius:10px;padding:10px 12px;margin:0 0 12px;font-weight:600;background:var(--bad-bg);color:var(--bad)}.sup .msg2.good{background:var(--ok-bg);color:var(--ok)}' +
     '.sup .rc{border:2px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 8px}.sup .rc .h{display:flex;justify-content:space-between;gap:8px;align-items:center;font-weight:700}' +
     '.sup .rc .h .btn{min-height:40px;font-size:13px;padding:4px 12px}.sup .rc small{display:block;color:var(--muted);overflow-wrap:anywhere}.sup .rc ul{margin:4px 0 0;padding-inline-start:18px}.sup .rc li{overflow-wrap:anywhere}' +
-    '@media (max-width:420px){.sup .m{grid-template-columns:minmax(0,1fr) 72px 92px 32px;gap:5px}.sup .m input,.sup .m select{padding:8px 5px}}' +
-    '@media (max-width:374px){.sup .m{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 40px}.sup .m>div{grid-column:1/-1}}' +
+    '@media (max-width:420px){.sup .m{grid-template-columns:minmax(0,1fr) 72px 96px;gap:5px}.sup .m.ed{grid-template-columns:minmax(0,1fr) 72px 92px 32px}.sup .m input,.sup .m select{padding:8px 5px}}' +
+    '@media (max-width:374px){.sup .m{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sup .m.ed{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 40px}.sup .m>div{grid-column:1/-1}}' +
     '.sup input[type=number]{appearance:textfield;-moz-appearance:textfield}.sup input::-webkit-inner-spin-button{appearance:none;margin:0}';
   function el(tag, cls, text, parent) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; if (parent) parent.appendChild(e); return e; }
   function data(tag, cls, text, parent) { var e = el(tag, cls, text, parent); e.setAttribute('data-no-i18n', ''); e.dir = 'auto'; return e; }
@@ -36,7 +37,7 @@
   window.pfSupplies = function (api) {
     if (window.pfSettingsStyle) window.pfSettingsStyle();
     if (!document.getElementById('sup-css')) { var st = el('style'); st.id = 'sup-css'; st.textContent = css; document.head.appendChild(st); }
-    var d = el('dialog', 'pfset sup'), form = el('form', '', '', d), st0 = null, busy = false, closing = false, rid = newId();
+    var d = el('dialog', 'pfset sup'), form = el('form', '', '', d), st0 = null, busy = false, editing = false, closing = false, rid = newId();
     var typed = { qty: {}, unit: {}, supplier: '', note: '', name: '', newUnit: 'piece' };        // kept when the window is drawn again
     var itemName = function (it) { return !ar() && it.en ? it.en : it.name; };
     var lineName = function (l) { var it = st0.items.filter(function (x) { return x.id === l.itemId; })[0]; return it ? itemName(it) : l.name; };
@@ -71,9 +72,11 @@
         i.addEventListener('input', function () { typed[key] = i.value; });
       };
       text('Supplier (optional)', 'supplier', 80);
-      el('h3', '', 'What was received', form);
+      // taking a material off the list only after "Edit the list", away from the quantities (owner, 2026-12-28)
+      var top = el('div', 'top', '', form); el('h3', '', 'What was received', top);
+      if (st0.items.length) button('btn', editing ? '✓ Finish editing' : '✎ Edit the list', top, function () { editing = !editing; draw(); }).id = 'sup-edit';
       st0.items.forEach(function (it) {
-        var row = el('div', 'm', '', form), n = el('div', '', '', row), q = el('input', '', '', row), name = itemName(it);
+        var row = el('div', editing ? 'm ed' : 'm', '', form), n = el('div', '', '', row), q = el('input', '', '', row), name = itemName(it);
         row.dataset.id = it.id;
         data('div', 'n', name, n);
         if (it.last) { var s = el('small', '', '', n); el('span', '', 'Last received:', s); data('span', '', ' ' + it.last.qty + ' ' + unitName(it.last.unit) + ' · ' + day(it.last.at), s); }
@@ -82,7 +85,7 @@
         var mark = function () { row.classList.toggle('on', Number(q.value) > 0); }; mark();
         q.addEventListener('input', function () { typed.qty[it.id] = q.validity.badInput ? 'x' : q.value; mark(); });
         unitBox(row, typed.unit[it.id] || (it.last && it.last.unit) || it.unit, function (v) { typed.unit[it.id] = v; });
-        button('x', '✕', row, async function () {
+        if (editing) button('x', '✕', row, async function () {
           if (!await window.pfConfirm(T('Take this material off the list? What was received before stays saved.') + '\n\u2068' + name + '\u2069', { ok: 'Remove', danger: true })) return;
           send({ action: 'supplyItemRemove', id: it.id }, function () { delete typed.qty[it.id]; draw(); });
         }).setAttribute('aria-label', T('Remove') + ': ' + name);

@@ -589,6 +589,30 @@
     return window.pfNorm(typed).split(' ').every(function (w) { return hay.indexOf(w) !== -1; });
   };
 
+  /* A few choices as buttons instead of a drop-down list (owner, 2026-12-28): the <select> stays, hidden, and keeps the
+   * value and its events, so the page reads it as before. */
+  window.pfChoices = function (sel) {
+    if (!document.getElementById('pfch-css')) {
+      var s = document.createElement('style'); s.id = 'pfch-css';
+      s.textContent = '.pfch{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin:4px 0 0}' +
+        '.pfch button{min-height:44px;margin:0;padding:6px 8px;border:2px solid var(--line);border-radius:10px;background:var(--card,#fff);color:var(--ink);font:inherit;font-size:15px;font-weight:700;cursor:pointer}' +
+        '.pfch button[aria-pressed=true]{background:var(--accent,#d9001b);border-color:var(--accent,#d9001b);color:var(--on,#fff)}';
+      document.head.appendChild(s);
+    }
+    var g = document.createElement('div'); g.className = 'pfch'; g.setAttribute('role', 'group');
+    if (sel.getAttribute('aria-label')) g.setAttribute('aria-label', sel.getAttribute('aria-label'));
+    function paint() { [].forEach.call(g.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === sel.value)); }); }
+    [].forEach.call(sel.options, function (o) {
+      var b = document.createElement('button'); b.type = 'button'; b.dataset.v = o.value; b.textContent = o.textContent;
+      b.addEventListener('click', function () {
+        sel.value = o.value; paint();
+        ['input', 'change'].forEach(function (n) { sel.dispatchEvent(new Event(n, { bubbles: true })); });
+      });
+      g.appendChild(b);
+    });
+    sel.style.display = 'none'; sel.after(g); paint();
+    return g;
+  };
   window.pfUnfold = function (list) { if (list && list.pfUnfold) list.pfUnfold(); };
 
   window.pfSettings = pfSettings;

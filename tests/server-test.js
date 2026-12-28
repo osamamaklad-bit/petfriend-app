@@ -2318,9 +2318,30 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
     check('Follow: refused: a Bosta or unknown shipment, an unknown status', 0, !mark('NOPE', 'done').ok && !mark('6000000002', 'done', { carrier: 'Bosta' }).ok && !mark('AMZ1', 'done', { carrier: 'Amazon' }).ok && !mark('AR-77', 'sent').ok && M().length === 2);
     M()[1][3] = ago(31); check('Follow: delivered more than 30 days ago is left out', 0, !get(L(), 'AR-77'));
     M()[1][1] = 'out'; S.forEach(s => { if (s[1] === 'AR-77') s[0] = ago(45); }); check('Follow: recorded but not delivered stays in the list after 30 days', get(L(), 'AR-77'), get(L(), 'AR-77').group === 'out'); }
+  { const mark = (list, status) => post({ action: 'reqShipmentMark', tpin: 'boss-9', list, status }), M = () => sheets.ShipmentMarks.rows, n = M().length;
+    r = mark([{ carrier: 'Courier', tn: 'OTH-1' }, { carrier: 'Aramex', tn: 'AR-77' }, { carrier: 'Aramex', tn: 'AR-77' }, { carrier: 'Bosta', tn: '6000000002' }], 'done');
+    check('Follow: several recorded at once, each once; what is not in the list is counted', [r, M()], r.ok && r.items.length === 2 && r.missing === 1 && r.items.every(x => x.group === 'done' && x.by === 'Manager') && M().length === n + 1 && get(L(), 'OTH-1').group === 'done');
+    check('Follow: several: refused when empty, too many, none ours or no status', 0, !mark([], 'done').ok && !mark(Array(51).fill({ carrier: 'Courier', tn: 'OTH-1' }), 'done').ok && !mark([{ carrier: 'X', tn: 'Y' }], 'done').ok && !mark([{ carrier: 'Courier', tn: 'OTH-1' }], 'new').ok); }
+  { const card = (order, tpin) => post({ action: 'reqOrderCard', tpin: tpin || 'boss-9', order }), real = [ctx.reqOrder_, ctx.orderFulfillments_], e0 = sheets.Errors ? sheets.Errors.getLastRow() : 0;
+    ctx.reqOrder_ = v => ({ name: '#' + String(v).replace(/\D/g, ''), customer: 'Sara', total: '10 EGP', fulfillment: 'FULFILLED' });
+    ctx.orderFulfillments_ = () => ({ order: { fulfillments: [{ status: 'SUCCESS', trackingInfo: [{ number: '6000000009' }] }, { status: 'CANCELLED', trackingInfo: [{ number: '6000000003' }] }] } });
+    sheets.Requests || ctx.tSheet_('Requests');
+    ctx.tPut_('Requests', { Id: 'oc1', Kind: 'complaint', Order: '#2005', Customer: 'Sara', Details: 'late', Status: 'open', CreatedAt: new Date() });
+    ctx.tPut_('Requests', { Id: 'oc2', Kind: 'complaint', Order: '#20051', Customer: 'Other', Details: 'x', Status: 'open', CreatedAt: new Date() });
+    r = card('2005');
+    check('Order card: its shipments (photo note and Shopify number), photos and requests; not those of a longer number', r, r.ok && r.order.name === '#2005' && r.shipments.map(x => x.tn).sort().join() === '6000000009,AR-77' &&
+      r.photos.map(x => x.tn + x.count).sort().join() === '60000000091,AR-772' && r.requests.map(x => x.id).join() === 'oc1' && !r.partial && !JSON.stringify(r).includes('"f1"'));
+    ctx.orderFulfillments_ = () => { throw new Error('Shopify down'); }; r = card('2005'); check('Order card: Shopify numbers not read = still shown, and says so', r, r.ok && r.partial && r.shipments.length === 1);
+    r = post({ action: 'reqOrderPhotos', tpin: 'boss-9', tn: 'AR-77', carrier: 'Aramex' }); check('Order card: photos of one shipment', r, r.ok && r.photos.map(x => x.id).join() === 'f1,f2');
+    r = post({ action: 'reqOrderPhotos', tpin: 'boss-9', tn: '', carrier: '' }); check('Order card: no number = no photos', r, r.ok && !r.photos.length);
+    check('Order card: wrong pass; without the Customer service permission', 0, !card('2005', 'wrong').ok && !post({ action: 'reqOrderPhotos', tpin: 'wrong', tn: 'AR-77', carrier: 'Aramex' }).ok);
+    ctx.reqOrder_ = real[0]; ctx.orderFulfillments_ = real[1];
+    r = card(''); check('Order card: no number typed is a typing mistake, not logged', r, !r.ok && (sheets.Errors ? sheets.Errors.getLastRow() : 0) === e0);
+    const Q = sheets.Requests.rows; for (let i = Q.length - 1; i > 0; i--) if (/^oc[12]$/.test(Q[i][0])) Q.splice(i, 1); }
   r = post({ action: 'reqShipments', tpin: 'wrong' }); check('Follow: wrong pass refused', r, r.ok === false && !r.items);
   { const e = post({ action: 'staffSave', tpin: 'boss-9', staff: { name: 'Follow Test', pin: 'follow-77' } }), id = sheets.TaskStaff.rows.find(x => x[1] === 'Follow Test')[0];
     post({ action: 'permsSave', tpin: 'boss-9', id, perms: ['pos'] }); const no = post({ action: 'reqShipments', tpin: 'follow-77' });
+    check('Order card: needs the Customer service permission', 0, ['reqOrderCard', 'reqOrderPhotos'].every(a => /permission/.test(post({ action: a, tpin: 'follow-77', order: '1', tn: 'AR-77', carrier: 'Aramex' }).error)));
     post({ action: 'permsSave', tpin: 'boss-9', id, perms: ['customers'] }); const yes = post({ action: 'reqShipments', tpin: 'follow-77' });
     check('Follow: opened by the Customer service permission only', [e, no, yes.ok], !no.ok && /permission/.test(no.error) && yes.ok); }
   check('Follow: states without a code are read from their text', 0, [['Delivering', 'out'], ['Returned to business', 'back'], ['Delivered', 'done'], ['Pickup requested', 'wait'], ['Received at warehouse', 'way'], ['Lost', 'bad'], ['', '']]
