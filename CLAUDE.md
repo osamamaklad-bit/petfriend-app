@@ -43,6 +43,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   (`{key, pass: 'appKey'}`, a name of `PASSES` in settings.js), then the passes of the other sections (`pin` POS, `appKey`
   Orders, `pfs_pin` Shipments, `pf_tpin` Tasks), saved by settings.js. Pages already loaded hear of a change with
   `pfOnPass(name, fn)` (the `storage` event); a hidden page never opens its camera then. Save / Cancel stay in sight.
+- ✕ on every window (owner, 2026-12-28): `addCloseX` (settings.js) adds it whenever a `<dialog>` is opened with `showModal()`,
+  so never add one by hand. It fires the window's `cancel` event (like Esc): a window that must ask before closing, or stay open
+  while busy, listens to `cancel` and calls `preventDefault()`. Put the window's content in a `<form>` right inside the `<dialog>`.
 - Employee permissions (owner, 2026-12-23; `access.js`, loaded by the main page and every page before `settings.js`):
   Settings → "Employee permissions" (manager only). Once the manager has chosen an employee's permissions (`Perms` column of
   `TaskStaff`, names in `PERMS`: fulfill, market, returns, picklist, check, receive, edit, pos, shipments, retships, customers,
