@@ -447,6 +447,11 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   closed. A phone shows a call link and, for a mobile number, WhatsApp (`wa.me`). Order requests show the Shopify order's phone
   (`info.phone` from `reqOrder_`), in the app only, never in the group message. "Already fulfilled" is flagged only for
   `FULFILLED` / `PARTIALLY_FULFILLED` (`reqShipped_`): `UNFULFILLED` also contains the word.
+- Paper copy of return / exchange requests (owner, 2026-12-28; `customers/slip.js`, `reqPrint`): saving one makes an A5 PDF (one
+  page, Arabic, drawn by the browser) that the server saves in the Drive folder "Invoices" (`INVOICES_FOLDER_ID` for another).
+  The store's computer prints every PDF there with SumatraPDF (`autoprint.ps1`, not in this repository, shared with the "Invoice
+  Print" script) and moves it to Invoices/Printed, so never save straight in "Printed": it would not be printed. A copy that fails
+  never fails the request; "🖨 Print a copy" on the card makes it again, with the current status.
 - Customer service NOTES (owner, 2026-12-03; 4th section "Notes", kind `note` in `Requests`, topic in `Category`):
   customer service sends the Telegram group a note: address change, rush the shipment, change the delivery date (these 3
   need the order number), discount request, customer question, product photo request, other; optional order / customer /
