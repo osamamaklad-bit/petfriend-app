@@ -66,7 +66,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   "variant bin | product bin". Every item must have a barcode, otherwise nothing is printed and the items without one are
   listed; bins are optional (owner, 2026-12-14: an item without a bin prints with the bin line left empty). Arabic text (names, bins) is drawn by the browser with the Cairo font shipped in `fonts/Cairo-Bold.ttf` (OFL)
   and put in the PDF as a ~400 dpi picture (jsPDF's own Arabic shaping breaks words and mixed text); Latin text stays real
-  PDF text. Purchase orders (owner, 2026-12-02): the window lists every variant (lines of the same variant added up)
+  PDF text. Bars (owner, 2026-12-28; Xprinter XP-370B, 203 dpi = 8 dots per mm): `barLayout` makes every bar a whole number of
+  printer dots, starting on a dot, in the PDF and in "Print here" (never stretch the barcode to a width: equal bars come out
+  unequal); digits are packed in Code 128 set C, so an EAN-13 fits at 2 dots per module. The PDF asks for its real size
+  (`PrintScaling: None`). A label printed upright is turned by SumatraPDF / the driver (paper read as taller than wide), not by the PDF. Purchase orders (owner, 2026-12-02): the window lists every variant (lines of the same variant added up)
   with a tick box (none ticked at first; "Select all" / "Clear") and an editable number that starts at the PO quantity;
   ONLY the ticked items are printed / saved, with the numbers typed (typing a number ticks the item). An item without a
   barcode cannot be ticked and says so (`pick` option of `pfLabels.open`; Check keeps the old all-or-nothing rule). "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
