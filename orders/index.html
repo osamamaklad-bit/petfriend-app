@@ -11,7 +11,7 @@
 <title>PFOP Orders</title>
 <script src="../config.js"></script><script src="../i18n.js"></script>
 <script src="../access.js"></script><script src="../settings.js"></script>
-<script src="../labels.js"></script><script src="market-mail.js"></script><script src="noon-prices.js"></script><script src="market.js"></script>
+<script src="../labels.js"></script><script src="noon-prices.js"></script><script src="market.js"></script>
 <style>
   /* "hidden" must always win over a class that sets display (e.g. .ordertitle, .bar, .modes) */
   [hidden] { display: none !important; }
@@ -897,7 +897,7 @@
     });
     box.appendChild(b);
   }
-  // Shopify orders from Noon / Amazon e-mails or a file (market.js)
+  // Shopify orders from Noon / Amazon e-mails (market.js)
   $('marketFile').addEventListener('click', async function () {
     if (state.busy) return;
     if (state.camOn) stopCamera();
