@@ -172,8 +172,8 @@
           keep(); box.classList.toggle('on', !!changes[it.sku]); tell(); counted();
         };
         var amount = function (s) { return s === '' ? null : Math.round(Number(s) * 100) / 100; }, g = el('div', 'grid', '', box);
-        var field = function (name, type, k) { var l = el('label', '', name, g); w.input(l, type, v[k], name, function (x) { v[k] = type === 'number' ? amount(x) : x; set(); }).dir = 'ltr'; };
-        field('Price', 'number', 'price'); field('Sale price', 'number', 'sale'); field('First day of the sale', 'date', 'from'); field('Last day of the sale', 'date', 'to');
+        var field = function (name, type, k) { var l = el('label', '', name, g); w.input(l, type, v[k], name, function (x) { v[k] = type === 'money' ? amount(x) : x; set(); }).dir = 'ltr'; };
+        field('Price', 'money', 'price'); field('Sale price', 'money', 'sale'); field('First day of the sale', 'date', 'from'); field('Last day of the sale', 'date', 'to');
       }
       box.appendChild(msg); tell();
       var add = el('div', 'add', '', box), b = el('button', 'btn', openSku === it.sku ? 'Done' : 'Change the price', add); b.type = 'button';
