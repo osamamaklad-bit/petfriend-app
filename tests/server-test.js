@@ -19,6 +19,8 @@ function sheet(name) { return sheets[name] || (sheets[name] = { rows: [], name,
   getParent: () => ({ getName: () => 'Test sheet' }) }); }
 function shopifyAnswer(url, body, headers) {
   const q = body.query;
+  if (/PosUsualSales/.test(q)) { ctx.__puN = (ctx.__puN || 0) + 1; ctx.__puQ = body.variables.q; const p = Number(body.variables.after || 0), pages = ctx.__puPages || [[]]; return { data: { orders: { pageInfo: { hasNextPage: p < pages.length - 1, endCursor: String(p + 1) }, nodes: pages[p] } } }; }
+  if (/PosUsualItems/.test(q)) return { data: { nodes: body.variables.ids.map(id => ctx.__puItems[id] || null) } };
   if (/PosReturnItem/.test(q)) { ctx.__prQ = body.variables.q; return { data: { productVariants: { nodes: ctx.__prItems || [] } } }; }
   if (/PosReturnOrders/.test(q)) { ctx.__prOrdersQ = body.variables.q; const p = Number(body.variables.after || 0), pages = ctx.__prPages; return { data: { orders: { pageInfo: { hasNextPage: p < pages.length - 1, endCursor: String(p + 1) }, nodes: pages[p] } } }; }
   if (/query PosReturnable\(/.test(q)) { ctx.__prAsked = (ctx.__prAsked || []).concat([Object.values(body.variables)]); return { data: Object.fromEntries(Object.entries(body.variables).map(([k, id]) => ['r' + k.slice(1), { nodes: ctx.__prRet[id] || [] }])) }; }
@@ -2382,6 +2384,33 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Supplies: a wrong pass is refused, nothing goes to Shopify', 0, !S('supplyList', {}, 'wrong-pass').ok && !fetches.slice(f0).some(x => /shopify/.test(JSON.stringify(x))));
   if (hadMgr) props.MANAGER_PIN = hadMgr; if (hadShared) props.SHARED_PASSES = hadShared;
   ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_OFF'].forEach((k, i) => { if (hadTg[i]) props[k] = hadTg[i]; else delete props[k]; });
+}
+
+// ---- POS price list: the items sold several times, at the price they are usually sold at (owner 2026-12-29)
+{
+  const V = 'gid://shopify/ProductVariant/', m = a => ({ shopMoney: { amount: String(a) } });
+  const li = (v, set, paid, qty) => ({ currentQuantity: qty === undefined ? 1 : qty, variant: v && { id: V + v }, originalUnitPriceSet: m(set), discountedUnitPriceAfterAllDiscountsSet: m(paid === undefined ? set : paid) });
+  const ord = (n, lines, note, o) => Object.assign({ name: '#' + n, createdAt: '2026-12-' + String(n).padStart(2, '0') + 'T10:00:00Z', cancelledAt: null, note: 'POS cash sale' + (note ? ' | price changed: ' + note : ''), lineItems: { pageInfo: { hasNextPage: false }, nodes: lines } }, o);
+  const shared0 = props.SHARED_PASSES; delete props.SHARED_PASSES;
+  const ask = pin => { ctx.posPricesStale_(); return post({ action: 'prices', pin: pin || props.POS_PIN }); }, item = (r, v) => r.data.items.find(x => x.id === V + v);
+  ctx.__puItems = { [V + 1]: { id: V + 1, displayName: 'Loose food', sku: '1012033', price: '105.00' }, [V + 2]: { id: V + 2, displayName: 'Doodzy', sku: null, price: '59.00' }, [V + 3]: { id: V + 3, displayName: 'Litter', sku: '3', price: '100.00' }, [V + 5]: { id: V + 5, displayName: 'Tie', sku: '5', price: '50.00' } };
+  ctx.__puPages = [[ord(28, [li(1, 105, 70.04)]), ord(27, [li(1, 65, 65, 10), li(3, 50)], '1: 105 -> 65, 3: 93 -> 50'), ord(26, [li(1, 70)], '1: 105 -> 70'), ord(25, [li(2, 59)]), ord(24, [li(5, 40)], '5: 50 -> 40')],
+    [ord(20, [li(2, 59)]), ord(19, [li(3, 50)], '3: 93 -> 50'), ord(18, [li(1, 105, 80), li(4, 90, 60)]), ord(17, [li(4, 90)]), ord(16, [li(1, 105, 30, 0)]), ord(15, [li(1, 30)], '1: 105 -> 30', { cancelledAt: 'x' }), ord(14, [li(5, 45)], '5: 50 -> 45'), ord(13, [li(null, 9)]), ord(12, [li(2, 0)], '2: 59 -> 0')]];
+  r = ask(); check('Usual prices: sold in two sales or more, most sold first, every page', r, r.ok && r.data.items.map(x => x.displayName).join() === 'Loose food,Doodzy,Litter,Tie' && /^tag:POS created_at:>=\d{4}-\d\d-\d\d$/.test(ctx.__puQ));
+  let a = item(r, 1);
+  check('Usual prices: the price of most sales (sales, not pieces), a whole-sale discount included, rounded; returned, cancelled and shared discounts left out', a, a.price === 70 && a.list === 105 && a.times === 3 && !a.old && JSON.stringify(a.others) === '[[65,1]]');
+  check('Usual prices: sold at the Shopify price; a gift does not count', item(r, 2), item(r, 2).price === 59 && item(r, 2).times === 2 && item(r, 2).sku === '');
+  check('Usual prices: the Shopify price changed since = marked, not used', item(r, 3), item(r, 3).old === true && item(r, 3).price === 50 && item(r, 3).list === 100);
+  check('Usual prices: equal counts = the newest', item(r, 5), item(r, 5).price === 40);
+  const n1 = ctx.__puN; post({ action: 'prices', pin: props.POS_PIN }); check('Usual prices: remembered between sales', 0, ctx.__puN === n1);
+  post({ action: 'sale', pin: props.POS_PIN, saleId: 'usual-sale-01', items: [{ id: 'v1', qty: 1, price: 100 }] }); post({ action: 'prices', pin: props.POS_PIN });
+  check('Usual prices: worked out again after a sale', 0, ctx.__puN > n1);
+  const len = sheets.PosSales.getLastRow(); ctx.__puPages = [[ord(28, [li(1, 105, 70.04, 0)]), ord(29, [li(3, 60)], '3: 100 -> 60'), ord(30, [li(3, 60)], '3: 100 -> 60')]];
+  r = ask(); check('Usual prices: sales older than Shopify gives are kept in the sheet, a return changes its row, no doubles', [len, sheets.PosSales.getLastRow()], sheets.PosSales.getLastRow() === len + 2 && item(r, 1).times === 2 && item(r, 2).times === 2);
+  check('Usual prices: enough sales under the new Shopify price = used again', item(r, 3), item(r, 3).old === false && item(r, 3).price === 60 && item(r, 3).times === 4);
+  ctx.__puItems[V + 3].price = '55.00'; r = ask(); check('Usual prices: never above the Shopify price', item(r, 3), item(r, 3).price <= 55 && item(r, 3).old);
+  check('Usual prices: wrong pass', 0, ask('nope').error === 'Wrong PIN');
+  props.SHARED_PASSES = shared0; if (shared0 === undefined) delete props.SHARED_PASSES;
 }
 
 console.log('\n' + (failed ? failed + ' check(s) FAILED' : 'All checks passed'));
