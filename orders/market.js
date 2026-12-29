@@ -126,11 +126,19 @@
   css += '.mkt h3{font-size:16px;margin:16px 0 8px}.mkt .btn.small{font-size:14px;min-height:40px;padding:5px 12px;margin-top:6px}.mkt .find{grid-column:1/-1;min-width:0}.mkt .find .btn.hit{display:block;width:100%;text-align:start;margin-top:6px;overflow-wrap:anywhere}';
   function el(tag, cls, text, parent) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; if (parent) parent.appendChild(e); return e; }
   function data(e, text) { e.setAttribute('data-no-i18n', ''); e.textContent = text; return e; }
+  /** A typed amount as "149.50": Arabic digits and the comma or ٫ some keyboards give for the point; '' = not an amount. */
+  function typed(v) {
+    var t = String(v).replace(/[٠-٩]/g, function (d) { return d.charCodeAt(0) - 1632; }).replace(/[۰-۹]/g, function (d) { return d.charCodeAt(0) - 1776; })
+      .replace(/[\s\u200e\u200f\u061c]/g, '').replace(/٫/g, '.').replace(/[,،](?=\d{0,2}$)/, '.');
+    return /^(\d+\.?\d*|\.\d+)$/.test(t) ? t : '';
+  }
+  // 'money' is a text box: a number box shows no point on some phone keyboards and drops a comma (owner, 2026-12-29)
   function input(parent, type, value, label, fn) {
-    var i = document.createElement('input'); i.type = type; i.value = value == null ? '' : value; i.setAttribute('aria-label', label);
-    if (type === 'number') { i.min = 0; i.step = 'any'; i.inputMode = 'decimal'; i.dir = 'ltr'; }
+    var i = document.createElement('input'), money = type === 'money'; i.type = money ? 'text' : type; i.value = value == null ? '' : value; i.setAttribute('aria-label', label);
+    if (type === 'number') { i.min = 0; i.inputMode = 'numeric'; i.dir = 'ltr'; }
+    if (money) { i.inputMode = 'decimal'; i.dir = 'ltr'; i.autocomplete = 'off'; }
     if (type === 'text') i.dir = 'auto';
-    i.addEventListener('input', function () { fn(i.value); }); parent.appendChild(i); return i;
+    i.addEventListener('input', function () { fn(money ? typed(i.value) : i.value); }); parent.appendChild(i); return i;
   }
   var r2 = function (n) { return Math.round(n * 100) / 100; };
   var amount = function (v) { return v === '' || v == null || !(Number(v) >= 0) ? NaN : Number(v); };
@@ -299,14 +307,14 @@
           if (!open) return;
           var n = el('div', 'nums', '', r);
           var q = el('label', '', '', n); el('span', '', 'Quantity', q); input(q, 'number', l.qty, 'Quantity', function (v) { l.qty = v === '' ? '' : Number(v); tot(); }).step = 1;
-          var p = el('label', '', '', n); el('span', '', 'Piece price', p); input(p, 'number', l.price, 'Piece price', function (v) { l.price = v === '' ? '' : Number(v); tot(); });
+          var p = el('label', '', '', n); el('span', '', 'Piece price', p); input(p, 'money', l.price, 'Piece price', function (v) { l.price = v === '' ? '' : Number(v); tot(); });
         });
         if (!open && o.exists) return box;
         if (open && o.custom.length) el('div', 'cap', 'Custom items', box);
         if (open) o.custom.forEach(function (c, i) {
           var r = el('div', 'x2 custom', '', box);
           input(r, 'text', c.title, 'Name of the custom item', function (v) { c.title = v; });
-          input(r, 'number', c.price, 'Amount', function (v) { c.price = v; tot(); });
+          input(r, 'money', c.price, 'Amount', function (v) { c.price = v; tot(); });
           var x = el('button', 'x', '✕', r); x.type = 'button'; x.setAttribute('aria-label', 'Remove');
           x.addEventListener('click', function () { o.custom.splice(i, 1); redraw(); });
         });
@@ -314,7 +322,7 @@
           el('div', 'cap', 'Shipping', box);
           var s = el('div', 'x2 ship', '', box);
           input(s, 'text', o.shipping.title, 'Name of the shipping', function (v) { o.shipping.title = v; tot(); });
-          input(s, 'number', o.shipping.price, 'Amount', function (v) { o.shipping.price = v; tot(); });
+          input(s, 'money', o.shipping.price, 'Amount', function (v) { o.shipping.price = v; tot(); });
           var y = el('button', 'x', '✕', s); y.type = 'button'; y.setAttribute('aria-label', 'Remove');
           y.addEventListener('click', function () { o.shipping = { title: '', price: '' }; o.showShip = false; redraw(); });
         }
