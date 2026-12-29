@@ -94,6 +94,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   barcode cannot be ticked and says so (`pick` option of `pfLabels.open`; Check keeps the old all-or-nothing rule). "Save PDF to Drive" builds the PDF in the browser (jsPDF from `vendor/`,
   one 50x25 mm page per label) and `saveLabels` stores it in the Drive folder "PetFriend Labels" (`LABELS_FOLDER_ID`);
   "Print here" uses the browser. Tests decode the printed barcodes with html5-qrcode.
+- Splash screen (owner, 2026-12-29: black bars around the icon): an installed app's splash draws the maskable icon in Android's rounded
+  shape, and any gap is black. Every icon in the manifest must be in `SHELL` (sw.js): when Chrome refreshes the installed app and cannot
+  get the maskable icon, it can reuse its own shrunk copy, which leaves the gap. The maskable icon is opaque to its edges and
+  `background_color` is its blue (`#8ef5fc`). A changed icon gets a new file name; the old file stays for phones with the old manifest.
 - `sw.js`: offline cache. **Bump `CACHE` on every release.** Fast open (owner, 2026-11-30): our files are served from the
   saved copy (`vendor/` and `fonts/` from the phone only, never re-checked: they never change within a release) at once and refreshed in the background; a release (new `CACHE`) saves the whole new version, takes over,
   and the main page shows "A new version of the app is ready. Tap to update." (`#pfNew`, index.html; the SW is checked
