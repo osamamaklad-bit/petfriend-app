@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-28.5';
+const SERVER_VERSION = '2026-12-29.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -160,7 +160,7 @@ function userErrors_(errs) {
  * POS
  * ===================================================================================== */
 
-const POS_ACTIONS = { search: posSearch_, sale: posSale_, today: posToday_, returnFind: posReturnFind_, returnMake: posReturnMake_ };
+const POS_ACTIONS = { search: posSearch_, sale: posSale_, today: posToday_, returnFind: posReturnFind_, returnMake: posReturnMake_, prices: posPrices_ };
 const POS_API = '2026-10';
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100; // Shopify accepts at most 2 decimals
 
@@ -170,7 +170,7 @@ function posApi_(r) {
     if (!who) throw new Error('Wrong PIN');
     needPerm_(who, 'pos');
     if (/^return/.test(r.action)) needPerm_(who, 'returns');   // an employee's own pass needs both
-    if (r.action === 'sale') return { ok: true, data: posSaleOnce_(r) };
+    if (r.action === 'sale') { const d = posSaleOnce_(r); posPricesStale_(); return { ok: true, data: d }; }
     return { ok: true, data: POS_ACTIONS[r.action](r) };
   } catch (err) {
     if (!err.user) logError_('POS', r.action, err);
@@ -406,7 +406,90 @@ function posReturnMake_(r) {
   // a day more than the list shows: it starts at midnight, and may have been opened just before it
   if (Date.now() - new Date(o.createdAt).getTime() > (POS_RETURN_DAYS + 2) * 86400000) throw uerr_('This order is older than ' + POS_RETURN_DAYS + ' days');
   const d = processReturn_({ orderId: String(r.orderId), orderName: o.name, items: items, reason: r.reason, requestId: r.requestId }, 'POS');
+  posPricesStale_();
   return { returnName: d.returnName, order: o.name };
+}
+
+/* The POS price list (owner, 2026-12-29): the items sold in the POS several times, each with the price it is usually sold at
+ * THERE (often lower than its Shopify price). Worked out from the sales, never typed, and nothing is changed in Shopify.
+ * - Usual = sold in USUAL_MIN sales or more (sales, not pieces: one sale of 10 is one). Cancelled and fully returned lines
+ *   and gifts (price 0) do not count. The price = the one used in most of the last USUAL_LAST sales; equal = the newest.
+ * - A discount on the whole sale is part of the price when the sale has one product (rounded to a whole pound: 33.3% of 105
+ *   is 70.04). With several products nobody knows which one it was for, so that sale says nothing about their prices.
+ * - The Shopify price of the day of each sale is known (the sale's note keeps it when the price was changed). Once it changes,
+ *   only the sales since then count; until there are enough, the item is `old`: shown, not used by the POS.
+ * - Shopify gives apps the orders of the last 60 days only, so the sales read are kept in the sheet PosSales. */
+const POS_SALES_SHEET = 'PosSales', POS_SALES_HEAD = ['Order', 'Variant', 'At', 'Qty', 'Price', 'List'];
+const USUAL_MIN = 2, USUAL_LAST = 10, USUAL_CACHE = 'pos_usual';
+function posPricesStale_() { try { CacheService.getScriptCache().remove(USUAL_CACHE); } catch (e) {} }
+function posPrices_() {
+  const cache = CacheService.getScriptCache(), was = cache.get(USUAL_CACHE);
+  if (was) return JSON.parse(was);
+  const out = { items: posUsual_(posSalesKeep_(posSalesRead_())), min: USUAL_MIN };
+  try { cache.put(USUAL_CACHE, JSON.stringify(out), 3600); } catch (e) { /* too long to keep: worked out again next time */ }
+  return out;
+}
+/** The lines of the POS sales Shopify still gives: [order, variant id, time, pieces kept, price or '', Shopify price that day]. */
+function posSalesRead_() {
+  const since = Utilities.formatDate(new Date(Date.now() - 60 * 86400000), 'Africa/Cairo', 'yyyy-MM-dd'), rows = [];
+  let after = null;
+  for (let page = 0; page < 40; page++) {
+    const d = posGql_('query PosUsualSales($q: String!, $after: String) { orders(first: 50, after: $after, sortKey: CREATED_AT, reverse: true, query: $q) {' +
+      ' pageInfo { hasNextPage endCursor } nodes { name createdAt cancelledAt note lineItems(first: 20) { pageInfo { hasNextPage } nodes { currentQuantity variant { id }' +
+      ' originalUnitPriceSet { shopMoney { amount } } discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } } } } } } }',
+      { q: 'tag:POS created_at:>=' + since, after: after }).orders;
+    d.nodes.forEach(function (o) {
+      const list = {}, one = o.lineItems.nodes.length === 1 && !o.lineItems.pageInfo.hasNextPage;
+      String(o.note || '').replace(/(\d+): ([\d.]+) -> [\d.]+/g, function (m, id, p) { list[id] = Number(p); return m; });
+      o.lineItems.nodes.forEach(function (l) {
+        if (!l.variant) return;                               // deleted from Shopify since
+        const set = Number(l.originalUnitPriceSet.shopMoney.amount), paid = Number(l.discountedUnitPriceAfterAllDiscountsSet.shopMoney.amount);
+        const cut = set - paid > 0.004;
+        rows.push([o.name, l.variant.id, o.createdAt, o.cancelledAt ? 0 : l.currentQuantity, !cut ? r2(set) : one ? Math.round(paid) : '',
+          list[l.variant.id.split('/').pop()] || r2(set)]);
+      });
+    });
+    if (!d.pageInfo.hasNextPage) break;
+    after = d.pageInfo.endCursor;
+  }
+  return rows;
+}
+/** Saves the sales read (a return changes a row saved before) and gives every sale known, older ones too. */
+function posSalesKeep_(fresh) {
+  const key = function (r) { return r[0] + '|' + r[1]; }, now = {};
+  fresh.forEach(function (r) { now[key(r)] = r; });
+  const lock = LockService.getScriptLock(), mine = lock.tryLock(5000);     // busy: the answer is right anyway, saved next time
+  try {
+    const s = marketBook_(POS_SALES_SHEET, POS_SALES_HEAD), n = s.getLastRow() - 1;
+    const old = n > 0 ? s.getRange(2, 1, n, 6).getValues() : [], seen = {};
+    const all = old.map(function (r) {
+      const k = key(r); seen[k] = 1;
+      return now[k] || [String(r[0]), String(r[1]), r[2] instanceof Date ? r[2].toISOString() : String(r[2]), Number(r[3]) || 0, r[4] === '' ? '' : Number(r[4]), Number(r[5]) || 0];
+    }).concat(Object.keys(now).filter(function (k) { return !seen[k]; }).map(function (k) { return now[k]; }));
+    const text = function (r) { return [sheetText_(r[0]), sheetText_(r[1]), "'" + r[2], r[3], r[4], r[5]]; };
+    if (mine && all.length) s.getRange(2, 1, all.length, 6).setValues(all.map(text));
+    return all;
+  } finally { if (mine) lock.releaseLock(); }
+}
+/** The usual items, the most sold first: [{ id, displayName, sku, price (usual), list (Shopify now), times, old, others: [[price, times]] }]. */
+function posUsual_(rows) {
+  const by = {};
+  rows.forEach(function (r) { if (r[3] > 0 && r[4] > 0) (by[r[1]] = by[r[1]] || []).push({ at: r[2], price: r[4], list: r[5] }); });
+  const ids = Object.keys(by).filter(function (id) { return by[id].length >= USUAL_MIN; }), out = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    posGql_('query PosUsualItems($ids: [ID!]!) { nodes(ids: $ids) { ... on ProductVariant { id displayName sku price } } }', { ids: ids.slice(i, i + 100) }).nodes.forEach(function (v) {
+      if (!v || !v.id) return;
+      const list = Number(v.price), all = by[v.id].sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+      const cur = all.filter(function (x) { return x.list === list; }), old = cur.length < USUAL_MIN, count = {};
+      const use = (old ? all : cur).slice(0, USUAL_LAST);
+      use.forEach(function (x) { count[x.price] = (count[x.price] || 0) + 1; });
+      let best = use[0].price;                                // the newest first, so equal counts keep the newest
+      use.forEach(function (x) { if (count[x.price] > count[best]) best = x.price; });
+      out.push({ id: v.id, displayName: v.displayName, sku: v.sku || '', price: Math.min(best, list), list: list, times: all.length, old: old,
+        others: Object.keys(count).filter(function (p) { return Number(p) !== best; }).map(function (p) { return [Number(p), count[p]]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 3) });
+    });
+  }
+  return out.sort(function (a, b) { return b.times - a.times || (a.displayName < b.displayName ? -1 : 1); });
 }
 
 /* =====================================================================================

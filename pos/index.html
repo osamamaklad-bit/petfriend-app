@@ -58,6 +58,13 @@ button.o b{display:block;font-size:17px}button.o small{color:#5b675f}button.o .n
 #ramt{font-size:30px;font-weight:700;margin:2px 0}
 #rgo{width:100%;min-height:48px;margin-top:10px}#rdmg{width:100%;min-height:44px;font-weight:700}
 #retBox .pfch{margin:8px 0}#retBox .pfch button{font-size:14px;border-width:1px;border-radius:6px}
+/* Usual prices (owner, 2026-12-29) */
+#plBtn{width:100%;min-height:44px;font-weight:700}
+#plBox p{margin:8px 0;color:#5b675f;line-height:1.5}
+#plBox input{width:100%;margin-bottom:6px}
+#plBox .n b{font-size:19px}
+.usual{display:inline-block;background:#e4f3e6;color:#1d6b2c;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700}
+.chg{display:inline-block;background:#fff3cd;color:#6b4e00;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700}
 @media print{.w,.hd{display:none}#rc{display:block;font:12px monospace;width:72mm}}
 </style></head><body>
 <header class="hd">
@@ -74,6 +81,8 @@ button.o b{display:block;font-size:17px}button.o small{color:#5b675f}button.o .n
   <div id="reader" style="display:none;border-radius:6px;overflow:hidden"></div>
   <div id="msg"></div>
   <div id="res"></div>
+  <button class="g" id="plBtn" aria-expanded="false">Usual prices in the POS</button>
+  <div id="plBox" hidden></div>
  </div>
  <div class="col right">
   <div id="retBox" hidden></div>
@@ -110,7 +119,8 @@ const total = () => { const d = Math.max(0, Number($('disc').value) || 0), s = s
 
 function add(v) {
   const c = cart.find(i => i.id === v.id);
-  c ? c.qty++ : cart.push({ id: v.id, name: v.displayName, price: Number(v.price), list: Number(v.price), qty: 1 });
+  const u = usualOf(v);                    // the price it is usually sold at here; the cashier can still change it
+  c ? c.qty++ : cart.push({ id: v.id, name: v.displayName, price: u ? u.price : Number(v.price), list: Number(v.price), usual: u ? u.price : null, qty: 1 });
   $('res').innerHTML = ''; $('q').value = ''; if (!pfMobile()) $('q').focus(); render();
   // the line just added (or its new quantity) comes into view and flashes (owner, 2026-12-02)
   const k = cart.indexOf(c || cart[cart.length - 1]);
@@ -129,14 +139,14 @@ async function find(text) {
     if (ret.on) return;                    // switched to Return meanwhile: never add to the cart from there
     say(list.length ? '' : 'No product found for "' + q + '"', list.length ? '' : 'bad');
     if (list.length === 1 && /^\d+$/.test(q)) return add(list[0]);
-    $('res').innerHTML = list.map((v, k) => `<div class="i"><span><b>${esc(v.displayName)}</b><small>${esc(v.sku || '')} · stock ${v.inventoryQuantity}</small></span><button data-k="${k}">${v.price}</button></div>`).join('');
+    $('res').innerHTML = list.map((v, k) => `<div class="i"><span><b>${esc(v.displayName)}</b><small>${esc(v.sku || '')} · stock ${v.inventoryQuantity}</small></span><button data-k="${k}">${usualOf(v) ? usualOf(v).price.toFixed(2) : v.price}</button></div>`).join('');
     $('res').querySelectorAll('button').forEach(b => b.onclick = () => add(list[b.dataset.k]));
     if (list.length) pfReveal($('res'), 'ok', 'nearest');
   } catch (e) { say(e.message, 'bad'); }
 }
 
 function render() {
-  $('cart').innerHTML = cart.map((i, k) => `<div class="i"><span><b>${esc(i.name)}</b><small>Price <input class="p" type="number" step="0.01" min="0" value="${i.price}" data-k="${k}" style="width:90px;padding:4px"></small></span><span class="q"><button class="g" data-k="${k}" data-d="-1">−</button>${i.qty}<button class="g" data-k="${k}" data-d="1">+</button></span></div>`).join('');
+  $('cart').innerHTML = cart.map((i, k) => `<div class="i"><span><b>${esc(i.name)}</b><small>Price <input class="p" type="number" step="0.01" min="0" value="${i.price}" data-k="${k}" style="width:90px;padding:4px"></small>${i.usual != null && i.usual < i.list ? `<small>${i.price === i.usual ? '<span class="usual">Usual price</span> ' : ''}<span>Shopify price: ${i.list.toFixed(2)}</span></small>` : ''}</span><span class="q"><button class="g" data-k="${k}" data-d="-1">−</button>${i.qty}<button class="g" data-k="${k}" data-d="1">+</button></span></div>`).join('');
   $('cart').querySelectorAll('input.p').forEach(x => x.onchange = () => {
     const i = cart[x.dataset.k]; let p = Number(x.value);
     if (!(p >= 0) || p > i.list) { say('Price must be between 0 and ' + i.list); p = i.list; }
@@ -182,11 +192,11 @@ $('pay').onclick = async () => {
     const sig = JSON.stringify([items, $('dtype').value, disc]);
     if (!pendingSale || pendingSale.sig !== sig) pendingSale = { sig, id: newSaleId() };
     const o = await api('sale', { items, discountType: $('dtype').value, discountValue: disc, saleId: pendingSale.id });
-    pendingSale = null;
+    pendingSale = null; usual.at = 0;                // this sale counts from the next time the list is read
     receipt(o, cash);
     if (o.open) say('Sale ' + o.name + ' is saved, but it was not closed in Shopify. Fulfill it from Orders.', 'bad');   // paid, but its stock is not deducted yet
     else { say('Sale ' + o.name + ' saved'); if (window.pfToast) pfToast('Sale ' + o.name + ' saved', 'ok'); }
-    cart = []; $('cash').value = $('disc').value = ''; render(); window.print();
+    cart = []; $('cash').value = $('disc').value = ''; render(); usualLoad(); window.print();
   } catch (e) { say(e.message, 'bad'); }
   $('pay').disabled = false; if (!pfMobile()) $('q').focus();
 };
@@ -196,6 +206,45 @@ function receipt(o, cash) {
     cart.map(i => `${esc(i.name)}<br>${i.qty} × ${i.price.toFixed(2)} = ${(i.qty * i.price).toFixed(2)}<br>`).join('') +
     `<hr>Total: ${Number(o.total).toFixed(2)}<br>Cash: ${cash.toFixed(2)}<br>Change: ${(cash - o.total).toFixed(2)}<br>Thank you!`;
 }
+
+// ---------- Usual prices (owner, 2026-12-29): the items sold here several times, at the price they are usually sold at ----------
+// The server works the list out from the POS sales. A scanned item takes its usual price only while its Shopify price is the
+// one those sales were made under (`old` = changed since: shown in the list, not used).
+const usual = { items: [], at: 0, state: 'load', busy: false, find: '' };
+function usualOf(v) { const u = usual.items.find(x => x.id === v.id); return u && !u.old && u.list === Number(v.price) ? u : null; }
+function usualSaved() { const c = pin && pfCache.get('posusual', pin); usual.items = c ? c.data.items : []; usual.at = 0; usual.state = c ? 'ok' : 'load'; plDraw(); }
+async function usualLoad(force) {
+  if (!pin || usual.busy || (!force && Date.now() - usual.at < 10 * 60000)) return;
+  usual.busy = true; const p = pin;
+  try {
+    const d = await api('prices', {});
+    if (p === pin) { usual.items = d.items; usual.at = Date.now(); usual.state = 'ok'; pfCache.set('posusual', p, d); }
+  } catch (e) { if (p === pin && usual.state !== 'ok') usual.state = 'bad'; }   // the POS sells without the list
+  usual.busy = false; plDraw();
+}
+function plDraw() {
+  const box = $('plBox'); if (box.hidden) return;
+  if (!usual.items.length) {
+    return pfEmpty(box, !pin ? { icon: '🔑', text: 'Open Settings and enter the POS pass.', button: 'Settings', onClick: openSettings }
+      : usual.state === 'load' ? { icon: '⏳', text: 'Loading the usual prices…' }
+      : usual.state === 'bad' ? { kind: 'err', icon: '⚠️', text: 'Could not load the usual prices.', button: 'Try again', onClick: () => { usual.state = 'load'; plDraw(); usualLoad(true); } }
+      : { icon: '🏷', text: 'No usual items yet.\nAn item appears here once it has been sold in the POS more than once.' });
+  }
+  box.innerHTML = `<p>Worked out from the POS sales. Tap an item to add it to the cart.</p>
+    ${usual.items.length > 8 ? '<input id="pf" placeholder="Search by name or SKU" autocomplete="off">' : ''}<div id="pl"></div>`;
+  const list = () => {
+    const t = usual.find.trim(), hit = usual.items.filter(u => !t || pfFind(t, [u.displayName, u.sku]));
+    $('pl').innerHTML = hit.map(u => `<button class="o" data-k="${usual.items.indexOf(u)}"><span><b>${data(u.displayName)}</b>
+      <small>${u.old ? '<span class="chg">Shopify price changed since: not used</span> ' : ''}<span>Sales: ${u.times}</span>${u.list !== u.price ? ` · <span>Shopify price: ${u.list.toFixed(2)}</span>` : ''}${u.others.length ? ` · <span>Also sold at: ${u.others.map(x => x[0].toFixed(2) + ' (' + x[1] + ')').join(' · ')}</span>` : ''}</small></span><span class="n"><b>${data(u.price.toFixed(2))}</b></span></button>`).join('') || '<p>Nothing found.</p>';
+    $('pl').querySelectorAll('button').forEach(b => b.onclick = () => { const u = usual.items[b.dataset.k]; add({ id: u.id, displayName: u.displayName, price: u.list }); });
+  };
+  if ($('pf')) { $('pf').value = usual.find; $('pf').oninput = e => { usual.find = e.target.value; list(); }; }
+  list();
+}
+$('plBtn').onclick = () => {
+  const open = $('plBox').hidden; $('plBox').hidden = !open; $('plBtn').setAttribute('aria-expanded', open);
+  if (open) { usual.find = ''; plDraw(); usualLoad(); pfReveal($('plBox'), 'ok', 'nearest'); }
+};
 
 // ---------- Return (owner, 2026-12-28): scan the item, pick one of its orders of the last 14 days, return it ----------
 // The return is made in Shopify and restocked, like Returns in the Orders tab. No refund is recorded: that stays in Shopify.
@@ -210,6 +259,7 @@ function setMode(on) {
   if (ret.busy || ret.on === on) return;
   ret.on = on; retClear();
   $('mSale').setAttribute('aria-pressed', !on); $('mRet').setAttribute('aria-pressed', on);
+  $('plBtn').hidden = on; if (on) { $('plBox').hidden = true; $('plBtn').setAttribute('aria-expanded', false); }
   $('saleBox').hidden = on; $('retBox').hidden = !on; document.querySelector('.right').classList.toggle('ret', on);
   $('res').innerHTML = ''; $('q').value = ''; $('q').placeholder = on ? 'Scan the returned item' : 'Scan or type barcode / name';
   lastScan = ''; say(''); retDraw(); if (!pfMobile()) $('q').focus(); autoCam();
@@ -359,14 +409,14 @@ async function openSettings() {
   try { localStorage.setItem('pin', v.pin); } catch (e) {}
   pin = pfPass('pin');
   say(pin ? '' : 'Open Settings and enter the POS pass.');
-  autoCam();
+  usualSaved(); usualLoad(); autoCam();
 }
 $('setBtn').onclick = openSettings;
-pfOnPass('pin', v => { pin = v; say(pin ? '' : 'Open Settings and enter the POS pass.'); });   // changed in another section's Settings
+pfOnPass('pin', v => { pin = v; say(pin ? '' : 'Open Settings and enter the POS pass.'); usualSaved(); usualLoad(); });   // changed in another section's Settings
 
-render(); retAccess();
+render(); retAccess(); usualSaved(); usualLoad();
 if (!pin) say('Open Settings and enter the POS pass.');
 // Inside the PetFriend app: stop the camera when the user switches to another tab
-window.addEventListener('message', e => { if (e.origin === location.origin && e.data === 'pf-hide') stopCam(); if (e.origin === location.origin && e.data === 'pf-show') autoCam(); });
+window.addEventListener('message', e => { if (e.origin === location.origin && e.data === 'pf-hide') stopCam(); if (e.origin === location.origin && e.data === 'pf-show') { usualLoad(); autoCam(); } });
 autoCam();
 </script></body></html>

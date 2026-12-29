@@ -294,6 +294,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   Check, not in POS).
 - POS (owner, 2026-12-23): "Clear" asks before emptying a cart with products; +100 / +200 / +500 add to the cash received, ✕
   empties that box.
+- Usual prices in the POS (owner, 2026-12-29; `posPrices_`, POS action `prices`): items sold in 2+ POS sales (`USUAL_MIN`), with the price
+  they are usually sold at THERE: the one of most of the last 10 sales (equal = the newest), worked out from the sales, never typed; Shopify
+  prices are not touched. Scanning such an item puts its usual price in the cart ("Usual price" tag, the cashier can change it);
+  "Usual prices in the POS" shows the list. A discount on the whole sale counts only when the sale has one product. When an item's Shopify
+  price changes, its usual price is not used (`old`) until 2 sales were made under the new one. Shopify gives only 60 days of orders, so the
+  sales read are kept in the sheet `PosSales`. The POS sells normally when the list cannot be read.
 - Returns in the POS (owner, 2026-12-28): "Sale / Return" switch at the top of the POS (the cart is kept). In Return, scanning an item
   (`returnFind`, barcode or SKU, exact) lists the orders of the last 14 days (`POS_RETURN_DAYS`) it can still be returned from, POS
   sales (tagged) AND every other shipped order, newest first; the cashier picks one (a single one is picked at once), the pieces
