@@ -6,6 +6,7 @@
   var T = function (s) { return window.pfT ? window.pfT(s) : s; };
   var ar = function () { return !!window.pfLang && window.pfLang.get() === 'ar'; };
   var UNITS = [['piece', 'Piece'], ['roll', 'Roll'], ['pack', 'Pack'], ['carton', 'Carton'], ['kg', 'Kilogram'], ['metre', 'Metre']];
+  var GROUPS = [['bosta', 'Bosta'], ['amazon', 'Amazon'], ['noon', 'Noon'], ['', 'Other materials']];   // each opens and closes (owner's sizes, 2026-12-30)
   var unitName = function (u) { var x = UNITS.filter(function (y) { return y[0] === u; })[0]; return x ? T(x[1]) : u; };
   var css = '.sup{width:min(560px,calc(100vw - 16px));max-height:calc(100dvh - 16px)}' +
     '.sup input,.sup select{box-sizing:border-box;min-height:44px;font:inherit;font-size:16px;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}' +
@@ -14,6 +15,8 @@
     '.sup .m{display:grid;grid-template-columns:minmax(0,1fr) 84px 104px;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}' +
     '.sup .m .n{font-weight:700;overflow-wrap:anywhere}.sup .m small{display:block;font-weight:400;font-size:12px;color:var(--muted)}.sup .m input,.sup .m select{width:100%;min-width:0}' +
     '.sup .m.ed{grid-template-columns:minmax(0,1fr) 84px 104px 40px}.sup .m.on{background:var(--done-bg)}.sup .m.on input{border-color:var(--ok)}' +
+    '.sup .g{border:2px solid var(--line);border-radius:12px;padding:0 10px;margin:0 0 8px}.sup summary{display:flex;align-items:center;gap:8px;min-height:48px;font-weight:700;font-size:17px;cursor:pointer;list-style:none}.sup summary::-webkit-details-marker{display:none}' +
+    '.sup summary span{flex:1}.sup summary b{color:var(--ok)}.sup summary::after{content:"\\25BE"}.sup .g[open] summary::after{content:"\\25B4"}' +
     '.sup .x{min-height:44px;border:0;background:transparent;color:var(--muted);font-size:16px;cursor:pointer;padding:0}' +
     '.sup .btn{font:inherit;font-weight:700;min-height:44px;padding:8px 14px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}' +
     '.sup .new{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:6px;border-top:1px solid var(--line);padding-top:10px}.sup .new .btn{grid-column:1/-1}' +
@@ -38,9 +41,10 @@
     if (window.pfSettingsStyle) window.pfSettingsStyle();
     if (!document.getElementById('sup-css')) { var st = el('style'); st.id = 'sup-css'; st.textContent = css; document.head.appendChild(st); }
     var d = el('dialog', 'pfset sup'), form = el('form', '', '', d), st0 = null, busy = false, editing = false, closing = false, rid = newId();
+    var open = {};                                                         // which groups are open
     var typed = { qty: {}, unit: {}, supplier: '', note: '', name: '', newUnit: 'piece' };        // kept when the window is drawn again
     var itemName = function (it) { return !ar() && it.en ? it.en : it.name; };
-    var lineName = function (l) { var it = st0.items.filter(function (x) { return x.id === l.itemId; })[0]; return it ? itemName(it) : l.name; };
+    var lineName = function (l) { var it = st0.items.filter(function (x) { return x.id === l.itemId; })[0]; return it ? itemName(it) : !ar() && l.en ? l.en : l.name; };
     var dirty = function () { return !!(typed.supplier.trim() || typed.note.trim() || typed.name.trim() || Object.keys(typed.qty).some(function (k) { return typed.qty[k] !== ''; })); };
 
     function message(text, good) {
@@ -75,26 +79,32 @@
       // taking a material off the list only after "Edit the list", away from the quantities (owner, 2026-12-28)
       var top = el('div', 'top', '', form); el('h3', '', 'What was received', top);
       if (st0.items.length) button('btn', editing ? '✓ Finish editing' : '✎ Edit the list', top, function () { editing = !editing; draw(); }).id = 'sup-edit';
-      st0.items.forEach(function (it) {
-        var row = el('div', editing ? 'm ed' : 'm', '', form), n = el('div', '', '', row), q = el('input', '', '', row), name = itemName(it);
+      GROUPS.forEach(function (gr) {
+       var list = st0.items.filter(function (it) { return (it.group || '') === gr[0]; }); if (!list.length) return;
+       var box = el('details', 'g', '', form), sm = el('summary', '', '', box), cnt; el('span', '', gr[1], sm); cnt = data('b', '', '', sm);
+       box.dataset.g = gr[0]; box.open = !!open[gr[0]]; box.addEventListener('toggle', function () { open[gr[0]] = box.open; });
+       var count = function () { var k = list.filter(function (it) { return Number(typed.qty[it.id]) > 0; }).length; cnt.textContent = k ? '✓ ' + k : ''; }; count();
+       list.forEach(function (it) {
+        var row = el('div', editing ? 'm ed' : 'm', '', box), n = el('div', '', '', row), q = el('input', '', '', row), name = itemName(it);
         row.dataset.id = it.id;
         data('div', 'n', name, n);
         if (it.last) { var s = el('small', '', '', n); el('span', '', 'Last received:', s); data('span', '', ' ' + it.last.qty + ' ' + unitName(it.last.unit) + ' · ' + day(it.last.at), s); }
         q.type = 'number'; q.min = 0; q.step = 'any'; q.inputMode = 'decimal'; q.dir = 'ltr'; q.placeholder = '0'; q.setAttribute('aria-label', T('Quantity') + ': ' + name);
         q.value = typed.qty[it.id] || '';
         var mark = function () { row.classList.toggle('on', Number(q.value) > 0); }; mark();
-        q.addEventListener('input', function () { typed.qty[it.id] = q.validity.badInput ? 'x' : q.value; mark(); });
+        q.addEventListener('input', function () { typed.qty[it.id] = q.validity.badInput ? 'x' : q.value; mark(); count(); });
         unitBox(row, typed.unit[it.id] || (it.last && it.last.unit) || it.unit, function (v) { typed.unit[it.id] = v; });
         if (editing) button('x', '✕', row, async function () {
           if (!await window.pfConfirm(T('Take this material off the list? What was received before stays saved.') + '\n\u2068' + name + '\u2069', { ok: 'Remove', danger: true })) return;
           send({ action: 'supplyItemRemove', id: it.id }, function () { delete typed.qty[it.id]; draw(); });
         }).setAttribute('aria-label', T('Remove') + ': ' + name);
+       });
       });
       var nw = el('div', 'new', '', form), ni = el('input', '', '', nw); ni.type = 'text'; ni.dir = 'auto'; ni.maxLength = 60; ni.id = 'sup-name'; ni.placeholder = 'Another material'; ni.setAttribute('aria-label', 'Name of the new material');
       ni.value = typed.name; ni.addEventListener('input', function () { typed.name = ni.value; });
       unitBox(nw, typed.newUnit, function (v) { typed.newUnit = v; });
       var add = function () { send({ action: 'supplyItemSave', name: ni.value, unit: typed.newUnit }, function () {
-        typed.name = ''; draw(); var all = form.querySelectorAll('.m input'); if (all.length) all[all.length - 1].focus();
+        typed.name = ''; open[''] = true; draw(); var all = form.querySelectorAll('.m input'); if (all.length) all[all.length - 1].focus();
       }); };
       button('btn', '＋ Add to the list', nw, add).id = 'sup-add';
       ni.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } });

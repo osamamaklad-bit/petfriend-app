@@ -136,6 +136,7 @@
     'This shipment is not in the list any more. Refresh the page.': 'لم تعد هذه الشحنة في القائمة. حدّث الصفحة.',
     // ---- Receive supplies: packing materials (2026-12-28)
     '🧰 Receive supplies (packing materials)': '🧰 استلام مواد التغليف والخامات',
+    'Other materials': 'مواد أخرى',
     'Receive supplies': 'استلام مواد التغليف والخامات',
     'Packing materials only. They are not added to the stock in Shopify.': 'مواد التغليف فقط، ولا تُضاف إلى المخزون في شوبيفاي.',
     'Supplier (optional)': 'المورد (اختياري)',

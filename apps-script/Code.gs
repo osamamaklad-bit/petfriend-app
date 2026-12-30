@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-29.1';
+const SERVER_VERSION = '2026-12-30.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -4129,14 +4129,36 @@ Object.assign(ORDER_ACTIONS, {
 Object.assign(ORDER_PERMS, { supplyList: 'receive', supplyReceive: 'receive', supplyCancel: 'receive', supplyItemSave: 'receive', supplyItemRemove: 'receive' });
 const SUPPLY_UNITS = { piece: 'قطعة', roll: 'لفة', pack: 'عبوة', carton: 'كرتونة', kg: 'كجم', metre: 'متر' };
 const SUPPLY_FIRST = [
-  { id: 'bosta', name: 'مواد تغليف بوسطة', en: 'Bosta packaging', unit: 'piece' },
-  { id: 'amazon', name: 'مواد تغليف أمازون', en: 'Amazon packaging', unit: 'piece' },
-  { id: 'noon', name: 'مواد تغليف نون', en: 'Noon packaging', unit: 'piece' },
+  // Bosta: the sizes the owner uses (2026-12-30)
+  { id: 'bosta-fs', group: 'bosta', name: 'فلاير بوسطة صغير', en: 'Bosta flyer, small', unit: 'piece' },
+  { id: 'bosta-fl', group: 'bosta', name: 'فلاير بوسطة كبير L', en: 'Bosta flyer, large (L)', unit: 'piece' },
+  { id: 'bosta-fxl', group: 'bosta', name: 'فلاير بوسطة كبير XL', en: 'Bosta flyer, X-large (XL)', unit: 'piece' },
+  { id: 'bosta-fxxl', group: 'bosta', name: 'فلاير بوسطة كبير XXL', en: 'Bosta flyer, XX-large (XXL)', unit: 'piece' },
+  { id: 'bosta-bs', group: 'bosta', name: 'صندوق بوسطة صغير', en: 'Bosta box, small', unit: 'piece' },
+  { id: 'bosta-bl', group: 'bosta', name: 'صندوق بوسطة كبير', en: 'Bosta box, large', unit: 'piece' },
+  // Amazon Egypt: bags in three sizes and stickers, no cartons (what sellers write in the amazon.eg seller forum)
+  { id: 'amazon-s', group: 'amazon', name: 'كيس أمازون صغير', en: 'Amazon bag, small', unit: 'piece' },
+  { id: 'amazon-m', group: 'amazon', name: 'كيس أمازون متوسط', en: 'Amazon bag, medium', unit: 'piece' },
+  { id: 'amazon-l', group: 'amazon', name: 'كيس أمازون كبير', en: 'Amazon bag, large', unit: 'piece' },
+  { id: 'amazon-fragile', group: 'amazon', name: 'ملصق أمازون «قابل للكسر»', en: 'Amazon "fragile" sticker', unit: 'piece' },
+  { id: 'amazon-liquid', group: 'amazon', name: 'ملصق أمازون «سوائل»', en: 'Amazon "liquid" sticker', unit: 'piece' },
+  // Noon: the series of its packing guide for sellers (one guide for all its countries; it gives no sizes)
+  { id: 'noon-p', group: 'noon', name: 'كيس نون عادي (P)', en: 'Noon tamper-proof bag (P series)', unit: 'piece' },
+  { id: 'noon-q', group: 'noon', name: 'كيس نون مبطن بالفقاعات (Q)', en: 'Noon bubble bag (Q series)', unit: 'piece' },
+  { id: 'noon-e', group: 'noon', name: 'صندوق نون (E)', en: 'Noon box (E series)', unit: 'piece' },
+  { id: 'noon-tape', group: 'noon', name: 'شريط لاصق نون', en: 'Noon tape', unit: 'roll' },
+  { id: 'noon-qr', group: 'noon', name: 'ملصق QR نون (بوليصة الشحن)', en: 'Noon QR sticker (air waybill)', unit: 'piece' },
+  { id: 'noon-fragile', group: 'noon', name: 'ملصق نون «قابل للكسر»', en: 'Noon "fragile" sticker', unit: 'piece' },
+  { id: 'noon-liquid', group: 'noon', name: 'ملصق نون «سوائل»', en: 'Noon "liquid" sticker', unit: 'piece' },
   { id: 'bags', name: 'أكياس', en: 'Bags', unit: 'piece' },
   { id: 'flyers', name: 'أكياس شحن (فلايرات)', en: 'Shipping bags (flyers)', unit: 'piece' },
   { id: 'tape', name: 'شريط لاصق (سكوتش)', en: 'Packing tape', unit: 'roll' },
   { id: 'cartons', name: 'كراتين', en: 'Cartons', unit: 'piece' },
-  { id: 'bubble', name: 'غلاف فقاعات (بابلز)', en: 'Bubble wrap', unit: 'roll' }
+  { id: 'bubble', name: 'غلاف فقاعات (بابلز)', en: 'Bubble wrap', unit: 'roll' },
+  // before the sizes (2026-12-28 to 30): off the list, kept so that what was received under them stays readable
+  { id: 'bosta', group: 'bosta', name: 'مواد تغليف بوسطة', en: 'Bosta packaging', unit: 'piece', hidden: true },
+  { id: 'amazon', group: 'amazon', name: 'مواد تغليف أمازون', en: 'Amazon packaging', unit: 'piece', hidden: true },
+  { id: 'noon', group: 'noon', name: 'مواد تغليف نون', en: 'Noon packaging', unit: 'piece', hidden: true }
 ];
 const SUPPLY_SHOWN = 30;                            // newest receives shown in the app; the sheet keeps all of them
 
@@ -4145,22 +4167,23 @@ function supplyItems_() {                           // hidden ones too
   tRows_('SupplyItems').forEach(function (r) {
     const x = { id: String(r.Id), name: String(r.Name), en: '', unit: String(r.Unit), hidden: r.Hidden === true, _row: r._row, at: r.CreatedAt };
     const k = list.map(function (y) { return y.id; }).indexOf(x.id);
-    if (k === -1) list.push(x); else list[k] = Object.assign(x, { en: list[k].en });      // a first one removed in the app
+    if (k === -1) list.push(x); else list[k] = Object.assign(x, { en: list[k].en, group: list[k].group });      // a first one removed in the app
   });
   return list;
 }
 function supplyState_() {
-  const rows = tRows_('Supplies'), last = {}, by = {}, out = [];
+  const rows = tRows_('Supplies'), items = supplyItems_(), en = {}, last = {}, by = {}, out = [];
+  items.forEach(function (x) { en[x.id] = x.en; });
   rows.forEach(function (r) {
     if (r.Cancelled) return;
     const at = new Date(r.At).toISOString();
     if (!last[r.ItemId] || at >= last[r.ItemId].at) last[r.ItemId] = { at: at, qty: Number(r.Qty), unit: r.Unit };
     let g = by[r.ReceiptId];
     if (!g) { g = by[r.ReceiptId] = { id: r.ReceiptId, at: at, supplier: r.Supplier, note: r.Note, by: r.By, lines: [] }; out.push(g); }
-    g.lines.push({ itemId: r.ItemId, name: r.Name, qty: Number(r.Qty), unit: r.Unit });
+    g.lines.push({ itemId: r.ItemId, name: r.Name, en: en[r.ItemId] || '', qty: Number(r.Qty), unit: r.Unit });
   });
   return { ok: true,
-    items: supplyItems_().filter(function (x) { return !x.hidden; }).map(function (x) { return { id: x.id, name: x.name, en: x.en, unit: x.unit, last: last[x.id] || null }; }),
+    items: items.filter(function (x) { return !x.hidden; }).map(function (x) { return { id: x.id, name: x.name, en: x.en, group: x.group || '', unit: x.unit, last: last[x.id] || null }; }),
     receipts: out.sort(function (a, b) { return a.at < b.at ? 1 : -1; }).slice(0, SUPPLY_SHOWN) };
 }
 function supplyText_(v, max) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max); }
