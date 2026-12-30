@@ -2355,8 +2355,9 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   const S = (action, o, key) => post(Object.assign({ action, key: key || 'mgr-9' }, o)), hadMgr = props.MANAGER_PIN, hadShared = props.SHARED_PASSES, hadTg = [props.TELEGRAM_BOT_TOKEN, props.TELEGRAM_CHAT_ID, props.TELEGRAM_OFF];
   props.MANAGER_PIN = 'mgr-9'; props.TELEGRAM_BOT_TOKEN = 'tt'; props.TELEGRAM_CHAT_ID = '-5'; delete props.TELEGRAM_OFF; delete props.SHARED_PASSES;
   const f0 = fetches.length; ctx.__tg = [];
+  const FIRST = 23;
   let r = S('supplyList');
-  check('Supplies: the first list of materials, nothing received', r, r.ok && r.items.length === 8 && r.items.every(x => x.name && x.en && !x.last) && r.receipts.length === 0);
+  check('Supplies: the first list of materials, nothing received', r, r.ok && r.items.length === FIRST && r.items.filter(x => x.group === 'bosta').length === 6 && !r.items.some(x => ['bosta', 'amazon', 'noon'].includes(x.id)) && r.items.every(x => x.name && x.en && !x.last) && r.receipts.length === 0);
   const one = { requestId: 'sup-test-0001', supplier: '=Pack Co', note: ' two  bags ', lines: [{ itemId: 'tape', qty: 12, unit: 'roll' }, { itemId: 'cartons', qty: 50.5, unit: 'kg' }] };
   r = S('supplyReceive', one);
   check('Supplies: saved, one row per material, with who', r.receipts, r.ok && r.receipts.length === 1 && r.receipts[0].lines.length === 2 && r.receipts[0].supplier === '=Pack Co' && r.receipts[0].by === 'Manager' &&
@@ -2370,10 +2371,10 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   const bad = [[], [{ itemId: 'tape', qty: 0, unit: 'roll' }], [{ itemId: 'tape', qty: 'x', unit: 'roll' }], [{ itemId: 'tape', qty: 1, unit: 'toString' }], [{ itemId: 'nope', qty: 1, unit: 'roll' }],
     [{ itemId: 'tape', qty: 1, unit: 'roll' }, { itemId: 'tape', qty: 2, unit: 'roll' }]].map((lines, i) => S('supplyReceive', { requestId: 'sup-bad-000' + i, lines }));
   check('Supplies: wrong lines save nothing', bad.map(x => x.error), bad.every(x => !x.ok) && sheets.Supplies.getLastRow() === 3);
-  r = S('supplyItemSave', { name: 'كراتين  صغيرة', unit: 'piece' }); const id = r.items[8] && r.items[8].id;
-  check('Supplies: a new material', r.items.length, r.ok && r.items[8].name === 'كراتين صغيرة' && !S('supplyItemSave', { name: 'كراتين صغيرة', unit: 'piece' }).ok && !S('supplyItemSave', { name: 'packing TAPE', unit: 'piece' }).ok);
+  r = S('supplyItemSave', { name: 'كراتين  صغيرة', unit: 'piece' }); const id = r.items[FIRST] && r.items[FIRST].id;
+  check('Supplies: a new material', r.items.length, r.ok && r.items[FIRST].name === 'كراتين صغيرة' && !S('supplyItemSave', { name: 'كراتين صغيرة', unit: 'piece' }).ok && !S('supplyItemSave', { name: 'packing TAPE', unit: 'piece' }).ok);
   r = S('supplyItemRemove', { id }); const r2 = S('supplyItemRemove', { id: 'tape' });
-  check('Supplies: removed from the list, the receives stay', r2, r.items.length === 8 && r2.items.length === 7 && r2.receipts[0].lines[0].name.length > 3);
+  check('Supplies: removed from the list, the receives stay', r2, r.items.length === FIRST && r2.items.length === FIRST - 1 && r2.receipts[0].lines[0].name.length > 3);
   r = S('supplyItemSave', { name: 'كراتين صغيرة', unit: 'pack' }); const r3 = S('supplyItemSave', { name: 'Packing tape', unit: 'roll' });
   check('Supplies: added again = the same material back', r3, r.items.some(x => x.id === id && x.unit === 'pack') && r3.items.some(x => x.id === 'tape' && x.last && x.last.qty === 12) && sheets.SupplyItems.getLastRow() === 3);
   r = S('supplyCancel', { id: one.requestId });
@@ -2381,6 +2382,8 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
     S('supplyCancel', { id: one.requestId }).ok && texts().filter(t => /أُلغي/.test(t)).length === 1 && !S('supplyCancel', { id: 'nope' }).ok);
   r = S('supplyReceive', { requestId: 'sup-test-0002', lines: [{ itemId: 'bags', qty: 3, unit: 'pack' }] }, 'kkk');
   check('Supplies: the shared Orders pass works too, without a name', r, r.ok && r.receipts[0].by === '');
+  r = S('supplyReceive', { requestId: 'sup-test-0003', lines: [{ itemId: 'noon', qty: 7, unit: 'piece' }] });
+  check('Supplies: received under an old name (before the sizes): still readable, not on the list', r, r.ok && r.receipts.some(x => x.lines[0].name === 'مواد تغليف نون' && x.lines[0].en === 'Noon packaging') && !r.items.some(x => x.id === 'noon'));
   check('Supplies: a wrong pass is refused, nothing goes to Shopify', 0, !S('supplyList', {}, 'wrong-pass').ok && !fetches.slice(f0).some(x => /shopify/.test(JSON.stringify(x))));
   if (hadMgr) props.MANAGER_PIN = hadMgr; if (hadShared) props.SHARED_PASSES = hadShared;
   ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_OFF'].forEach((k, i) => { if (hadTg[i]) props[k] = hadTg[i]; else delete props[k]; });
