@@ -35,6 +35,8 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   Tasks pass + `customers` permission. Its buttons open the page with that order (`pf-go` with view `find:#…`).
 - `pfChoices(select)` (settings.js; owner, 2026-12-28): a few choices as buttons over a hidden `<select>`: the request kind and note topic in
   Customer service, the return reason in the POS.
+- Dark mode follows the phone (`prefers-color-scheme`), on every page: colours are named in the page's `:root` with a dark value for
+  each; never write a fixed colour (`#fff`) in a rule. The POS had none until 2026-12-30.
 - `i18n.js`: English → Arabic dictionary (`EXACT`, `PATTERNS`). Screens are written in English and translated
   live. Data (product names, customers, codes, bins, dates) must carry `data-no-i18n` and `dir="ltr"`.
 - `config.js`: the server URL (`PF_API_URL`), used by every tab. Don't copy the URL into pages. Every server reply

@@ -10,28 +10,34 @@
 <meta name="apple-mobile-web-app-title" content="PFOP POS">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
-:root{--bg:#f3f5f2;--ink:#17201a;--green:#d9001b;--line:#d5dbd4}
+:root{--bg:#f3f5f2;--ink:#17201a;--card:#fff;--field:#fff;--mut:#5b675f;--accent:#d9001b;--on:#fff;--line:#d5dbd4;--bad:#a32020;
+  --ok:#1d6b2c;--ok-bg:#e4f3e6;--warn:#6b4e00;--warn-bg:#fff3cd}
+/* Dark mode: the same colours as the other sections (owner, 2026-12-30). Use these names, never a fixed colour. */
+@media (prefers-color-scheme:dark){:root{--bg:#0f1c1e;--ink:#eaf7f8;--card:#17282b;--field:#0f1c1e;--mut:#8fb0b3;--accent:#ff4a5c;--on:#1a0508;--line:#27403f;--bad:#ff8a96;
+  --ok:#4ade80;--ok-bg:#12301f;--warn:#fbbf24;--warn-bg:#3a2a0f}}
 *{box-sizing:border-box}
 body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 .w{max-width:720px;margin:auto;padding:12px}
 input,button{font:inherit;padding:11px;border:1px solid var(--line);border-radius:6px}
-button{background:var(--green);color:#fff;border:0;cursor:pointer}
-button.g{background:#fff;color:var(--ink);border:1px solid var(--line)}
+input,select{background:var(--field);color:var(--ink)}
+@media (prefers-color-scheme:dark){input::placeholder{color:var(--mut);opacity:1}}
+button{background:var(--accent);color:var(--on);border:0;cursor:pointer}
+button.g{background:var(--card);color:var(--ink);border:1px solid var(--line)}
 button:focus-visible,input:focus-visible{outline:3px solid #f2b705}
 .r{display:flex;gap:6px;margin:8px 0}.r input{flex:1;min-width:0}
-.i{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;padding:8px 10px;border-radius:6px;margin:4px 0}
-.i b{display:block}.i small{color:#5b675f}
+.i{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--card);padding:8px 10px;border-radius:6px;margin:4px 0}
+.i b{display:block}.i small{color:var(--mut)}
 .q{display:flex;align-items:center;gap:6px}.q button{min-width:44px;min-height:44px}
 #qk button{flex:1;min-height:44px;font-weight:700}
 #total{font-size:44px;font-weight:700;margin:10px 0 2px}
 #v{width:100%;max-height:220px;border-radius:6px;display:none;background:#000}
-#msg{min-height:22px;color:#a32020}
+#msg{min-height:22px;color:var(--bad)}
 #rc{display:none}
 /* Computer / tablet: products on the left, cart and payment on the right */
 @media (min-width:900px){
   .w{max-width:1200px;padding:20px;display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:20px;align-items:start}
-  .right{position:sticky;top:20px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-  .right:has(#cart:empty)::before{content:"Cart is empty";display:block;color:#5b675f;padding:6px 0}
+  .right{position:sticky;top:20px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .right:has(#cart:empty)::before{content:"Cart is empty";display:block;color:var(--mut);padding:6px 0}
   [lang="ar"] .right:has(#cart:empty)::before{content:"السلة فارغة"}
   #v{max-height:340px}
   #res{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px}
@@ -45,27 +51,27 @@ button:focus-visible,input:focus-visible{outline:3px solid #f2b705}
 @media (min-width:900px){.hd{max-width:1200px;padding:20px 20px 0}}
 /* Sale / Return switch and the return panel (owner, 2026-12-28) */
 #mode{display:flex;gap:6px;margin:0 0 8px}#mode button{flex:1;min-height:44px;font-weight:700}
-#mode button[aria-pressed="false"]{background:#fff;color:var(--ink);border:1px solid var(--line)}
+#mode button[aria-pressed="false"]{background:var(--card);color:var(--ink);border:1px solid var(--line)}
 [hidden]{display:none!important}
 .right.ret::before{display:none!important}
-#retBox h2{font-size:18px;margin:4px 0 2px}#retBox p{margin:6px 0;color:#5b675f;line-height:1.5}
-#retBox select,#rf{width:100%;padding:11px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;color:var(--ink)}
-button.o{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:start;background:#fff;color:var(--ink);border:1px solid var(--line);padding:10px 12px;margin:6px 0;min-height:56px}
-button.o b{display:block;font-size:17px}button.o small{color:#5b675f}button.o .n{text-align:end;white-space:nowrap}
-.tag{display:inline-block;background:#e4f3e6;color:#1d6b2c;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700;margin-inline-start:6px}
-#retBox .warn{background:#fff3cd;color:#6b4e00;border-radius:6px;padding:9px 11px}
-#retBox .done{background:#e4f3e6;color:#1d4d27;border-radius:6px;padding:11px}#retBox .done b{display:block;margin-bottom:4px}
+#retBox h2{font-size:18px;margin:4px 0 2px}#retBox p{margin:6px 0;color:var(--mut);line-height:1.5}
+#retBox select,#rf{width:100%;padding:11px;border:1px solid var(--line);border-radius:6px;font:inherit}
+button.o{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:start;background:var(--card);color:var(--ink);border:1px solid var(--line);padding:10px 12px;margin:6px 0;min-height:56px}
+button.o b{display:block;font-size:17px}button.o small{color:var(--mut)}button.o .n{text-align:end;white-space:nowrap}
+.tag{display:inline-block;background:var(--ok-bg);color:var(--ok);border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700;margin-inline-start:6px}
+#retBox .warn{background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:9px 11px}
+#retBox .done{background:var(--ok-bg);color:var(--ok);border-radius:6px;padding:11px}#retBox .done b{display:block;margin-bottom:4px}
 #ramt{font-size:30px;font-weight:700;margin:2px 0}
 #rgo{width:100%;min-height:48px;margin-top:10px}#rdmg{width:100%;min-height:44px;font-weight:700}
 #retBox .pfch{margin:8px 0}#retBox .pfch button{font-size:14px;border-width:1px;border-radius:6px}
 /* Usual prices (owner, 2026-12-29) */
 #plBtn{width:100%;min-height:44px;font-weight:700}
-#plBox p{margin:8px 0;color:#5b675f;line-height:1.5}
+#plBox p{margin:8px 0;color:var(--mut);line-height:1.5}
 #plBox input{width:100%;margin-bottom:6px}
 #plBox .n b{font-size:19px}
-.usual{display:inline-block;background:#e4f3e6;color:#1d6b2c;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700}
-.chg{display:inline-block;background:#fff3cd;color:#6b4e00;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700}
-@media print{.w,.hd{display:none}#rc{display:block;font:12px monospace;width:72mm}}
+.usual{display:inline-block;background:var(--ok-bg);color:var(--ok);border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700}
+.chg{display:inline-block;background:var(--warn-bg);color:var(--warn);border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700}
+@media print{body{background:#fff;color:#000}.w,.hd{display:none}#rc{display:block;font:12px monospace;width:72mm}}
 </style></head><body>
 <header class="hd">
   <img class="logo" src="../pfop-icon-192.png" alt="PFOP">
