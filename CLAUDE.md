@@ -212,6 +212,10 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   `requestId`, saved once) and `SupplyItems` (materials added / removed in the app; the first list is `SUPPLY_FIRST`). Quantity +
   unit (`SUPPLY_UNITS`), supplier and note optional. A material is taken off the list only after "Edit the list". "Cancel this receive" keeps the rows, marked `Cancelled`. Save and cancel are
   told to the group (kind `receive`). What is used up is not recorded, so never show a stock balance.
+  Types (owner, 2026-12-30): Bosta = small / L / XL / XXL flyer, small / large box (the owner's own list; Bosta publishes sizes in cm for
+  Saudi Arabia only, so none are shown); Amazon = 3 bags + stickers (from its Egyptian seller forum), Noon = the series of its packing
+  guide (no Egypt sizes published). `group` puts them under headings that open and close. The old general `bosta` / `amazon` / `noon`
+  stay in `SUPPLY_FIRST` as `hidden`, so receives saved under them can still be read: never delete an id.
   `ORDER_ACTIONS` functions get `who` as their second argument.
 - Receive cards (owner, 2026-12-23): Rejected, Cancelled, "Edit bin / expiry" and "＋ Barcode" are behind a "More" button on
   each item (`it.more`); counts above 0 stay in sight as tags ("1 rejected") when it is closed.
