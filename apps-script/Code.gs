@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-30.1';
+const SERVER_VERSION = '2027-01-02.2';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -301,6 +301,9 @@ function posFulfill_(o) {
     run(posGql_(`query PosOrderOpen($id:ID!){order(id:$id){fulfillmentOrders(first:5){nodes{id status}}}}`, { id: o.id }).order.fulfillmentOrders.nodes);
   }
 }
+/* Every POS sale is on one Shopify customer named "POS" (owner, 2027-01-02): the POS asks for no customer. Its id is fixed
+ * here, so a sale needs no extra request. */
+const POS_CUSTOMER = 'gid://shopify/Customer/12026943963413';
 /** Makes the draft order of a sale; returns its id. */
 function posDraft_(r) {
   // Verify listed prices on the server, then set any lower price as an exact price override (no % rounding issues)
@@ -325,9 +328,17 @@ function posDraft_(r) {
     input.appliedDiscount = { valueType: r.discountType === 'amount' ? 'FIXED_AMOUNT' : 'PERCENTAGE', value: dv, title: 'POS discount' };
   }
 
-  const d = posGql_(`mutation($i:DraftOrderInput!){draftOrderCreate(input:$i){draftOrder{id} userErrors{message}}}`, { i: input }).draftOrderCreate;
-  posChk_(d.userErrors, 'create');
-  return d.draftOrder.id;
+  const make = function (i) {
+    const d = posGql_(`mutation($i:DraftOrderInput!){draftOrderCreate(input:$i){draftOrder{id} userErrors{message}}}`, { i: i }).draftOrderCreate;
+    posChk_(d.userErrors, 'create');
+    return d.draftOrder.id;
+  };
+  try { return make(Object.assign({ purchasingEntity: { customerId: POS_CUSTOMER } }, input)); } catch (e) {
+    if (!/customer|purchasing/i.test(e.message)) throw e;
+    const id = make(input);                                   // the customer was refused (deleted in Shopify?): the sale goes on without it
+    logError_('POS', 'customer', new Error('The sale was made without the customer "POS": Shopify refused it. ' + e.message));
+    return id;
+  }
 }
 
 function posToday_() {
@@ -1085,6 +1096,7 @@ function cairoDay_(t) { return Utilities.formatDate(new Date(t), 'Africa/Cairo',
 function custKeys_(o) {
   const keys = [];
   if (marketName_(o.shippingAddress && o.shippingAddress.name)) return keys;   // "Noon FBP" / "Amazon FBM": a marketplace, not one customer
+  if (o.customer && o.customer.id === POS_CUSTOMER) return keys;               // the POS: many real customers too
   if (o.customer && o.customer.id) keys.push('c:' + o.customer.id);
   [o.phone, o.shippingAddress && o.shippingAddress.phone, o.customer && o.customer.phone].forEach(function (p) {
     const d = String(p || '').replace(/\D/g, '');
