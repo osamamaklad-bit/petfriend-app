@@ -46,7 +46,7 @@
  *     BOSTA_TRACK_URL        (optional) tracking page put on fulfillments, with {tn} for the number
  *     FLAG_REGEX             (optional, default "bulky")
  *
- * Shopify scopes for the Orders app: read_orders, read_products,
+ * Shopify scopes for the Orders app: read_orders, write_orders (marks fulfilled orders as paid), read_products,
  *   read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders,
  *   read_returns, write_returns (and read_locations for restocking),
  *   and for receiving from suppliers: read_inventory_purchase_orders, read_inventory_transfers,
@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-30.1';
+const SERVER_VERSION = '2027-01-02.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1358,7 +1358,61 @@ function fulfill_(items, notify, orderName, tracking, photo, carrier) {
   logActivity_('Orders', 'fulfill', orderName || '', items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), track ? { tracking: track.number } : null);
   // the photo (and, for Bosta, the hourly bulky check) follows this shipment
   const saved = track && photo ? saveOrderPhoto_({ tn: track.number, photo: photo, order: orderName, carrier: carrier || 'Bosta' }) : false;
-  return { ok: true, status: r.fulfillment.status, tracking: track ? track.number : '', photo: saved };
+  const paid = markPaid_(r.fulfillment.id, orderName);
+  return { ok: true, status: r.fulfillment.status, tracking: track ? track.number : '', photo: saved, paid: paid };
+}
+/* A fulfilled order is marked as paid at once (owner, 2027-01-02), and the payment is recorded as "manual", cash on
+ * delivery orders too. Only when the whole order is fulfilled and money is still due; cancelled, refunded, voided and
+ * card-authorized orders are left alone. */
+const PAY_FIELDS = 'id name cancelledAt displayFulfillmentStatus displayFinancialStatus canMarkAsPaid';
+function payDue_(o) {
+  return !o.cancelledAt && o.displayFulfillmentStatus === 'FULFILLED' && !!o.canMarkAsPaid && ['PENDING', 'PARTIALLY_PAID'].indexOf(o.displayFinancialStatus) !== -1;
+}
+/** Records the payment; throws when the order is still not paid. "Mark as paid" (orderMarkAsPaid) keeps the order's own
+ *  gateway ("Cash on Delivery (COD)"), so a manual payment is tried first: by the name "manual", then Shopify's default
+ *  one. No `amount` is sent (only for Shopify Plus): Shopify takes what is due. "Mark as paid" is the last resort. */
+function payOrder_(id) {
+  const paid = function () {
+    return shopify_('query PaidNow($id: ID!) { order(id: $id) { displayFinancialStatus } }', { id: id }).order.displayFinancialStatus === 'PAID';
+  };
+  const manual = ['manual', null];
+  for (let i = 0; i < manual.length; i++) {
+    let errs;
+    try {
+      errs = shopify_('mutation ManualPaid($id: ID!, $m: String) { orderCreateManualPayment(id: $id, paymentMethodName: $m) { userErrors { field message } } }',
+        { id: id, m: manual[i] }).orderCreateManualPayment.userErrors;
+    } catch (e) { errs = [{ message: e.message }]; }
+    if (!errs.length || paid()) return;          // paid meanwhile (an answer lost, or the store's hourly Shopify Flow) is fine
+  }
+  const last = shopify_('mutation MarkPaid($input: OrderMarkAsPaidInput!) { orderMarkAsPaid(input: $input) { userErrors { field message } } }',
+    { input: { id: id } }).orderMarkAsPaid.userErrors;
+  if (last.length && !paid()) userErrors_(last);
+}
+/** After Fulfill. Returns true when the order is paid. The fulfillment is already made, so a problem here is only logged. */
+function markPaid_(fulfillmentId, orderName) {
+  try {
+    const o = shopify_('query FulfilledOrder($id: ID!) { fulfillment(id: $id) { order { ' + PAY_FIELDS + ' } } }', { id: fulfillmentId }).fulfillment.order;
+    if (o.displayFinancialStatus === 'PAID') return true;
+    if (!payDue_(o)) return false;
+    payOrder_(o.id);
+    return true;
+  } catch (e) {
+    logError_('Orders', 'mark paid', new Error('Order ' + (orderName || '') + ' is fulfilled, but it was not marked as paid. Mark it as paid in Shopify. ' + e.message));
+    return false;
+  }
+}
+/** Once a day (21:00, from syncBosta): the same for orders of the last 3 days fulfilled outside the app (straight in Shopify).
+ *  One request when there are none.
+ *  One Errors line per run for the orders that failed. */
+function markPaidSweep_() {
+  const day = Utilities.formatDate(new Date(Date.now() - 3 * 864e5), 'UTC', 'yyyy-MM-dd');
+  const list = shopify_('query UnpaidFulfilled($q: String!) { orders(first: 50, query: $q, sortKey: UPDATED_AT, reverse: true) { nodes { ' + PAY_FIELDS + ' } } }',
+    { q: 'fulfillment_status:fulfilled AND (financial_status:pending OR financial_status:partially_paid) AND updated_at:>=' + day }).orders.nodes.filter(payDue_);
+  const bad = [];
+  let n = 0;
+  list.forEach(function (o) { try { payOrder_(o.id); n++; } catch (e) { bad.push(o.name + ': ' + e.message); } });
+  if (bad.length) throw new Error('Fulfilled, but not marked as paid. Mark them as paid in Shopify. ' + bad.join('; '));
+  return n;
 }
 
 /** Returns: fulfilled items on an order that can still be returned. */
@@ -5384,6 +5438,8 @@ function syncBosta(only, opts) {
   if (!only) { try { ensureExpiryTrigger_(); } catch (e) { console.error('expiry trigger', e.message); } }   // weekly expiry alert, no setup step
   // finished pick lists close by themselves (all their orders fulfilled or cancelled); not part of the Bosta check
   if (!only && !opts.skipImport) { try { plAutoFinish_(); } catch (e) { logError_('Pick list', 'auto finish', e); } }
+  // once a day, at 21:00, to save requests (owner, 2027-01-02)
+  if (fromTrigger && cairoHour_() === 21) { try { markPaidSweep_(); } catch (e) { logError_('Orders', 'mark paid', e); } }
   // the hourly run: not while the 14-day job (or another run) is checking; the job holds the flag itself
   const own = !only && !opts.skipImport;
   if (own && !bostaBusy_(true)) return { skipped: 'busy' };

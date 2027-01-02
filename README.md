@@ -57,7 +57,7 @@ The easiest home for it is the **existing Shipments project**, because it's alre
 3. **Project Settings → Script properties**: add the properties of the other two projects, with the same names and values:
    - from the **POS** project: `POS_PIN`, `SHOP`, `CLIENT_ID`, `CLIENT_SECRET`
    - from the **Orders** project: `APP_KEY`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, and `SHOPIFY_STORE` (`xxx.myshopify.com`) if it isn't there yet
-4. In Shopify, give the **Orders** app the extra scopes `read_returns`, `write_returns` and `read_locations` for Returns, plus `read_inventory_purchase_orders`, `read_inventory_transfers`, `read_inventory`, `write_inventory_shipments_received_items`, `write_inventory_shipments`, `write_inventory` (extra units beyond the PO) and `write_products` (to edit the expiry date) for Receive. Then release the new version and approve it in the Shopify admin.
+4. In Shopify, give the **Orders** app the extra scopes `write_orders` (to mark fulfilled orders as paid), `read_returns`, `write_returns` and `read_locations` for Returns, plus `read_inventory_purchase_orders`, `read_inventory_transfers`, `read_inventory`, `write_inventory_shipments_received_items`, `write_inventory_shipments`, `write_inventory` (extra units beyond the PO) and `write_products` (to edit the expiry date) for Receive. Then release the new version and approve it in the Shopify admin.
 5. In the editor, run **`testAll`**, allow the permissions it asks for, and check that the log shows `OK` everywhere.
 6. Run **`installTrigger`** once. This also fixes the hourly Bosta sync, which never synced anything with the old code.
 7. **Deploy → Manage deployments →** the pencil icon on the web app **→ Version: New version → Deploy**. The URL stays the same.

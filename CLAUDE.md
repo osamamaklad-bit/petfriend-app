@@ -351,6 +351,12 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   failure never stops the list or Fulfill. Shown in the app only, nothing is written to Shopify.
 - Fulfill: the waybill scan and the photo are OPTIONAL (owner, 2026-11-28): Fulfill works with neither; a scanned waybill
   is still checked and saved, a photo (only after a waybill) still saved. Panel shows "Optional: ..." (`optSteps()`).
+- Fulfilled = paid (owner, 2027-01-02; `markPaid_`, `payOrder_`): once Fulfill has fulfilled the WHOLE order, the server records the
+  payment, cash on delivery too, before the courier collects. Only `PENDING` / `PARTIALLY_PAID`; a failure never fails Fulfill (one
+  Errors line). The gateway must be "manual", never "Cash on Delivery (COD)" (owner): `orderCreateManualPayment` (name `manual`, then
+  Shopify's default), because `orderMarkAsPaid` keeps the order's own gateway; that one is only the last resort. Orders fulfilled
+  straight in Shopify: `markPaidSweep_`, once a day in the 21:00 run of `syncBosta` (last 3 days; owner: save requests, so not hourly). The store's own hourly Shopify Flow marks orders with
+  the COD name, so it must be off.
 - Returns (Orders tab) are NOT tied to return shipments (owner, 2026-12-05): no shipment barcode, no shipment photo;
   `processReturn` ignores `shipment` / `carrier` / `photo` and saves nothing in `Shipments` (return shipments are saved
   in the Return shipments tab). The step panel shows in Returns only for the optional damaged-pieces photos.

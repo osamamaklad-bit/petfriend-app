@@ -83,6 +83,14 @@ function shopifyAnswer(url, body, headers) {
         li('L1', 'No bin', '1', '', ''), li('L2', 'Shelf B-2', '2', '', 'B-2'), li('L3', 'Shelf A-10', '3', 'A-10', 'A-1'), li('L4', 'Shelf A-2', '4', 'A-2', '') ] } } }] } } }] } } };
   }
   if (/fulfillment \{ id status \}/.test(q)) { ctx.__ful = body.variables.f; }
+  if (/query FulfilledOrder/.test(q)) return { data: { fulfillment: { order: Object.assign({ id: 'gid://Order/7', cancelledAt: null, displayFulfillmentStatus: 'FULFILLED', displayFinancialStatus: 'PAID',
+    canMarkAsPaid: false }, (ctx.__payReads || []).length > 1 ? ctx.__payReads.shift() : (ctx.__payReads || [])[0]) } } };
+  if (/query PaidNow/.test(q)) return { data: { order: { displayFinancialStatus: ctx.__paidNow ? 'PAID' : 'PENDING' } } };
+  if (/query UnpaidFulfilled/.test(q)) { ctx.__sweepQ = body.variables.q; if (ctx.__sweepFail) return { errors: [{ message: 'boom' }] }; return { data: { orders: { nodes: ctx.__sweep || [] } } }; }
+  if (/orderCreateManualPayment|orderMarkAsPaid/.test(q)) { const man = /orderCreateManualPayment/.test(q), step = man ? (body.variables.m || 'default') : 'mark', k = man ? 'orderCreateManualPayment' : 'orderMarkAsPaid';
+    (ctx.__marked = ctx.__marked || []).push(step + ' ' + (man ? body.variables.id : body.variables.input.id));
+    if ((ctx.__payDown || []).includes(step)) return { errors: [{ message: 'Service down' }] };
+    return { data: { [k]: { userErrors: (ctx.__payRefuse || []).includes(step) ? [{ field: ['id'], message: 'Payment provider is not configured on shop.' }] : [] } } }; }
   if (/fulfillment \{ id status \}/.test(q)) return { data: { fulfillmentCreate: { fulfillment: { id: 'F1', status: 'SUCCESS' }, userErrors: [] } } };
   if (/nodes\(ids: \$ids\) \{ \.\.\. on Order/.test(q)) { const S = ctx.__orderStates;
     if (S && S.__fail) return { errors: [{ message: 'Throttled' }] };
@@ -779,6 +787,42 @@ ctx.__ful = null;
 r = post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, tracking: 'JD014600003', carrier: 'Aramex', photo: PH, items: [{ foId: 'FO7', foliId: 'L1', qty: 1 }] });
 check('Fulfill: another carrier is kept as typed (no Bosta check), photo saved with that carrier, not in Tracking', [ctx.__ful && ctx.__ful.trackingInfo, sheets.Shipments.rows.at(-1)],
   r.ok && ctx.__ful.trackingInfo.company === 'Aramex' && ctx.__ful.trackingInfo.number === 'JD014600003' && sheets.Shipments.rows.at(-1)[6] === 'Aramex' && !sheets.Tracking.rows.some(x => String(x[0]) === 'JD014600003'));
+
+// ---- a fulfilled order is marked as paid (owner, 2027-01-02)
+const payRun = (reads, more) => { Object.assign(ctx, { __payReads: reads, __marked: [], __ful: null, __payRefuse: [], __payDown: [], __paidNow: false }, more);
+  return post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, items: [{ foId: 'FO7', foliId: 'L1', qty: 1 }] }); };
+const DUE = { displayFinancialStatus: 'PENDING', canMarkAsPaid: true }, errCount = () => (sheets.Errors ? sheets.Errors.getLastRow() : 0);
+r = payRun([DUE]);
+check('Mark paid: a fully fulfilled unpaid order gets one payment named "manual"', [r, ctx.__marked], r.ok && r.paid === true && ctx.__marked.join() === 'manual gid://Order/7');
+r = payRun([{ displayFinancialStatus: 'PARTIALLY_PAID', canMarkAsPaid: true }]);
+check('Mark paid: a partly paid order gets the rest', [r, ctx.__marked], r.paid === true && ctx.__marked.length === 1);
+r = payRun([{}]);
+check('Mark paid: an order already paid is not touched', [r, ctx.__marked], r.ok && r.paid === true && !ctx.__marked.length);
+[['partly fulfilled', { displayFulfillmentStatus: 'PARTIALLY_FULFILLED' }], ['cancelled', { cancelledAt: '2026-11-29' }], ['refunded', { displayFinancialStatus: 'REFUNDED' }],
+  ['partly refunded', { displayFinancialStatus: 'PARTIALLY_REFUNDED' }], ['card authorized', { displayFinancialStatus: 'AUTHORIZED' }], ['nothing due', { canMarkAsPaid: false }]].forEach(([name, o]) => {
+  r = payRun([Object.assign({}, DUE, o)]);
+  check('Mark paid: left alone when ' + name, [r, ctx.__marked], r.ok && r.paid === false && !ctx.__marked.length);
+});
+const errWas = errCount();
+r = payRun([DUE], { __payRefuse: ['manual'] });
+check('Mark paid: name "manual" refused -> Shopify\'s default manual payment', [r, ctx.__marked], r.paid === true && ctx.__marked.join() === 'manual gid://Order/7,default gid://Order/7');
+r = payRun([DUE], { __payRefuse: ['manual'], __payDown: ['default'] });
+check('Mark paid: no manual payment possible -> "Mark as paid"', [r, ctx.__marked], r.paid === true && ctx.__marked.length === 3 && /^mark /.test(ctx.__marked[2]));
+r = payRun([DUE], { __payDown: ['manual'], __paidNow: true });
+check('Mark paid: an answer lost, or Shopify Flow was faster: never paid twice, no error', [r, ctx.__marked, errCount() - errWas], r.paid === true && ctx.__marked.length === 1 && errCount() === errWas);
+const ALL = ['manual', 'default', 'mark'];
+r = payRun([DUE], { __payRefuse: ALL });
+check('Mark paid: a failure never fails Fulfill, one Errors line says what to do', [r, sheets.Errors.rows[errWas]], r.ok && r.status === 'SUCCESS' && r.paid === false && !!ctx.__ful &&
+  errCount() === errWas + 1 && /#1007 is fulfilled, but it was not marked as paid/.test(sheets.Errors.rows[errWas][3]));
+// fulfilled straight in Shopify: the same once a day, at 21:00
+const SW = (n, o) => Object.assign({ id: 'O' + n, name: '#' + n, cancelledAt: null, displayFulfillmentStatus: 'FULFILLED' }, DUE, o);
+Object.assign(ctx, { __marked: [], __payRefuse: [], __sweep: [SW(1), SW(2, { cancelledAt: '2027-01-01' }), SW(3, { displayFulfillmentStatus: 'PARTIALLY_FULFILLED' }), SW(4, { displayFinancialStatus: 'PARTIALLY_PAID' }), SW(5, { displayFinancialStatus: 'REFUNDED' })] });
+let sw = ctx.markPaidSweep_();
+check('Mark paid, daily: only fully fulfilled orders with money due, last 3 days', [sw, ctx.__marked, ctx.__sweepQ], sw === 2 && ctx.__marked.join() === 'manual O1,manual O4' && /updated_at:>=\d{4}-\d\d-\d\d$/.test(ctx.__sweepQ));
+Object.assign(ctx, { __marked: [], __payRefuse: ALL, __sweep: [SW(1), SW(4)] });
+try { ctx.markPaidSweep_(); sw = ''; } catch (e) { sw = e.message; }
+check('Mark paid, daily: one failing does not stop the others, one message names both', [sw, ctx.__marked.length], /#1: .*#4: /.test(sw) && ctx.__marked.length === 6);
+Object.assign(ctx, { __payReads: null, __payRefuse: null, __payDown: null, __paidNow: false, __sweep: null });
 
 // ---- Bosta tracking on an order that is already fulfilled
 r = post({ action: 'getOrder', key: 'kkk', query: '1008' });
@@ -1726,6 +1770,14 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   delete ctx.__cache['badlogin_Orders']; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
   r = post({ action: 'listOrders', key: 'kkk' });
   check('Security: after the 15 minutes the right pass works again', r, r.ok !== false);
+}
+
+// ---- orders fulfilled straight in Shopify: looked for once a day, to save requests (owner, 2027-01-02)
+{
+  const hour = ctx.cairoHour_, ran = [];
+  for (let h = 0; h < 24; h++) { ctx.cairoHour_ = () => h; ctx.__sweepQ = null; ctx.syncBosta({ triggerUid: 'p' }); if (ctx.__sweepQ) ran.push(h); }
+  ctx.cairoHour_ = hour;
+  check('Mark paid, daily: one of the day\'s 24 timed runs looks for them, at 21:00', ran, ran.join() === '21');
 }
 
 // ---- Bosta refuses the API key (2026-11-29): stop at once, the group told once a day, Dashboard bar, cleared when it works
