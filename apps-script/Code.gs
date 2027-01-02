@@ -46,7 +46,7 @@
  *     BOSTA_TRACK_URL        (optional) tracking page put on fulfillments, with {tn} for the number
  *     FLAG_REGEX             (optional, default "bulky")
  *
- * Shopify scopes for the Orders app: read_orders, read_products,
+ * Shopify scopes for the Orders app: read_orders, write_orders (marks fulfilled orders as paid), read_products,
  *   read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders,
  *   read_returns, write_returns (and read_locations for restocking),
  *   and for receiving from suppliers: read_inventory_purchase_orders, read_inventory_transfers,
@@ -64,7 +64,7 @@ const P = PropertiesService.getScriptProperties();
  * ===================================================================================== */
 
 // Shown when the web-app URL is opened in a browser: tells which version of this file is deployed.
-const SERVER_VERSION = '2026-12-30.1';
+const SERVER_VERSION = '2027-01-02.1';
 
 function doGet() {
   return json_({ ok: true, service: 'petfriend', version: SERVER_VERSION, parts: ['pos', 'orders', 'shipments'] });
@@ -1358,7 +1358,31 @@ function fulfill_(items, notify, orderName, tracking, photo, carrier) {
   logActivity_('Orders', 'fulfill', orderName || '', items.reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0), track ? { tracking: track.number } : null);
   // the photo (and, for Bosta, the hourly bulky check) follows this shipment
   const saved = track && photo ? saveOrderPhoto_({ tn: track.number, photo: photo, order: orderName, carrier: carrier || 'Bosta' }) : false;
-  return { ok: true, status: r.fulfillment.status, tracking: track ? track.number : '', photo: saved };
+  const paid = markPaid_(r.fulfillment.id, orderName);
+  return { ok: true, status: r.fulfillment.status, tracking: track ? track.number : '', photo: saved, paid: paid };
+}
+/** A fulfilled order is marked as paid at once, like "Mark as paid" in Shopify (owner, 2027-01-02). Only when the whole
+ *  order is fulfilled and money is still due; cancelled, refunded, voided and card-authorized orders are left alone.
+ *  Returns true when the order is paid. The fulfillment is already made, so a problem here is only logged. */
+function markPaid_(fulfillmentId, orderName) {
+  try {
+    const read = function () {
+      return shopify_('query FulfilledOrder($id: ID!) { fulfillment(id: $id) { order { id cancelledAt displayFulfillmentStatus displayFinancialStatus canMarkAsPaid } } }',
+        { id: fulfillmentId }).fulfillment.order;
+    };
+    const o = read();
+    if (o.displayFinancialStatus === 'PAID') return true;
+    if (o.cancelledAt || o.displayFulfillmentStatus !== 'FULFILLED' || !o.canMarkAsPaid ||
+      ['PENDING', 'PARTIALLY_PAID'].indexOf(o.displayFinancialStatus) === -1) return false;
+    const errs = shopify_('mutation MarkPaid($input: OrderMarkAsPaidInput!) { orderMarkAsPaid(input: $input) { userErrors { field message } } }',
+      { input: { id: o.id } }).orderMarkAsPaid.userErrors;
+    // Shopify Flow marks fulfilled orders too (hourly): refused because it was just paid is fine
+    if (errs.length && read().displayFinancialStatus !== 'PAID') userErrors_(errs);
+    return true;
+  } catch (e) {
+    logError_('Orders', 'mark paid', new Error('Order ' + (orderName || '') + ' is fulfilled, but it was not marked as paid. Mark it as paid in Shopify. ' + e.message));
+    return false;
+  }
 }
 
 /** Returns: fulfilled items on an order that can still be returned. */

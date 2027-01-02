@@ -83,6 +83,10 @@ function shopifyAnswer(url, body, headers) {
         li('L1', 'No bin', '1', '', ''), li('L2', 'Shelf B-2', '2', '', 'B-2'), li('L3', 'Shelf A-10', '3', 'A-10', 'A-1'), li('L4', 'Shelf A-2', '4', 'A-2', '') ] } } }] } } }] } } };
   }
   if (/fulfillment \{ id status \}/.test(q)) { ctx.__ful = body.variables.f; }
+  if (/query FulfilledOrder/.test(q)) return { data: { fulfillment: { order: Object.assign({ id: 'gid://Order/7', cancelledAt: null, displayFulfillmentStatus: 'FULFILLED', displayFinancialStatus: 'PAID',
+    canMarkAsPaid: false }, (ctx.__payReads || []).length > 1 ? ctx.__payReads.shift() : (ctx.__payReads || [])[0]) } } };
+  if (/orderMarkAsPaid/.test(q)) { ctx.__marked = (ctx.__marked || []).concat(body.variables.input.id); return ctx.__markDenied ? { errors: [{ message: 'Access denied for orderMarkAsPaid' }] }
+    : { data: { orderMarkAsPaid: { userErrors: ctx.__markErr ? [{ field: ['id'], message: 'Order cannot be marked as paid.' }] : [] } } }; }
   if (/fulfillment \{ id status \}/.test(q)) return { data: { fulfillmentCreate: { fulfillment: { id: 'F1', status: 'SUCCESS' }, userErrors: [] } } };
   if (/nodes\(ids: \$ids\) \{ \.\.\. on Order/.test(q)) { const S = ctx.__orderStates;
     if (S && S.__fail) return { errors: [{ message: 'Throttled' }] };
@@ -779,6 +783,29 @@ ctx.__ful = null;
 r = post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, tracking: 'JD014600003', carrier: 'Aramex', photo: PH, items: [{ foId: 'FO7', foliId: 'L1', qty: 1 }] });
 check('Fulfill: another carrier is kept as typed (no Bosta check), photo saved with that carrier, not in Tracking', [ctx.__ful && ctx.__ful.trackingInfo, sheets.Shipments.rows.at(-1)],
   r.ok && ctx.__ful.trackingInfo.company === 'Aramex' && ctx.__ful.trackingInfo.number === 'JD014600003' && sheets.Shipments.rows.at(-1)[6] === 'Aramex' && !sheets.Tracking.rows.some(x => String(x[0]) === 'JD014600003'));
+
+// ---- a fulfilled order is marked as paid (owner, 2027-01-02)
+const payRun = (reads, more) => { Object.assign(ctx, { __payReads: reads, __marked: [], __ful: null, __markErr: false, __markDenied: false }, more);
+  return post({ action: 'fulfill', key: 'kkk', orderName: '#1007', notify: false, items: [{ foId: 'FO7', foliId: 'L1', qty: 1 }] }); };
+const DUE = { displayFinancialStatus: 'PENDING', canMarkAsPaid: true }, errCount = () => (sheets.Errors ? sheets.Errors.getLastRow() : 0);
+r = payRun([DUE]);
+check('Mark paid: a fully fulfilled unpaid order is marked as paid', [r, ctx.__marked], r.ok && r.paid === true && ctx.__marked.join() === 'gid://Order/7');
+r = payRun([{ displayFinancialStatus: 'PARTIALLY_PAID', canMarkAsPaid: true }]);
+check('Mark paid: a partly paid order gets the rest', [r, ctx.__marked], r.paid === true && ctx.__marked.length === 1);
+r = payRun([{}]);
+check('Mark paid: an order already paid is not touched', [r, ctx.__marked], r.ok && r.paid === true && !ctx.__marked.length);
+[['partly fulfilled', { displayFulfillmentStatus: 'PARTIALLY_FULFILLED' }], ['cancelled', { cancelledAt: '2026-11-29' }], ['refunded', { displayFinancialStatus: 'REFUNDED' }],
+  ['partly refunded', { displayFinancialStatus: 'PARTIALLY_REFUNDED' }], ['card authorized', { displayFinancialStatus: 'AUTHORIZED' }], ['nothing due', { canMarkAsPaid: false }]].forEach(([name, o]) => {
+  r = payRun([Object.assign({}, DUE, o)]);
+  check('Mark paid: left alone when ' + name, [r, ctx.__marked], r.ok && r.paid === false && !ctx.__marked.length);
+});
+const errWas = errCount();
+r = payRun([DUE, {}], { __markErr: true });
+check('Mark paid: refused because Shopify Flow was faster is not an error', [r, errCount() - errWas], r.ok && r.paid === true && ctx.__marked.length === 1 && errCount() === errWas);
+r = payRun([DUE], { __markDenied: true });
+check('Mark paid: a failure never fails Fulfill, one Errors line says what to do', [r, sheets.Errors.rows[errWas]], r.ok && r.status === 'SUCCESS' && r.paid === false && !!ctx.__ful &&
+  errCount() === errWas + 1 && /#1007 is fulfilled, but it was not marked as paid/.test(sheets.Errors.rows[errWas][3]));
+Object.assign(ctx, { __payReads: null, __markErr: false, __markDenied: false });
 
 // ---- Bosta tracking on an order that is already fulfilled
 r = post({ action: 'getOrder', key: 'kkk', query: '1008' });
