@@ -298,6 +298,9 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   the same store (one Errors line, retried after an hour). Shopify web pages give a clear error, never "Unexpected token". POS search (`posSearch_`) looks numbers up in every stored form
   (`codeForms_`, like Check: with / without leading zeros, UPC-A 12 ↔ EAN-13; owner, 2026-12-14: label 0787269030978 found in
   Check, not in POS).
+- POS customer (owner, 2027-01-02): every POS sale is on the one Shopify customer "POS" (`POS_CUSTOMER`, its id in Code.gs, made by hand;
+  the POS asks for no customer), no extra request. When Shopify refuses that customer (deleted) the sale is made without it + one Errors
+  line. These orders are never flagged as possible duplicates (`custKeys_`). Older sales have no customer. POS sales are found by the tag `POS`, never by this name.
 - POS (owner, 2026-12-23): "Clear" asks before emptying a cart with products; +100 / +200 / +500 add to the cash received, ✕
   empties that box.
 - Usual prices in the POS (owner, 2026-12-29; `posPrices_`, POS action `prices`): items sold in 2+ POS sales (`USUAL_MIN`), with the price

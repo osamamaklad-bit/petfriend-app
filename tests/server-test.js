@@ -115,6 +115,8 @@ function shopifyAnswer(url, body, headers) {
     M.orders[body.variables.id] = '#M' + (++M.n); return { data: { draftOrderComplete: { draftOrder: { order: { name: '#M' + M.n } }, userErrors: [] } } }; }
   if (/MarketDraftWas/.test(q)) { const o = ctx.__mk.orders[body.variables.id]; return { data: { draftOrder: { id: body.variables.id, status: o ? 'COMPLETED' : 'OPEN', order: o ? { name: o } : null } } }; }
   if (/MarketDraftDel/.test(q)) { ctx.__mk.deleted.push(body.variables.i.id); return { data: { draftOrderDelete: { deletedId: body.variables.i.id, userErrors: [] } } }; }
+  if (/draftOrderCreate/.test(q)) { (ctx.__posIn = ctx.__posIn || []).push(body.variables.i);
+    if (ctx.__posRefuse && body.variables.i.purchasingEntity) return { data: { draftOrderCreate: { draftOrder: null, userErrors: [{ message: ctx.__posRefuse }] } } }; }
   if (/draftOrderCreate/.test(q)) { ctx.__posOrders = (ctx.__posOrders || 0) + 1; return { data: { draftOrderCreate: { draftOrder: { id: 'D' + ctx.__posOrders }, userErrors: [] } } }; }
   const posOrder = { id: 'O', name: '#P' + ctx.__posOrders, totalPriceSet: { shopMoney: { amount: '100.0' } }, fulfillmentOrders: { nodes: [{ id: 'FO', status: ctx.__posClosed ? 'CLOSED' : 'OPEN' }] } };
   if (/PosDraftWas/.test(q)) return { data: { draftOrder: { id: body.variables.id, order: ctx.__posDone && ctx.__posDone[body.variables.id] ? posOrder : null } } };
@@ -541,6 +543,14 @@ check('POS: fulfilling failed once -> tried again', r, r.ok && !r.data.open && c
 ctx.__posFulFail = 2; ctx.__posOrders = 0; { const e0 = sheets.Errors ? sheets.Errors.getLastRow() : 0, s = Object.assign({}, sale, { saleId: 'fail-twice-123' }); r = post(s); const again = post(s);
   check('POS: a paid sale that could not be fulfilled is still a sale (open: true, one Errors line), never made twice', [r, again, ctx.__posOrders],
     r.ok && r.data.open === true && again.ok && ctx.__posOrders === 1 && sheets.Errors.getLastRow() === e0 + 1 && /is saved and paid, but it was not fulfilled/.test(sheets.Errors.rows[e0][3])); }
+{ const P1 = 'gid://shopify/Customer/12026943963413', errs = () => (sheets.Errors ? sheets.Errors.getLastRow() : 0), go = id => { ctx.__posIn = []; ctx.__posOrders = 0; return post(Object.assign({}, sale, { saleId: id })); };
+  let e0 = errs(); r = go('customer-1234');
+  check('POS: the sale is on the customer "POS", in one request', [r, ctx.__posIn], r.ok && ctx.__posIn.length === 1 && ctx.__posIn[0].purchasingEntity.customerId === P1 && ctx.__posIn[0].tags.join() === 'POS' && errs() === e0);
+  ctx.__posRefuse = 'Customer does not exist'; e0 = errs(); r = go('customer-5678');
+  check('POS: customer refused -> the sale is made without it, one order, one Errors line', [r, ctx.__posIn], r.ok && ctx.__posOrders === 1 && ctx.__posIn.length === 2 && !ctx.__posIn[1].purchasingEntity && errs() === e0 + 1);
+  ctx.__posRefuse = 'Variant is not available'; r = go('customer-9012');
+  check('POS: any other refusal still stops the sale', [r, ctx.__posIn.length], r.ok === false && ctx.__posIn.length === 1 && ctx.__posOrders === 0);
+  ctx.__posRefuse = ''; }
 check('POS: only the last 20 sales are remembered', (() => { for (let i = 0; i < 25; i++) post(Object.assign({}, sale, { saleId: 'many-sales-' + i })); return JSON.parse(props.POS_DRAFTS).length; })(), JSON.parse(props.POS_DRAFTS).length === 20);
 ctx.__s1draft = true; ctx.__marked = []; ctx.__received = [];
 r = post({ action: 'getPO', key: 'kkk', query: '1003' });
@@ -1917,6 +1927,8 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   check('Duplicates: one order a day = no note', r.orders[0], r.ok && !r.orders[0].dup);
   ctx.__dayOrders = ['#1030', '#1031'].map(n => ({ name: n, createdAt: at(10), cancelledAt: null, email: null, phone: null, customer: { id: 'N' }, shippingAddress: { name: 'Noon FBP', phone: null } }));
   check('Duplicates: Noon marketplace orders (customer "Noon FBP") are never flagged', 0, !Object.keys(ctx.dupOrders_([at(9)])).length && /shippingAddress \{ name phone \}/.test(code));
+  ctx.__dayOrders = ['#1040', '#1041'].map(n => ({ name: n, createdAt: at(10), cancelledAt: null, email: null, phone: null, customer: { id: 'gid://shopify/Customer/12026943963413' }, shippingAddress: null }));
+  check('Duplicates: POS sales (customer "POS") are never flagged', 0, !Object.keys(ctx.dupOrders_([at(9)])).length);
   ctx.__dayFail = true; const errs = sheets.Errors ? sheets.Errors.rows.length : 0;
   r = post({ action: 'listOrders', key: 'kkk' }); const r2 = post({ action: 'getOrder', key: 'kkk', query: '1007' });
   check('Duplicates: a failed check never stops the list or Fulfill', [r.ok, r2.ok], r.ok && r.orders.length && r2.ok && r2.items.length && !r2.order.dup);
