@@ -1401,7 +1401,8 @@ function markPaid_(fulfillmentId, orderName) {
     return false;
   }
 }
-/** Every hour (from syncBosta): the same for orders of the last 3 days fulfilled outside the app (straight in Shopify).
+/** Once a day (21:00, from syncBosta): the same for orders of the last 3 days fulfilled outside the app (straight in Shopify).
+ *  One request when there are none.
  *  One Errors line per run for the orders that failed. */
 function markPaidSweep_() {
   const day = Utilities.formatDate(new Date(Date.now() - 3 * 864e5), 'UTC', 'yyyy-MM-dd');
@@ -5437,7 +5438,8 @@ function syncBosta(only, opts) {
   if (!only) { try { ensureExpiryTrigger_(); } catch (e) { console.error('expiry trigger', e.message); } }   // weekly expiry alert, no setup step
   // finished pick lists close by themselves (all their orders fulfilled or cancelled); not part of the Bosta check
   if (!only && !opts.skipImport) { try { plAutoFinish_(); } catch (e) { logError_('Pick list', 'auto finish', e); } }
-  if (!only && !opts.skipImport) { try { markPaidSweep_(); } catch (e) { logError_('Orders', 'mark paid', e); } }
+  // once a day, at 21:00, to save requests (owner, 2027-01-02)
+  if (fromTrigger && cairoHour_() === 21) { try { markPaidSweep_(); } catch (e) { logError_('Orders', 'mark paid', e); } }
   // the hourly run: not while the 14-day job (or another run) is checking; the job holds the flag itself
   const own = !only && !opts.skipImport;
   if (own && !bostaBusy_(true)) return { skipped: 'busy' };

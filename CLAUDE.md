@@ -355,7 +355,7 @@ messages is Modern Standard Arabic (فصحى), never colloquial** (owner's rule)
   payment, cash on delivery too, before the courier collects. Only `PENDING` / `PARTIALLY_PAID`; a failure never fails Fulfill (one
   Errors line). The gateway must be "manual", never "Cash on Delivery (COD)" (owner): `orderCreateManualPayment` (name `manual`, then
   Shopify's default), because `orderMarkAsPaid` keeps the order's own gateway; that one is only the last resort. Orders fulfilled
-  straight in Shopify: `markPaidSweep_`, hourly in `syncBosta` (last 3 days). The store's own hourly Shopify Flow marks orders with
+  straight in Shopify: `markPaidSweep_`, once a day in the 21:00 run of `syncBosta` (last 3 days; owner: save requests, so not hourly). The store's own hourly Shopify Flow marks orders with
   the COD name, so it must be off.
 - Returns (Orders tab) are NOT tied to return shipments (owner, 2026-12-05): no shipment barcode, no shipment photo;
   `processReturn` ignores `shipment` / `carrier` / `photo` and saves nothing in `Shipments` (return shipments are saved

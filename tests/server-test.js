@@ -814,14 +814,14 @@ const ALL = ['manual', 'default', 'mark'];
 r = payRun([DUE], { __payRefuse: ALL });
 check('Mark paid: a failure never fails Fulfill, one Errors line says what to do', [r, sheets.Errors.rows[errWas]], r.ok && r.status === 'SUCCESS' && r.paid === false && !!ctx.__ful &&
   errCount() === errWas + 1 && /#1007 is fulfilled, but it was not marked as paid/.test(sheets.Errors.rows[errWas][3]));
-// fulfilled straight in Shopify: the hourly run does the same
+// fulfilled straight in Shopify: the same once a day, at 21:00
 const SW = (n, o) => Object.assign({ id: 'O' + n, name: '#' + n, cancelledAt: null, displayFulfillmentStatus: 'FULFILLED' }, DUE, o);
 Object.assign(ctx, { __marked: [], __payRefuse: [], __sweep: [SW(1), SW(2, { cancelledAt: '2027-01-01' }), SW(3, { displayFulfillmentStatus: 'PARTIALLY_FULFILLED' }), SW(4, { displayFinancialStatus: 'PARTIALLY_PAID' }), SW(5, { displayFinancialStatus: 'REFUNDED' })] });
 let sw = ctx.markPaidSweep_();
-check('Mark paid, hourly: only fully fulfilled orders with money due, last 3 days', [sw, ctx.__marked, ctx.__sweepQ], sw === 2 && ctx.__marked.join() === 'manual O1,manual O4' && /updated_at:>=\d{4}-\d\d-\d\d$/.test(ctx.__sweepQ));
+check('Mark paid, daily: only fully fulfilled orders with money due, last 3 days', [sw, ctx.__marked, ctx.__sweepQ], sw === 2 && ctx.__marked.join() === 'manual O1,manual O4' && /updated_at:>=\d{4}-\d\d-\d\d$/.test(ctx.__sweepQ));
 Object.assign(ctx, { __marked: [], __payRefuse: ALL, __sweep: [SW(1), SW(4)] });
 try { ctx.markPaidSweep_(); sw = ''; } catch (e) { sw = e.message; }
-check('Mark paid, hourly: one failing does not stop the others, one message names both', [sw, ctx.__marked.length], /#1: .*#4: /.test(sw) && ctx.__marked.length === 6);
+check('Mark paid, daily: one failing does not stop the others, one message names both', [sw, ctx.__marked.length], /#1: .*#4: /.test(sw) && ctx.__marked.length === 6);
 Object.assign(ctx, { __payReads: null, __payRefuse: null, __payDown: null, __paidNow: false, __sweep: null });
 
 // ---- Bosta tracking on an order that is already fulfilled
@@ -1692,9 +1692,7 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
 // ---- The long Bosta runs never block other actions
 {
   ctx.__cache = ctx.__cache || {}; ctx.__cache.bosta_busy = '1';
-  ctx.__sweepQ = null;
   const st = ctx.syncBosta();
-  check('Mark paid, hourly: runs with the hourly job', ctx.__sweepQ, /fulfillment_status:fulfilled/.test(ctx.__sweepQ));
   check('Bosta: the hourly check skips while the 14-day job is running (no overlap)', st, st && st.skipped === 'busy');
   delete ctx.__cache.bosta_busy;
   const realLock = ctx.LockService;
@@ -1772,6 +1770,14 @@ ctx.resetTokens(); check('resetTokens clears both', ctx.__cache, !ctx.__cache[ct
   delete ctx.__cache['badlogin_Orders']; delete props.TELEGRAM_BOT_TOKEN; delete props.TELEGRAM_CHAT_ID; ctx.__tg = [];
   r = post({ action: 'listOrders', key: 'kkk' });
   check('Security: after the 15 minutes the right pass works again', r, r.ok !== false);
+}
+
+// ---- orders fulfilled straight in Shopify: looked for once a day, to save requests (owner, 2027-01-02)
+{
+  const hour = ctx.cairoHour_, ran = [];
+  for (let h = 0; h < 24; h++) { ctx.cairoHour_ = () => h; ctx.__sweepQ = null; ctx.syncBosta({ triggerUid: 'p' }); if (ctx.__sweepQ) ran.push(h); }
+  ctx.cairoHour_ = hour;
+  check('Mark paid, daily: one of the day\'s 24 timed runs looks for them, at 21:00', ran, ran.join() === '21');
 }
 
 // ---- Bosta refuses the API key (2026-11-29): stop at once, the group told once a day, Dashboard bar, cleared when it works
